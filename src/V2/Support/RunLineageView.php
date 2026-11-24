@@ -20,7 +20,7 @@ final class RunLineageView
      */
     public static function parentsForRun(WorkflowRun $run): array
     {
-        $run->loadMissing(['historyEvents', 'parentLinks', 'instance.runs.summary']);
+        $run->loadMissing(['historyEvents', 'parentLinks']);
 
         $entries = [];
         $seen = [];
@@ -46,7 +46,11 @@ final class RunLineageView
             if (isset($seen[$key])) {
                 continue;
             }
-            $related = self::resolveRun($run, $link->parent_workflow_run_id);
+            $related = self::resolveRun(
+                $run,
+                $link->parent_workflow_run_id,
+                instanceId: $link->parent_workflow_instance_id
+            );
             if (($related === null && ImportedLineageReferences::imported($run))
                 || ($related !== null && $related->workflow_instance_id !== $link->parent_workflow_instance_id)
                 || $link->child_workflow_instance_id !== $run->workflow_instance_id) {
@@ -88,7 +92,6 @@ final class RunLineageView
             'childLinks.childRun.summary',
             'childLinks.childRun.instance',
             'childLinks.childRun.failures',
-            'instance.runs.summary',
         ]);
 
         $entries = [];
@@ -178,7 +181,7 @@ final class RunLineageView
                 sequence: $sequence,
                 isPrimaryParent: $link?->is_primary_parent ?? true,
                 relatedRun: $resolutionEvent === null
-                    ? ($childRun ?? self::resolveRun($run, $childRunId))
+                    ? ($childRun ?? self::resolveRun($run, $childRunId, instanceId: $childInstanceId))
                     : null,
                 instanceId: $childInstanceId,
                 runId: $childRunId,
@@ -204,7 +207,7 @@ final class RunLineageView
             if (! $link instanceof WorkflowLink) {
                 continue;
             }
-            $related = self::resolveRun($run, $link->child_workflow_run_id, $link);
+            $related = self::resolveRun($run, $link->child_workflow_run_id, $link, $link->child_workflow_instance_id);
             if (($related === null && ImportedLineageReferences::imported($run))
                 || ($related !== null && $related->workflow_instance_id !== $link->child_workflow_instance_id)
                 || $link->parent_workflow_instance_id !== $run->workflow_instance_id) {
@@ -460,7 +463,8 @@ final class RunLineageView
         $parentReference = ChildRunHistory::parentReferenceForRun($run);
         $parentRun = $parentReference === null ? null : self::resolveRun(
             $run,
-            $parentReference['parent_workflow_run_id']
+            $parentReference['parent_workflow_run_id'],
+            instanceId: $parentReference['parent_workflow_instance_id'],
         );
 
         if ($parentReference !== null && (! ImportedLineageReferences::imported($run) || $parentRun !== null)) {
@@ -530,7 +534,8 @@ final class RunLineageView
     private static function resolveRun(
         WorkflowRun $selectedRun,
         string $runId,
-        ?WorkflowLink $link = null
+        ?WorkflowLink $link = null,
+        ?string $instanceId = null,
     ): ?WorkflowRun {
         if ($selectedRun->id === $runId) {
             return $selectedRun;
@@ -545,7 +550,14 @@ final class RunLineageView
             return ImportedLineageReferences::allows($selectedRun, $linkedRun) ? $linkedRun : null;
         }
 
-        $sameInstanceRun = $selectedRun->instance?->runs?->firstWhere('id', $runId);
+        // Continue-as-new and redrive can reuse the instance's run set.
+        // A child edge with an explicit different instance can look up its
+        // one endpoint without hydrating all runs of the selected instance.
+        if ($instanceId === null || $instanceId === $selectedRun->workflow_instance_id) {
+            $selectedRun->loadMissing('instance.runs.summary');
+        }
+        $instance = $selectedRun->relationLoaded('instance') ? $selectedRun->instance : null;
+        $sameInstanceRun = $instance?->relationLoaded('runs') ? $instance->runs->firstWhere('id', $runId) : null;
 
         if ($sameInstanceRun instanceof WorkflowRun && ImportedLineageReferences::allows(
             $selectedRun,
