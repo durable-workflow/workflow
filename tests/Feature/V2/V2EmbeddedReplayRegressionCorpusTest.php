@@ -3778,6 +3778,9 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $gap['history'][] = $laterChild;
         $this->executeColdReplayFixture($gap);
 
+        config([
+            'queue.default' => 'database',
+        ]);
         Queue::fake();
         $workflow = WorkflowStub::make($fixture['workflow']['type'], 'embedded-child-scheduling-continuation');
         $workflow->start(...$fixture['workflow']['arguments']);
