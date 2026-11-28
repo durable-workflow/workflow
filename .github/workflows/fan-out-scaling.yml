@@ -12,6 +12,7 @@ on:
     paths:
       - 'src/V2/**'
       - 'tests/Performance/FanOutWidthLiteralTest.php'
+      - 'tests/Performance/BoundedChild*Test.php'
       - 'tests/Performance/ServiceChildFanOutLiteralTest.php'
       - 'tests/Support/FanOutWidthProbe.php'
       - 'tests/Support/MemberPhaseProjectionRole.php'
@@ -124,6 +125,15 @@ jobs:
       env:
         FANOUT_LITERAL: '1'
         KIND: ${{ matrix.kind }}
+        XDEBUG_MODE: off
+
+    - name: Exercise bounded child scheduling and cancellation through the queue
+      if: ${{ matrix.kind == 'children' }}
+      run: >-
+        vendor/bin/phpunit --no-coverage --fail-on-skipped
+        tests/Performance/BoundedChildFailureTest.php
+        tests/Performance/BoundedChildTransportTest.php
+      env:
         XDEBUG_MODE: off
 
     - name: Run the literal 1,000-child service completion

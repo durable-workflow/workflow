@@ -31,16 +31,9 @@ final class FanOutWidthLiteralTest extends TestCase
 
     private const NOISE_FLOOR_SECONDS = 0.25;
 
-    /**
-     * Seconds any one workflow task may take on a hosted runner: inside the
-     * default 60-second job timeout with headroom. Starting 1,000 children,
-     * the slowest task, takes about 22 s and 32,100 statements on MySQL with
-     * two local CPUs, down from 31 s and 48,300 (#1286). A worker killed at
-     * its job timeout leaves a lost lease that task repair counts and reports
-     * (WorkflowTaskLeaseLoss), so a slow host is diagnosed, not retried
-     * silently.
-     */
     private const MAX_WORKFLOW_TASK_SECONDS = 50.0;
+
+    private const MAX_CHILD_SCHEDULING_JOB_SECONDS = 30.0;
 
     /**
      * @return iterable<string, array{'activity'|'child'}>
@@ -99,11 +92,17 @@ final class FanOutWidthLiteralTest extends TestCase
             'total_bytes' => self::LITERAL_WIDTH * self::PAYLOAD_BYTES,
         ], $literal['output']);
 
+        if ($kind === 'child') {
+            $this->assertGreaterThan(1, $literal['scheduling']['jobs'], $report ?: '');
+            $this->assertLessThanOrEqual(256, $literal['scheduling']['largest_child_batch'], $report ?: '');
+        }
+
         foreach (['scheduling', 'final'] as $phase) {
+            $isChildScheduling = $kind === 'child' && $phase === 'scheduling';
             $this->assertLessThan(
-                self::MAX_WORKFLOW_TASK_SECONDS,
-                $literal[$phase]['seconds'],
-                "The {$phase} workflow task would outlast the default queue job timeout.\n{$report}",
+                $isChildScheduling ? self::MAX_CHILD_SCHEDULING_JOB_SECONDS : self::MAX_WORKFLOW_TASK_SECONDS,
+                $phase === 'scheduling' ? $literal['scheduling']['longest_job_seconds'] : $literal['final']['seconds'],
+                "The {$phase} workflow task exceeded its hosted time budget.\n{$report}",
             );
             $this->assertLessThanOrEqual(
                 self::MAX_GROWTH * max($reference[$phase]['seconds'], self::NOISE_FLOOR_SECONDS),

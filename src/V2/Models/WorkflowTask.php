@@ -20,6 +20,11 @@ class WorkflowTask extends Model
 
     use HasUlids;
 
+    /**
+     * @internal The durable resume reason for another embedded child scheduling pass.
+     */
+    public const PARALLEL_CHILD_SCHEDULING = 'parallel_child_scheduling';
+
     public $incrementing = false;
 
     protected $table = 'workflow_tasks';
