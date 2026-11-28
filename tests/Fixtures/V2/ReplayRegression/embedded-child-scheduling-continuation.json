@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "embedded-child-scheduling-continuation",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "consumers": [
+    "workflow-fiber-runner"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestFanOutPayloadChildWorkflow",
+    "arguments": [
+      257,
+      16
+    ],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-11-28T12:00:00.000000Z",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "ChildWorkflowScheduled",
+      "recorded_at": "2026-11-28T12:00:01.000000Z",
+      "payload": {
+        "sequence": 1,
+        "parallel_child_scheduling_continuation": true,
+        "child_workflow_type": "Tests\\Fixtures\\V2\\TestFanOutPayloadLeafWorkflow",
+        "child_workflow_run_id": "01j00000000000000000000031",
+        "child_workflow_instance_id": "bounded-child-1",
+        "parallel_group_id": "parallel-children:1:257",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 257,
+        "parallel_group_index": 0
+      }
+    }
+  ],
+  "expected": {
+    "completed": false,
+    "result": null,
+    "commands": []
+  },
+  "embedded_child_scheduling": {
+    "committed_child_counts": [
+      256,
+      257
+    ]
+  }
+}

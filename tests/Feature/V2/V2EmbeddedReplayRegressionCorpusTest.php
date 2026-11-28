@@ -3757,6 +3757,60 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         }
     }
 
+    public function testChildSchedulingContinuationCorpusDoesNotReadmitRecordedChildren(): void
+    {
+        $path = self::FIXTURE_DIR . '/embedded-child-scheduling-continuation.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Child scheduling continuation fixture is absent from the base corpus.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $this->executeColdReplayFixture($fixture);
+        $unmarked = $fixture;
+        unset($unmarked['history'][1]['payload']['parallel_child_scheduling_continuation']);
+        $unmarked['expected_failure']['exception'] = HistoryEventShapeMismatchException::class;
+        $this->executeColdReplayFixture($unmarked);
+        $gap = $unmarked;
+        $laterChild = $fixture['history'][1];
+        $laterChild['sequence'] = 3;
+        $laterChild['payload']['sequence'] = 3;
+        $laterChild['payload']['parallel_group_index'] = 2;
+        $gap['history'][] = $laterChild;
+        $this->executeColdReplayFixture($gap);
+
+        config([
+            'queue.default' => 'database',
+        ]);
+        Queue::fake();
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], 'embedded-child-scheduling-continuation');
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $runId = $workflow->runId();
+        $links = WorkflowLink::query()->where('parent_workflow_run_id', $runId)->orderBy('sequence');
+        $previous = [];
+        $run = WorkflowRun::query()->findOrFail($runId);
+
+        foreach ($fixture['embedded_child_scheduling']['committed_child_counts'] as $expected) {
+            $this->runReadyTaskOfType($runId, TaskType::Workflow);
+            $children = (clone $links)->pluck('child_workflow_run_id')
+                ->all();
+            $this->assertCount($expected, $children);
+            $this->assertSame($previous, array_slice($children, 0, count($previous)));
+            $this->assertCount($expected, array_unique($children));
+            $previous = $children;
+
+            $fixture['history'] = $run->historyEvents()->orderBy('sequence')->get()->toArray();
+            $this->executeColdReplayFixture($fixture);
+        }
+
+        $this->assertSame(RunStatus::Waiting, $run->refresh()->status);
+        $this->assertFalse($run->tasks()->where('status', TaskStatus::Ready->value)->exists());
+        $this->assertSame(
+            count($previous),
+            $run->historyEvents()
+                ->where('event_type', HistoryEventType::ChildRunStarted->value)->count(),
+        );
+    }
+
     public function testChildDispatchCorpusRefreshesSummariesBeforeTheNextBatch(): void
     {
         $path = self::FIXTURE_DIR . '/child-dispatch-summary-before-later-batch.json';

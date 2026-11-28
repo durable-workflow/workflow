@@ -658,6 +658,7 @@ final class HistoryEventPayloadContract
         ],
         'ChildWorkflowScheduled' => [
             'sequence',
+            ParallelChildGroup::SCHEDULING_CONTINUATION,
             'requested_child_id',
             'child_completion_mode',
             'child_reservation',

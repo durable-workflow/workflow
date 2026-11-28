@@ -271,7 +271,10 @@ final class RunWorkflowTask implements ShouldQueue
         $continuation?->committed();
 
         if ($nextTask instanceof WorkflowTask) {
-            TaskDispatcher::dispatch($nextTask);
+            TaskDispatcher::dispatch(
+                $nextTask,
+                boundedWorkflowTaskProjection: ($nextTask->payload['resume_reason'] ?? null) === WorkflowTask::PARALLEL_CHILD_SCHEDULING,
+            );
         }
         return $deferred;
     }

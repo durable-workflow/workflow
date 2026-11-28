@@ -453,7 +453,12 @@ final class WorkflowFiberRunner
                         ->withPrependedCommands($immediateCommands);
                 }
 
-                $this->assertDurableGroupHistory($baseSequence, $leafDescriptors);
+                if ($this->durableGroupSchedulingContinues($current, $baseSequence, $leafDescriptors)) {
+                    $this->waitingForHistory = true;
+
+                    return WorkflowStep::waiting($current)
+                        ->withPrependedCommands($immediateCommands);
+                }
 
                 $results = [];
                 $failures = [];
@@ -928,11 +933,12 @@ final class WorkflowFiberRunner
      *     group_path: list<array<string, mixed>>
      * }> $leafDescriptors
      */
-    private function assertDurableGroupHistory(int $baseSequence, array $leafDescriptors): void
+    private function durableGroupSchedulingContinues(AllCall $group, int $baseSequence, array $leafDescriptors): bool
     {
         WorkflowStepHistory::assertParallelGroupCompatible($this->workflow->run, $baseSequence, $leafDescriptors);
 
         $authoredLeaves = 0;
+        $firstMissingSequence = null;
 
         foreach ($leafDescriptors as $descriptor) {
             $call = $descriptor['call'];
@@ -940,6 +946,8 @@ final class WorkflowFiberRunner
 
             if (ParallelChildGroup::metadataPathForSequence($this->workflow->run, $sequence) !== []) {
                 ++$authoredLeaves;
+            } else {
+                $firstMissingSequence ??= $sequence;
             }
 
             if ($call instanceof LocalActivityCall) {
@@ -964,26 +972,20 @@ final class WorkflowFiberRunner
             );
         }
 
-        if ($authoredLeaves !== 0 && $authoredLeaves !== count($leafDescriptors)) {
-            $sequence = $baseSequence;
-            foreach ($leafDescriptors as $descriptor) {
-                if (ParallelChildGroup::metadataPathForSequence(
-                    $this->workflow->run,
-                    $baseSequence + $descriptor['offset'],
-                ) === []) {
-                    $sequence += $descriptor['offset'];
-
-                    break;
-                }
-            }
-
-            throw new HistoryEventShapeMismatchException(
-                $sequence,
-                WorkflowStepHistory::PARALLEL_GROUP,
-                ['ParallelGroupTopology'],
-                'Persisted durable group history contains only part of the authored leaf set.',
-            );
+        if ($authoredLeaves === 0 || $firstMissingSequence === null) {
+            return false;
         }
+
+        if (ParallelChildGroup::schedulingContinues($this->workflow->run, $group, $baseSequence, $leafDescriptors)) {
+            return true;
+        }
+
+        throw new HistoryEventShapeMismatchException(
+            $firstMissingSequence,
+            WorkflowStepHistory::PARALLEL_GROUP,
+            ['ParallelGroupTopology'],
+            'Persisted durable group history contains only part of the authored leaf set.',
+        );
     }
 
     private static function shapeForDurableLeaf(

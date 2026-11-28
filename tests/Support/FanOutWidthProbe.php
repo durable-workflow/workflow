@@ -16,6 +16,7 @@ use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
+use Workflow\V2\Models\WorkflowLink;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\WorkflowStub;
@@ -25,9 +26,8 @@ use Workflow\V2\WorkflowStub;
  * queue jobs, one task at a time, and measures the root run's workflow tasks
  * (#1203, #1231).
  *
- * The scheduling task records every member and publishes its work; the final
- * task replays every member's outcome and closes the run. Both run under the
- * worker's job timeout, so their cost per member must stay roughly constant.
+ * The scheduling jobs record the members and publish their work. The final
+ * task replays the outcomes and closes the run. Each job has its own timeout.
  * Member tasks run between them and are reported separately. A probe may
  * skip their per-member summary refresh, which still rebuilds the run's
  * summary from the whole run, and refresh every summary once instead.
@@ -49,7 +49,7 @@ final class FanOutWidthProbe
      * @param 'activity'|'child' $kind
      * @return array{
      *     width: int,
-     *     scheduling: array{seconds: float, queries: int, sql_seconds: float},
+     *     scheduling: array{seconds: float, queries: int, sql_seconds: float, longest_job_seconds: float, jobs: int, largest_child_batch: int},
      *     members: array{seconds: float, queries: int, tasks: int},
      *     final: array{seconds: float, queries: int, sql_seconds: float},
      *     workflow_task_seconds: float,
@@ -73,7 +73,38 @@ final class FanOutWidthProbe
         $workflow->start($width, $payloadBytes);
         $rootRunId = $workflow->runId();
 
-        $scheduling = $this->measure(fn () => $this->runOnly($this->readyRootWorkflowTask($rootRunId)));
+        $task = $this->readyRootWorkflowTask($rootRunId);
+        $passes = [];
+        $started = 0;
+        $largestChildBatch = 0;
+        do {
+            $passes[] = $this->measure(fn () => $this->runOnly($task));
+            if ($kind === 'child') {
+                $children = WorkflowLink::query()->where('parent_workflow_run_id', $rootRunId)
+                    ->where('link_type', 'child_workflow')
+                    ->count();
+                $largestChildBatch = max($largestChildBatch, $children - $started);
+                $started = $children;
+            }
+            $task = WorkflowTask::query()
+                ->where('workflow_run_id', $rootRunId)
+                ->where('task_type', TaskType::Workflow->value)
+                ->where('status', TaskStatus::Ready->value)
+                ->where('payload->resume_reason', WorkflowTask::PARALLEL_CHILD_SCHEDULING)
+                ->first();
+
+            if ($task !== null && count($passes) >= $width) {
+                throw new RuntimeException('The fan-out scheduling jobs failed to make progress.');
+            }
+        } while ($task instanceof WorkflowTask);
+        $scheduling = [
+            'seconds' => array_sum(array_column($passes, 'seconds')),
+            'queries' => array_sum(array_column($passes, 'queries')),
+            'sql_seconds' => array_sum(array_column($passes, 'sql_seconds')),
+            'longest_job_seconds' => max(array_column($passes, 'seconds')),
+            'jobs' => count($passes),
+            'largest_child_batch' => $largestChildBatch,
+        ];
 
         $memberTasks = 0;
         $members = $this->measure(function () use ($rootRunId, $refreshMemberProjections, &$memberTasks): void {
