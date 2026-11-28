@@ -1,5 +1,11 @@
 {
   "namespace": "ops",
+  "run_defaults": {
+    "workflow_type": "orders",
+    "queue": "test",
+    "started_at": "2026-11-28 22:30:00.000000",
+    "closed_at": "2026-11-28 22:45:00.123456"
+  },
   "definitions": {
     "Amount": "int",
     "Region": "keyword",
@@ -18,6 +24,10 @@
     "StartTime >= \"2026-11-28T22:30:00Z\" AND CloseTime < \"2026-11-28T22:45:00.123457Z\" AND Status != Cancelled": ["closed-cheap", "closed-expensive"],
     "WorkflowType = orders AND ExecutionStatus = Failed": ["closed-cheap", "closed-expensive", "missing-amount"],
     "WorkflowId IN (\"orders-open-order\", \"orders-missing-amount\")": ["missing-amount", "open-order"],
+    "TaskQueue = test AND RunId IN (\"closed-cheap\", \"elsewhere\")": ["closed-cheap"],
+    "TaskQueue != test": [],
+    "BuildIds != candidate": [],
+    "CloseTime != \"2026-11-28T22:45:00.123455Z\"": ["closed-cheap", "closed-expensive", "missing-amount"],
     "NOT Region IN (\"US\", \"NA\")": ["closed-cheap", "closed-expensive"],
     "NOT Amount IN (10, 2000)": ["closed-expensive"],
     "Tags IN (missing, ready)": ["open-order"],

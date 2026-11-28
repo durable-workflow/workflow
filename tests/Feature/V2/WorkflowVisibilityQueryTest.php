@@ -26,6 +26,7 @@ final class WorkflowVisibilityQueryTest extends TestCase
                 $run['region'],
                 archived: $run['archived'],
                 tags: $run['tags'] ?? [],
+                runDefaults: $fixture['run_defaults'],
             );
         }
 
@@ -170,6 +171,7 @@ final class WorkflowVisibilityQueryTest extends TestCase
 
     /**
      * @param list<string> $tags
+     * @param array{workflow_type?:string,queue?:string,started_at?:string,closed_at?:string} $runDefaults
      */
     private function createRun(
         string $id,
@@ -180,17 +182,19 @@ final class WorkflowVisibilityQueryTest extends TestCase
         string $regionKey = 'Region',
         bool $archived = false,
         array $tags = [],
+        array $runDefaults = [],
     ): void {
         $identity = [
             'id' => $id,
             'workflow_instance_id' => 'orders-' . $id,
             'run_number' => 1,
-            'workflow_type' => 'orders',
+            'workflow_type' => $runDefaults['workflow_type'] ?? 'orders',
+            'queue' => $runDefaults['queue'] ?? 'test',
             'namespace' => $namespace,
             'business_key' => 'customer-' . $id,
             'status' => $status->value,
-            'started_at' => '2026-11-28 22:30:00.000000',
-            'closed_at' => $status->isTerminal() ? '2026-11-28 22:45:00.123456' : null,
+            'started_at' => $runDefaults['started_at'] ?? '2026-11-28 22:30:00.000000',
+            'closed_at' => $status->isTerminal() ? ($runDefaults['closed_at'] ?? '2026-11-28 22:45:00.123456') : null,
         ];
         DB::table('workflow_runs')->insert($identity + [
             'workflow_class' => self::class,
