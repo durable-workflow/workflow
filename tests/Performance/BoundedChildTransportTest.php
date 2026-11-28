@@ -43,10 +43,11 @@ final class BoundedChildTransportTest extends TestCase
             if ($turn === 0) {
                 $firstChild = (clone $links)->orderBy('sequence')
                     ->firstOrFail();
-                $childQueue = WorkflowTask::query()->where(
+                $childTask = WorkflowTask::query()->where(
                     'workflow_run_id',
                     $firstChild->child_workflow_run_id
-                )->sole()->queue;
+                )->sole();
+                $childQueue = $childTask->queue;
                 $this->assertNotSame('bounded-parent', $childQueue);
                 $job = $transport->pop($childQueue);
                 $this->assertNotNull($job);
@@ -151,7 +152,8 @@ final class BoundedChildTransportTest extends TestCase
         $this->assertSame(256, (clone $links)->count());
 
         $parent->forceFill([
-            'run_deadline_at' => now()->subSecond(),
+            'run_deadline_at' => now()
+                ->subSecond(),
         ])->save();
         $job = $transport->pop('bounded-parent');
         $this->assertNotNull($job);

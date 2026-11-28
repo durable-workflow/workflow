@@ -43,10 +43,8 @@ final class BoundedChildFailureTest extends TestCase
             WorkflowRun::query()->findOrFail($firstChild->child_workflow_run_id)->status
         );
         $this->assertFalse($parent->refresh()->status->isTerminal());
-        $this->assertSame(
-            1,
-            $parent->historyEvents()->where('event_type', HistoryEventType::ChildRunFailed->value)->count()
-        );
+        $childFailures = $parent->historyEvents()->where('event_type', HistoryEventType::ChildRunFailed->value);
+        $this->assertSame(1, $childFailures->count());
         $replay = (new QueryStateReplayer())->replayState($parent);
         $this->assertInstanceOf(AllCall::class, $replay->current);
         $snapshot = WorkflowFiberRunner::forClass(
