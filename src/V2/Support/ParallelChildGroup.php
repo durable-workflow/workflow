@@ -20,6 +20,8 @@ use Workflow\V2\Models\WorkflowTask;
 
 final class ParallelChildGroup
 {
+    public const SCHEDULING_CONTINUATION = 'parallel_child_scheduling_continuation';
+
     /**
      * History events that carry a parallel member's group metadata.
      */
@@ -46,6 +48,58 @@ final class ParallelChildGroup
         HistoryEventType::ChildRunCancelled,
         HistoryEventType::ChildRunTerminated,
     ];
+
+    /**
+     * A committed non-final batch marks its final child in a contiguous prefix.
+     * @param list<array{call: mixed, offset: int}> $descriptors
+     */
+    public static function schedulingContinues(
+        WorkflowRun $run,
+        AllCall $group,
+        int $baseSequence,
+        array $descriptors,
+    ): bool {
+        if (! self::supportsBatchedChildScheduling($group, $descriptors)) {
+            return false;
+        }
+
+        $firstMissing = null;
+        foreach ($descriptors as $descriptor) {
+            $sequence = $baseSequence + $descriptor['offset'];
+            if (self::metadataPathForSequence($run, $sequence) === []) {
+                $firstMissing ??= $sequence;
+            } elseif ($firstMissing !== null) {
+                return false;
+            }
+        }
+
+        if ($firstMissing === null || $firstMissing === $baseSequence) {
+            return false;
+        }
+
+        $boundary = ChildRunHistory::scheduledEventForSequence($run, $firstMissing - 1);
+
+        return ($boundary?->payload[self::SCHEDULING_CONTINUATION] ?? null) === true;
+    }
+
+    /**
+     * @param list<array{call: mixed}> $descriptors
+     */
+    public static function supportsBatchedChildScheduling(AllCall $call, array $descriptors): bool
+    {
+        if ($call::class !== AllCall::class || $call->mode !== 'all') {
+            return false;
+        }
+
+        foreach ($descriptors as $descriptor) {
+            $child = $descriptor['call'];
+            if (! $child instanceof ChildWorkflowCall || $child->reservation !== null) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /**
      * @return array{

@@ -2369,14 +2369,17 @@ final class WorkflowExecutor
         try {
             $missing = $this->boundedChildSchedulingMembers($run, $current, $sequence, $dispatchDescriptors);
             if ($missing !== []) {
-                foreach (array_slice($missing, 0, self::PARALLEL_CHILD_SCHEDULING_BATCH) as $descriptor) {
+                $batch = array_slice($missing, 0, self::PARALLEL_CHILD_SCHEDULING_BATCH);
+                $continuesScheduling = count($missing) > count($batch);
+                foreach ($batch as $index => $descriptor) {
                     if (! $this->dispatchMissingParallelChild(
                         $run,
                         $task,
                         $descriptor,
                         $group,
                         $sequence + $descriptor['offset'],
-                        ParallelChildGroup::payloadForPath($descriptor['group_path'])
+                        ParallelChildGroup::payloadForPath($descriptor['group_path']),
+                        continuesScheduling: $continuesScheduling && $index === array_key_last($batch),
                     )) {
                         return null;
                     }
@@ -2417,16 +2420,13 @@ final class WorkflowExecutor
         int $sequence,
         array $descriptors,
     ): array {
-        if ($call::class !== AllCall::class || count($descriptors) <= self::PARALLEL_CHILD_SCHEDULING_BATCH) {
+        if (count($descriptors) <= self::PARALLEL_CHILD_SCHEDULING_BATCH
+            || ! ParallelChildGroup::supportsBatchedChildScheduling($call, $descriptors)) {
             return [];
         }
 
         $missing = [];
         foreach ($descriptors as $descriptor) {
-            $member = $descriptor['call'];
-            if (! $member instanceof ChildWorkflowCall || $member->reservation !== null) {
-                return [];
-            }
             $itemSequence = $sequence + $descriptor['offset'];
             if (ChildRunHistory::startedEventForSequence($run, $itemSequence) === null
                 && ChildRunHistory::scheduledEventForSequence($run, $itemSequence) === null
@@ -3278,6 +3278,7 @@ final class WorkflowExecutor
         WorkflowParallelDispatch $group,
         int $itemSequence,
         array $parallelMetadata,
+        bool $continuesScheduling = false,
     ): bool {
         if (ChildRunHistory::scheduledEventForSequence(
             $run,
@@ -3292,7 +3293,8 @@ final class WorkflowExecutor
             $itemSequence,
             $descriptor['call'],
             $parallelMetadata,
-            false
+            parkRun: false,
+            continuesScheduling: $continuesScheduling,
         );
         if (! $childTask instanceof WorkflowTask) {
             return false;
@@ -3593,6 +3595,7 @@ final class WorkflowExecutor
         ?array $parallelMetadata = null,
         bool $parkRun = true,
         bool $startMilestone = false,
+        bool $continuesScheduling = false,
     ): WorkflowTask {
         $reservedChild = $childWorkflowCall->reservation === null ? null
             : ChildReservationStore::lockForAdmission($run, $childWorkflowCall);
@@ -3742,6 +3745,9 @@ final class WorkflowExecutor
             ...($startMilestone ? [
                 'child_completion_mode' => 'started',
             ] : []),
+            ...($continuesScheduling ? [
+                ParallelChildGroup::SCHEDULING_CONTINUATION => true,
+            ] : []),
             'workflow_link_id' => $link->id,
             'child_call_id' => $childCallId,
             'child_workflow_instance_id' => $childInstance->id,
@@ -3862,6 +3868,7 @@ final class WorkflowExecutor
         ?array $parallelMetadata = null,
         bool $parkRun = true,
         bool $startMilestone = false,
+        bool $continuesScheduling = false,
     ): ?WorkflowTask {
         try {
             if ($childWorkflowCall->reservation !== null) {
@@ -3887,7 +3894,8 @@ final class WorkflowExecutor
                 $childWorkflowCall,
                 $parallelMetadata,
                 $parkRun,
-                $startMilestone
+                $startMilestone,
+                $continuesScheduling,
             );
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);

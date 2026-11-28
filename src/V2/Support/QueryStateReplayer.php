@@ -1064,6 +1064,15 @@ final class QueryStateReplayer
                         }
                     } elseif ($failure !== null) {
                         $this->syncWorkflowCursor($workflow, $sequence + $groupSize);
+                        if ($pending && ParallelChildGroup::schedulingContinues(
+                            $run,
+                            $current,
+                            $historySequence,
+                            $leafDescriptors,
+                        )) {
+                            return new ReplayState($workflow, $sequence, $current);
+                        }
+
                         $failureTime = isset($failure['recorded_at']) && is_int(
                             $failure['recorded_at']
                         ) && $failure['recorded_at'] !== PHP_INT_MAX

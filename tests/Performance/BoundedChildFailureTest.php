@@ -17,6 +17,9 @@ use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowLink;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\AllCall;
+use Workflow\V2\Support\QueryStateReplayer;
+use Workflow\V2\Support\WorkflowFiberRunner;
 
 use Workflow\V2\Workflow;
 use Workflow\V2\WorkflowStub;
@@ -40,6 +43,24 @@ final class BoundedChildFailureTest extends TestCase
             WorkflowRun::query()->findOrFail($firstChild->child_workflow_run_id)->status
         );
         $this->assertFalse($parent->refresh()->status->isTerminal());
+        $this->assertSame(
+            1,
+            $parent->historyEvents()->where('event_type', HistoryEventType::ChildRunFailed->value)->count()
+        );
+        $replay = (new QueryStateReplayer())->replayState($parent);
+        $this->assertInstanceOf(AllCall::class, $replay->current);
+        $snapshot = WorkflowFiberRunner::forClass(
+            BoundedChildFailureParent::class,
+            $parent->workflow_instance_id,
+            $parent->id,
+            [],
+            historyEvents: $parent->historyEvents()
+                ->orderBy('sequence')
+                ->get()
+                ->toArray(),
+        )->step();
+        $this->assertFalse($snapshot->completed);
+        $this->assertSame([], $snapshot->commands);
 
         $this->runReadyTask($parent->id);
         $this->assertSame(257, (clone $links)->count());
