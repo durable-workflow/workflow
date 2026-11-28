@@ -1,6 +1,6 @@
 # Activity attempt capability for external effects
 
-This proposal defines the embedded V2 contract in [Workflow #935](https://github.com/durable-workflow/workflow/issues/935). Review the issuance, renewal, and replay contract before changing the engine.
+This proposal defines how embedded V2 activities can request admission to an external effect. Review the issuance, renewal, and replay contract before changing the engine.
 
 ## Authority and scope
 
@@ -45,7 +45,7 @@ Use an additive nullable verifier and an additive admission table. Unmigrated wo
 
 ## Qualification
 
-Use the recorded consumer counterfactual on #935 as the negative control for metadata-only binding. The implementation must exercise the effective admission, rather than substitute a check of the object’s getters.
+Exercise effect admission with a metadata-only binding in the negative control. It can supply valid identifiers through the activity getters. Admission still refuses it.
 
 | Boundary | Required result |
 | --- | --- |
