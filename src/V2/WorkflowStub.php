@@ -85,6 +85,7 @@ use Workflow\V2\Support\ParentCloseCancellation;
 use Workflow\V2\Support\ParentClosePolicyEnforcer;
 use Workflow\V2\Support\PendingMessageTask;
 use Workflow\V2\Support\PendingUpdateCloser;
+use Workflow\V2\Support\ProtectedSignalWithStart;
 use Workflow\V2\Support\QueryStateReplayer;
 use Workflow\V2\Support\RoutingResolver;
 use Workflow\V2\Support\RunCommandContract;
@@ -3876,9 +3877,12 @@ final class WorkflowStub
         string $signalCodec,
         ?string $payloadBlob,
         ?array $observabilityContext,
+        ?CommandContext $commandContext = null,
+        ?ProtectedSignalWithStart $protectedIntake = null,
     ): WorkflowCommand {
+        $commandContext ??= $this->resolvedCommandContext();
         if (RunPayloadProtection::version($run) !== null) {
-            return WorkflowCommand::record($instance, $run, $this->commandAttributes([
+            return WorkflowCommand::record($instance, $run, $this->commandAttributesForContext($commandContext, [
                 'command_type' => CommandType::Signal->value,
                 'observability_context' => $observabilityContext,
                 'target_scope' => $this->commandTargetScope(),
@@ -3890,13 +3894,14 @@ final class WorkflowStub
                     payloadCodec: $signalCodec,
                     protectedRun: $run,
                     protectedPayload: $payloadBlob,
+                    protectedIntake: $protectedIntake,
                 ),
                 'accepted_at' => now(),
             ]));
         }
 
         $storedExternally = $payloadBlob !== null && ExternalPayloads::isStoredReference($payloadBlob);
-        $attributes = $this->commandAttributes([
+        $attributes = $this->commandAttributesForContext($commandContext, [
             'command_type' => CommandType::Signal->value,
             'intent_digest' => $this->signalIntentDigestFromArguments($name, $arguments),
             'observability_context' => $observabilityContext,
@@ -3987,9 +3992,6 @@ final class WorkflowStub
         StartOptions $startOptions,
     ): SignalWithStartResult {
         $this->validateCommandRequestId(CommandType::Signal);
-        if ($this->protectPayloads) {
-            throw new PayloadProtectionException('payload_envelope_unsupported');
-        }
 
         if ($name === '') {
             throw new LogicException('Signal name cannot be empty.');
@@ -4033,6 +4035,25 @@ final class WorkflowStub
         /** @var WorkflowCommand|null $signalCommand */
         $signalCommand = null;
         $task = null;
+        $protectedIntake = null;
+        $atomicDigest = static fn (): string => CommandIntent::digest(CommandType::Signal, $name, [
+            'operation' => 'signal_with_start',
+            'signal_arguments' => $signalArguments,
+            'start_arguments' => $startArguments,
+            'start_options' => [
+                'duplicateStartPolicy' => $startOptions->duplicateStartPolicy->value,
+                'businessKey' => $startOptions->businessKey,
+                'labels' => $startOptions->labels,
+                'memo' => $startOptions->memo,
+                'searchAttributes' => $startOptions->searchAttributes,
+                'executionTimeoutSeconds' => $startOptions->executionTimeoutSeconds,
+                'runTimeoutSeconds' => $startOptions->runTimeoutSeconds,
+                'timeoutCleanupSeconds' => $startOptions->timeoutCleanupSeconds,
+                'priority' => $startOptions->priority,
+                'fairnessKey' => $startOptions->fairnessKey,
+                'fairnessWeight' => $startOptions->fairnessWeight,
+            ],
+        ]);
         $startedRun = null;
         /** @var array{verified: bool}|null $retained */
         $retained = null;
@@ -4044,6 +4065,8 @@ final class WorkflowStub
             $startOptions,
             $intakeGroupId,
             $observabilityContext,
+            $atomicDigest,
+            &$protectedIntake,
             &$startCommand,
             &$signalCommand,
             &$task,
@@ -4062,6 +4085,7 @@ final class WorkflowStub
                 ->findOrFail($this->instance->id);
 
             $commandContext = $this->signalWithStartCommandContext($intakeGroupId);
+            $supportsProtection = ! $this->usesInternalCommandIdentity($commandContext->attributes()['context']);
             \Workflow\V2\StateMachine\Binding\ChildReservationStore::assertOrdinaryStartAllowed($instance);
             // A keyed retry returns the original intake instead of recording a
             // second start/signal pair under a new intake group.
@@ -4073,6 +4097,8 @@ final class WorkflowStub
                     $name,
                     $signalArguments
                 ),
+                $supportsProtection,
+                $atomicDigest,
             );
 
             if ($retainedReceipt !== null) {
@@ -4092,9 +4118,28 @@ final class WorkflowStub
             }
 
             $currentRun = $this->currentRunForInstance($instance, true);
-            RunPayloadProtection::refuseUnsupported($currentRun);
+            $existingActive = $currentRun instanceof WorkflowRun && $this->runIsActive($currentRun);
+            $namespace = $existingActive ? $currentRun->namespace : $instance->namespace;
+            $version = RunPayloadProtection::version($currentRun)
+                ?? ($this->protectPayloads ? RunPayloadProtection::VERSION : null);
+            if ($version !== null) {
+                if (! $supportsProtection) {
+                    throw new PayloadProtectionException('payload_envelope_unsupported');
+                }
+                if ($protectedIntake?->version !== $version || $protectedIntake->namespace !== $namespace) {
+                    $protectedIntake = new ProtectedSignalWithStart(
+                        $version,
+                        $namespace,
+                        $commandContext,
+                        $atomicDigest(),
+                    );
+                }
+            } else {
+                $protectedIntake = null;
+            }
 
-            if ($currentRun instanceof WorkflowRun && $this->runIsActive($currentRun)) {
+            if ($existingActive) {
+                $this->assertSignalProtectionMode($currentRun, $supportsProtection);
                 [$startCommand, $signalCommand, $task] = $this->admitSignalWithExistingStart(
                     $instance,
                     $currentRun,
@@ -4103,6 +4148,7 @@ final class WorkflowStub
                     $signalArguments,
                     $startArguments,
                     $observabilityContext,
+                    $protectedIntake,
                 );
 
                 return;
@@ -4116,6 +4162,7 @@ final class WorkflowStub
                 $startArguments,
                 $startOptions,
                 $observabilityContext,
+                $protectedIntake,
             );
         }, self::mysqlCommandTransactionAttempts() ?? 1);
 
@@ -4165,6 +4212,7 @@ final class WorkflowStub
         array $startArguments,
         StartOptions $startOptions,
         ?array $observabilityContext,
+        ?ProtectedSignalWithStart $protectedIntake,
     ): array {
         $workflowClass = TypeRegistry::resolveWorkflowClass($instance->workflow_class, $instance->workflow_type);
         $signalAdmission = $this->validateNewRunSignal(
@@ -4173,6 +4221,7 @@ final class WorkflowStub
             $commandContext,
             $name,
             $signalArguments,
+            $protectedIntake,
         );
         if ($signalAdmission instanceof WorkflowCommand) {
             return [null, $signalAdmission, null, null];
@@ -4196,10 +4245,26 @@ final class WorkflowStub
             $signalArguments,
             $connection,
             $queue,
+            $protectedIntake,
         );
         if ($signalCommand instanceof WorkflowCommand) {
             return [null, $signalCommand, null, null];
         }
+
+        $payloadCodec = CodecRegistry::defaultCodec();
+        $prepared = $this->prepareProtectedSignalWithStart(
+            $instance,
+            null,
+            $protectedIntake,
+            $name,
+            $signalArguments,
+            $metadata->arguments,
+            $payloadCodec,
+        );
+        if ($prepared instanceof WorkflowCommand) {
+            return [null, $prepared, null, null];
+        }
+        [$protectedStartPayload, $protectedSignalPayload] = $prepared;
 
         if ($instance->workflow_class !== $workflowClass) {
             $instance->forceFill([
@@ -4216,8 +4281,7 @@ final class WorkflowStub
             ? $startedAt->copy()
                 ->addSeconds($runTimeoutSeconds)
             : null;
-        $payloadCodec = CodecRegistry::defaultCodec();
-        $serializedArguments = ExternalPayloads::externalizeForNamespace(
+        $serializedArguments = $protectedStartPayload ?? ExternalPayloads::externalizeForNamespace(
             Serializer::serializeWithCodec($payloadCodec, $metadata->arguments),
             $payloadCodec,
             is_string($instance->namespace) ? $instance->namespace : null,
@@ -4248,6 +4312,9 @@ final class WorkflowStub
             'status' => RunStatus::Pending->value,
             'compatibility' => WorkerCompatibility::current(),
             'payload_codec' => $payloadCodec,
+            ...($protectedIntake === null ? [] : [
+                'payload_protection_version' => $protectedIntake->version,
+            ]),
             'arguments' => $serializedArguments,
             'connection' => $connection,
             'queue' => $queue,
@@ -4302,18 +4369,17 @@ final class WorkflowStub
         $task = $this->createInitialWorkflowTask($run);
 
         /** @var WorkflowCommand $signalCommand */
-        $signalCommand = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
+        $signalCommand = $this->recordAcceptedSignalCommand(
+            $instance,
+            $run,
+            $name,
+            $signalArguments,
+            $payloadCodec,
+            $protectedSignalPayload,
+            $observabilityContext,
             $commandContext,
-            [
-                'command_type' => CommandType::Signal->value,
-                'observability_context' => $observabilityContext,
-                'target_scope' => 'instance',
-                'status' => CommandStatus::Accepted->value,
-                'outcome' => CommandOutcome::SignalReceived->value,
-                ...$this->signalCommandPayloadAttributes($name, $signalArguments),
-                'accepted_at' => now(),
-            ],
-        ));
+            $protectedIntake,
+        );
 
         $signalWaitId = $this->signalWaitIdForAcceptedCommand($run, $name, $signalCommand->id);
         $signal = $this->recordAcceptedSignal(
@@ -4323,6 +4389,8 @@ final class WorkflowStub
             $name,
             $signalArguments,
             $signalWaitId,
+            $payloadCodec,
+            $protectedSignalPayload,
         );
 
         $this->recordSignalReceivedHistory($instance, $run, $signalCommand, $signal, $name, $signalWaitId);
@@ -4343,6 +4411,7 @@ final class WorkflowStub
         array $signalArguments,
         array $startArguments,
         ?array $observabilityContext,
+        ?ProtectedSignalWithStart $protectedIntake,
     ): array {
         $this->loadLockedRunRelations($run, $instance);
         $signalAdmission = $this->signalAdmissionForRun($run, $name);
@@ -4357,6 +4426,7 @@ final class WorkflowStub
                 [],
                 $signalAdmission['message'] ?? null,
                 $signalAdmission['payload'] ?? [],
+                protectedIntake: $protectedIntake,
             ), null];
         }
 
@@ -4370,6 +4440,7 @@ final class WorkflowStub
                 $signalArguments,
                 'invalid_signal_arguments',
                 $validatedSignalArguments['validation_errors'],
+                protectedIntake: $protectedIntake,
             ), null];
         }
         $signalArguments = $validatedSignalArguments['arguments'];
@@ -4384,20 +4455,35 @@ final class WorkflowStub
                 $name,
                 $signalArguments,
                 'structural_limit_exceeded',
+                protectedIntake: $protectedIntake,
             ), null];
         }
 
         $metadata = WorkflowMetadata::fromStartArguments($startArguments);
+        $payloadCodec = $run->payload_codec ?? CodecRegistry::defaultCodec();
+        $prepared = $this->prepareProtectedSignalWithStart(
+            $instance,
+            $run,
+            $protectedIntake,
+            $name,
+            $signalArguments,
+            $metadata->arguments,
+            $payloadCodec,
+        );
+        if ($prepared instanceof WorkflowCommand) {
+            return [null, $prepared, null];
+        }
+        [$protectedStartPayload, $protectedSignalPayload] = $prepared;
         $startCommand = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
-            $commandContext,
+            $this->startPayloadContext($commandContext, $protectedIntake?->version),
             [
                 'command_type' => CommandType::Start->value,
                 'target_scope' => 'instance',
                 'status' => CommandStatus::Accepted->value,
                 'outcome' => CommandOutcome::ReturnedExistingActive->value,
-                'payload_codec' => $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                'payload' => Serializer::serializeWithCodec(
-                    $run->payload_codec ?? CodecRegistry::defaultCodec(),
+                'payload_codec' => $payloadCodec,
+                'payload' => $protectedStartPayload ?? Serializer::serializeWithCodec(
+                    $payloadCodec,
                     $metadata->arguments
                 ),
                 'accepted_at' => now(),
@@ -4416,18 +4502,18 @@ final class WorkflowStub
             'outcome' => $startCommand->outcome?->value,
         ], null, $startCommand);
 
-        $signalCommand = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
+        $signalCommand = $this->recordAcceptedSignalCommand(
+            $instance,
+            $run,
+            $name,
+            $signalArguments,
+            $payloadCodec,
+            $protectedSignalPayload,
+            $observabilityContext,
             $commandContext,
-            [
-                'command_type' => CommandType::Signal->value,
-                'observability_context' => $observabilityContext,
-                'target_scope' => 'instance',
-                'status' => CommandStatus::Accepted->value,
-                'outcome' => CommandOutcome::SignalReceived->value,
-                ...$this->signalCommandPayloadAttributes($name, $signalArguments),
-                'accepted_at' => now(),
-            ],
-        ));
+            $protectedIntake,
+        );
+
         $signalWaitId = $this->signalWaitIdForAcceptedCommand($run, $name, $signalCommand->id);
         $signal = $this->recordAcceptedSignal(
             $instance,
@@ -4436,6 +4522,8 @@ final class WorkflowStub
             $name,
             $signalArguments,
             $signalWaitId,
+            $payloadCodec,
+            $protectedSignalPayload,
         );
         $this->recordSignalReceivedHistory($instance, $run, $signalCommand, $signal, $name, $signalWaitId);
 
@@ -4449,6 +4537,48 @@ final class WorkflowStub
     }
 
     /**
+     * @return array{?string, ?string}|WorkflowCommand
+     */
+    private function prepareProtectedSignalWithStart(
+        WorkflowInstance $instance,
+        ?WorkflowRun $run,
+        ?ProtectedSignalWithStart $intake,
+        string $name,
+        array $signalArguments,
+        array $startArguments,
+        string $codec,
+    ): array|WorkflowCommand {
+        if ($intake === null) {
+            return [null, null];
+        }
+
+        try {
+            $signalPayload = $intake->prepare($codec, 'signal_input', array_values($signalArguments));
+            $startPayload = $intake->prepare($codec, 'workflow_input', $startArguments);
+
+            return [$startPayload, $signalPayload];
+        } catch (StructuralLimitExceededException $error) {
+            return $this->rejectSignalCommandForContext(
+                $intake->context,
+                $instance,
+                $run,
+                $name,
+                $signalArguments,
+                'structural_limit_exceeded',
+                [
+                    'arguments' => [$error->getMessage()],
+                ],
+                extraPayload: [
+                    'structural_limit_kind' => $error->limitKind->value,
+                    'structural_limit_value' => $error->currentValue,
+                    'structural_limit_configured' => $error->configuredLimit,
+                ],
+                protectedIntake: $intake,
+            );
+        }
+    }
+
+    /**
      * @return array<int|string, mixed>|WorkflowCommand
      */
     private function validateNewRunSignal(
@@ -4457,6 +4587,7 @@ final class WorkflowStub
         CommandContext $commandContext,
         string $name,
         array $signalArguments,
+        ?ProtectedSignalWithStart $protectedIntake,
     ): array|WorkflowCommand {
         if (! WorkflowDefinition::hasSignal($workflowClass, $name)) {
             return $this->rejectSignalCommandForContext(
@@ -4466,6 +4597,7 @@ final class WorkflowStub
                 $name,
                 $signalArguments,
                 'unknown_signal',
+                protectedIntake: $protectedIntake,
             );
         }
 
@@ -4479,6 +4611,7 @@ final class WorkflowStub
                 $signalArguments,
                 'invalid_signal_arguments',
                 $validated['validation_errors'],
+                protectedIntake: $protectedIntake,
             );
         }
 
@@ -4492,6 +4625,7 @@ final class WorkflowStub
         array $signalArguments,
         ?string $connection,
         ?string $queue,
+        ?ProtectedSignalWithStart $protectedIntake,
     ): ?WorkflowCommand {
         $reason = WorkflowStartGate::blockedReason(WorkerCompatibility::current(), $connection, $queue);
         if ($reason === null) {
@@ -4512,6 +4646,7 @@ final class WorkflowStub
                 $connection,
                 $queue,
             ) ?? sprintf('Workflow instance [%s] cannot start via signal-with-start [%s].', $instance->id, $name),
+            protectedIntake: $protectedIntake,
         );
     }
 
@@ -5282,6 +5417,7 @@ final class WorkflowStub
         array $validationErrors = [],
         ?string $message = null,
         array $extraPayload = [],
+        ?ProtectedSignalWithStart $protectedIntake = null,
     ): WorkflowCommand {
         /** @var WorkflowCommand $command */
         $command = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
@@ -5309,6 +5445,7 @@ final class WorkflowStub
                                 'message' => $message,
                             ],
                     ),
+                    protectedIntake: $protectedIntake,
                 ),
             ],
         ));
@@ -5375,6 +5512,7 @@ final class WorkflowStub
         CommandType $type,
         callable $digestForRun,
         bool $supportsProtectedSignal = false,
+        ?callable $protectedDigest = null,
     ): ?array {
         $context = $this->resolvedCommandContext()
             ->attributes()['context'];
@@ -5391,8 +5529,12 @@ final class WorkflowStub
             ? self::runQuery()->find($retained->workflow_run_id)
             : null;
         $run = $run instanceof WorkflowRun ? $run : null;
-        $digest = $digestForRun($run);
         $protectedSignal = $retained->protectedSignal();
+        if ($protectedSignal === null && $type === CommandType::Signal && $this->protectPayloads) {
+            throw new PayloadProtectionException('payload_protection_required');
+        }
+        $digest = $protectedSignal !== null && $protectedDigest !== null
+            ? $protectedDigest() : $digestForRun($run);
         if ($protectedSignal !== null) {
             if (! $supportsProtectedSignal) {
                 throw new PayloadProtectionException('payload_envelope_unsupported');
@@ -5568,12 +5710,13 @@ final class WorkflowStub
         array $extraPayload = [],
         ?WorkflowRun $protectedRun = null,
         ?string $protectedPayload = null,
+        ?ProtectedSignalWithStart $protectedIntake = null,
     ): array {
         $codec = $payloadCodec ?? CodecRegistry::defaultCodec();
         $intent = $this->signalIntentDigestFromArguments($name, $arguments);
-        $version = RunPayloadProtection::version($protectedRun);
+        $version = $protectedIntake?->version ?? RunPayloadProtection::version($protectedRun);
         if ($version !== null) {
-            $authenticated = RunPayloadProtection::commandIntent(
+            $authenticated = $protectedIntake?->authenticateIntent($codec) ?? RunPayloadProtection::commandIntent(
                 $version,
                 $protectedRun->namespace,
                 $codec,
@@ -5590,18 +5733,22 @@ final class WorkflowStub
                 'intent_digest' => $authenticated['digest'],
                 'payload_codec' => $codec,
                 'payload' => $protectedPayload,
-                'context' => array_replace($this->resolvedCommandContext()->attributes()['context'], [
-                    'signal_name' => $name,
-                    'protected_signal' => [
-                        'version' => $version,
-                        'name' => $name,
-                        'intent_key_id' => $authenticated['key_id'],
-                        'validation_errors' => $validationErrors,
-                        'diagnostics' => array_intersect_key($extraPayload, array_flip([
-                            'structural_limit_kind', 'structural_limit_value', 'structural_limit_configured',
-                        ])),
+                'context' => array_replace(
+                    ($protectedIntake?->context ?? $this->resolvedCommandContext())
+                        ->attributes()['context'],
+                    [
+                        'signal_name' => $name,
+                        'protected_signal' => [
+                            'version' => $version,
+                            'name' => $name,
+                            'intent_key_id' => $authenticated['key_id'],
+                            'validation_errors' => $validationErrors,
+                            'diagnostics' => array_intersect_key($extraPayload, array_flip([
+                                'structural_limit_kind', 'structural_limit_value', 'structural_limit_configured', 'message',
+                            ])),
+                        ],
                     ],
-                ]),
+                ),
             ];
         }
 

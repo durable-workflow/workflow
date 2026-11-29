@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use RuntimeException;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
 use Tests\Fixtures\V2\TestProtectedSignalWorkflow;
@@ -29,6 +30,8 @@ use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowCommand;
+use Workflow\V2\Models\WorkflowSignal;
+use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CommandIntent;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\ExternalPayloadStorage;
@@ -457,6 +460,174 @@ final class V2ProtectedPayloadTest extends TestCase
         $sender->attemptSignalWithArguments('wake', $arguments);
     }
 
+    #[DataProvider('storageModes')]
+    public function testProtectedSignalWithStartCommitsOnePairAndBindsBothInputs(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-intake', self::TENANT)
+            ->withPayloadProtection();
+        $sender = $stub->withRequestId('combined');
+        $arguments = [
+            'message' => self::INPUT,
+            'quantity' => PHP_INT_MIN,
+        ];
+        $startValue = self::INPUT . '-start';
+
+        $first = $sender->attemptSignalWithStart('wake', $arguments, false, $startValue);
+        self::assertTrue($first->startedNew() && $first->accepted());
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        self::assertSame(1, (int) $run->payload_protection_version);
+        $start = $run->commands()
+            ->findOrFail($first->startCommandId());
+        $signal = $run->commands()
+            ->findOrFail($first->commandId());
+        self::assertSame($run->arguments, $start->payload);
+        self::assertSame([false, $startValue], $start->payloadArguments());
+        self::assertSame([self::INPUT, PHP_INT_MIN, null], $signal->payloadArguments());
+        self::assertSame($first->intakeGroupId(), $start->intakeGroupId());
+        self::assertSame($first->intakeGroupId(), $signal->intakeGroupId());
+        $this->assertProtectedBytes($start->payload, $offload);
+        $this->assertProtectedBytes($signal->payload, $offload);
+        self::assertNotSame($start->payload, $signal->payload);
+
+        $this->installKeys('new');
+        $repeat = $sender->attemptSignalWithStart('wake', array_reverse($arguments, true), false, $startValue);
+        self::assertTrue($repeat->retained() && $repeat->intentVerified());
+        self::assertSame($first->commandId(), $repeat->commandId());
+        self::assertSame($first->startCommandId(), $repeat->startCommandId());
+        self::assertSame($first->intakeGroupId(), $repeat->intakeGroupId());
+        $changedStart = $sender->attemptSignalWithStart('wake', $arguments, false, 'changed');
+        self::assertTrue($changedStart->requestIdConflict());
+        self::assertTrue($sender->attemptSignalWithArguments('wake', $arguments)->requestIdConflict());
+        self::assertSame(2, $run->commands()->count());
+        self::assertSame(1, $run->tasks()->count());
+
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertSame([self::INPUT, PHP_INT_MIN, null, $startValue], $stub->refresh()->output());
+
+        $nextCaller = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-intake', self::TENANT)
+            ->withRequestId('next-combined');
+        $next = $nextCaller->attemptSignalWithStart('wake', $arguments, false, 'next');
+        self::assertTrue($next->startedNew());
+        self::assertNotSame($run->id, $next->runId());
+        $successor = $nextCaller->refresh()
+            ->run();
+        self::assertNotNull($successor);
+        self::assertSame(1, (int) $successor->payload_protection_version);
+        $this->assertProtectedBytes($successor->arguments, $offload);
+        self::assertSame($run->id, $sender->attemptSignalWithStart('wake', $arguments, false, $startValue)->runId());
+    }
+
+    public function testProtectedSignalWithStartCanAdoptAnActiveRun(): void
+    {
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-adoption', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(false, 'original');
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $requestedArguments = [true, self::INPUT . '-adoption'];
+        $sender = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-adoption', self::TENANT)
+            ->withRequestId('adoption');
+        $result = $sender->attemptSignalWithStart(
+            'wake',
+            [
+                'message' => self::INPUT,
+                'quantity' => 1,
+            ],
+            ...$requestedArguments,
+        );
+        self::assertTrue($result->returnedExistingActive() && $result->accepted());
+        $start = $run->commands()
+            ->findOrFail($result->startCommandId());
+        self::assertSame($requestedArguments, $start->payloadArguments());
+        $this->assertProtectedBytes($start->payload, false);
+        self::assertSame([false, 'original'], $run->fresh()->workflowArguments());
+        self::assertSame(1, $run->tasks()->count());
+
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertSame([self::INPUT, 1, null, 'original'], $stub->refresh()->output());
+    }
+
+    public function testProtectedSignalWithStartRejectionRetainsIdentityWithoutCreatingARun(): void
+    {
+        $this->installKeys('old');
+        config([
+            'workflows.v2.structural_limits.payload_size_bytes' => 256,
+        ]);
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-refusal', self::TENANT)
+            ->withPayloadProtection();
+        $sender = $stub->withRequestId('combined-refused');
+        $arguments = [
+            'message' => self::INPUT,
+            'quantity' => 1,
+        ];
+        $startValue = str_repeat(self::INPUT, 60);
+        $result = $sender->attemptSignalWithStart('wake', $arguments, false, $startValue);
+        self::assertSame('structural_limit_exceeded', $result->rejectionReason());
+        self::assertSame('payload_size', $result->payloadValues(['structural_limit_kind'])['structural_limit_kind']);
+        self::assertNull($result->startCommandId());
+        self::assertNull($stub->refresh()->run());
+        self::assertSame(0, WorkflowTask::query()->count());
+        $command = WorkflowCommand::query()->findOrFail($result->commandId());
+        self::assertNull($command->payload);
+        self::assertNull($command->signalRecord()->sole()->arguments);
+        self::assertStringNotContainsString(self::INPUT, json_encode($command->context, JSON_THROW_ON_ERROR));
+        self::assertSame(1, WorkflowCommand::query()->count());
+
+        $this->installKeys('new');
+        $repeat = $sender->attemptSignalWithStart('wake', $arguments, false, $startValue);
+        self::assertTrue($repeat->retained() && $repeat->intentVerified());
+        self::assertSame($result->commandId(), $repeat->commandId());
+        self::assertTrue($sender->attemptSignalWithStart('wake', $arguments, false, 'changed')->requestIdConflict());
+        self::assertNull($stub->refresh()->run());
+        self::assertSame(1, WorkflowCommand::query()->count());
+    }
+
+    public function testProtectedSignalWithStartRollsBackBothCommandsWhenSignalPersistenceFails(): void
+    {
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-atomic-rollback', self::TENANT)
+            ->withPayloadProtection();
+        $sender = $stub->withRequestId('combined-rollback');
+        $fault = true;
+        WorkflowSignal::creating(static function () use (&$fault): void {
+            if ($fault) {
+                throw new RuntimeException('Injected signal persistence failure.');
+            }
+        });
+
+        $arguments = [
+            'message' => self::INPUT,
+            'quantity' => 1,
+        ];
+        try {
+            $sender->attemptSignalWithStart('wake', $arguments, false, self::INPUT);
+            self::fail('The intake unexpectedly committed.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Injected signal persistence failure.', $exception->getMessage());
+        }
+        self::assertNull($stub->refresh()->run());
+        self::assertSame(0, WorkflowCommand::query()->count());
+        self::assertSame(0, WorkflowTask::query()->count());
+
+        $fault = false;
+        $retry = $sender->attemptSignalWithStart('wake', $arguments, false, self::INPUT);
+        self::assertTrue($retry->startedNew() && $retry->accepted());
+        self::assertSame(2, WorkflowCommand::query()->count());
+        self::assertSame(1, WorkflowTask::query()->count());
+    }
+
     public function testUnsupportedIntakeCannotRecordArgumentsOnAProtectedRun(): void
     {
         $this->installKeys('old');
@@ -465,7 +636,10 @@ final class V2ProtectedPayloadTest extends TestCase
         $stub->start(self::INPUT);
 
         foreach ([
-            static fn () => $stub->attemptSignalWithStart('wake', [self::INPUT], self::INPUT),
+            static fn () => $stub->attemptRuntimeSignalWithArguments(
+                WorkflowStub::MESSAGE_STREAM_RUNTIME_SIGNAL,
+                [self::INPUT],
+            ),
             static fn () => $stub->attemptUpdate('change', self::INPUT),
         ] as $operation) {
             try {

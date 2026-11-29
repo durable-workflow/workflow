@@ -70,7 +70,16 @@ class WorkflowCommand extends Model
     public static function record(WorkflowInstance $instance, ?WorkflowRun $run, array $attributes): self
     {
         if (isset($attributes['context']['protected_signal']) && RunPayloadProtection::version($run) === null) {
-            unset($attributes['context']['protected_signal']);
+            // A refusal before run creation may still own an authenticated
+            // signal-with-start receipt, with no business payload or run row.
+            $protectedIntakeRefusal = $run === null
+                && ($attributes['command_type'] ?? null) === CommandType::Signal->value
+                && ($attributes['status'] ?? null) === CommandStatus::Rejected->value
+                && ($attributes['context']['intake']['mode'] ?? null) === 'signal_with_start'
+                && ($attributes['payload'] ?? null) === null;
+            if (! $protectedIntakeRefusal) {
+                unset($attributes['context']['protected_signal']);
+            }
         }
         $attributes = self::withRequestIdentity($instance, $attributes);
 

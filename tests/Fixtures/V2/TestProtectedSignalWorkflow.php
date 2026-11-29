@@ -28,13 +28,13 @@ use Workflow\V2\Workflow;
 ])]
 final class TestProtectedSignalWorkflow extends Workflow
 {
-    public function handle(bool $pause = true): array
+    public function handle(bool $pause = true, ?string $startValue = null): array
     {
         $arguments = signal('wake');
         if ($pause) {
             timer(1);
         }
 
-        return $arguments;
+        return $startValue === null ? $arguments : [...$arguments, $startValue];
     }
 }
