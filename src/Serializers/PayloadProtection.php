@@ -114,13 +114,47 @@ final class PayloadProtection
 
     public function open(#[SensitiveParameter] string $blob, PayloadProtectionContext $context): mixed
     {
+        return $this->openValue($blob, $context, $this->allowPlaintext);
+    }
+
+    /**
+     * @internal
+     */
+    public function openProtected(#[SensitiveParameter] string $blob, PayloadProtectionContext $context): mixed
+    {
+        return $this->openValue($blob, $context, false);
+    }
+
+    /**
+     * @internal
+     */
+    public function canWrite(): bool
+    {
+        return $this->activeKeyId !== null;
+    }
+
+    /**
+     * @internal Whether a blob carries the protected header before structural validation.
+     */
+    public static function hasFrame(string $blob): bool
+    {
+        $prefix = base64_decode(substr($blob, 0, 16), true);
+
+        return is_string($prefix) && str_starts_with($prefix, self::FRAME);
+    }
+
+    private function openValue(
+        #[SensitiveParameter] string $blob,
+        PayloadProtectionContext $context,
+        bool $allowPlaintext,
+    ): mixed {
         $bytes = base64_decode($blob, true);
         if ($bytes === false || base64_encode($bytes) !== $blob) {
             throw new PayloadProtectionException('payload_envelope_unsupported');
         }
         $plainHeader = Avro::SINGLE_OBJECT_MAGIC . Avro::VALUE_SCHEMA_FINGERPRINT;
         if (str_starts_with($bytes, $plainHeader)) {
-            if (! $this->allowPlaintext) {
+            if (! $allowPlaintext) {
                 throw new PayloadProtectionException('payload_protection_required');
             }
 
@@ -145,24 +179,6 @@ final class PayloadProtection
         }
 
         return $this->decodeValue(base64_encode($plaintext));
-    }
-
-    /**
-     * @internal
-     */
-    public function canWrite(): bool
-    {
-        return $this->activeKeyId !== null;
-    }
-
-    /**
-     * @internal Whether a blob carries the protected header before structural validation.
-     */
-    public static function hasFrame(string $blob): bool
-    {
-        $prefix = base64_decode(substr($blob, 0, 16), true);
-
-        return is_string($prefix) && str_starts_with($prefix, self::FRAME);
     }
 
     /**

@@ -15,6 +15,7 @@ use Throwable;
 use WeakMap;
 use Workflow\Serializers\AvroValueJsonProjection;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Contracts\HistoryProjectionRole;
@@ -516,6 +517,8 @@ final class WorkflowExecutor
             return null;
         }
 
+        RunPayloadProtection::assertWritable($run);
+
         // At the work deadline an opted-in run enters timeout cleanup once and
         // this task runs workflow code with the interruption (#863).
         if (TimeoutCleanup::enter($run, now())) {
@@ -712,6 +715,25 @@ final class WorkflowExecutor
             return null;
         }
         $current = $state->frame->current;
+        if (RunPayloadProtection::version($state->run) !== null
+            && ! $current instanceof AwaitCall
+            && ! $current instanceof AwaitWithTimeoutCall
+            && ! $current instanceof SideEffectCall
+            && ! $current instanceof VersionCall
+            && ! $current instanceof UpsertSearchAttributesCall
+            && ! $current instanceof UpsertMemoCall
+            && ! $current instanceof TimerCall) {
+            $this->failRun(
+                $state->run,
+                $state->task,
+                new PayloadProtectionException('payload_envelope_unsupported'),
+                'workflow_run',
+                $state->run->id,
+            );
+
+            return null;
+        }
+
         return match (true) {
             $current instanceof CancelDurableOperationCall => $this->executeCancelDurableOperation(
                 $state->run,
@@ -1385,6 +1407,8 @@ final class WorkflowExecutor
                 RedriveReplayClock::recordedAt($sideEffectEvent),
                 advanceCancellationTime: false
             );
+        } catch (PayloadProtectionException $exception) {
+            throw $exception;
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
@@ -5169,7 +5193,13 @@ final class WorkflowExecutor
         $outputCodec = is_string($run->payload_codec) && $run->payload_codec !== ''
             ? $run->payload_codec
             : CodecRegistry::defaultCodec();
-        $serializedOutput = Serializer::serializeWithCodec($outputCodec, $result);
+        $serializedOutput = RunPayloadProtection::seal(
+            RunPayloadProtection::version($run),
+            $run->namespace,
+            $outputCodec,
+            'workflow_result',
+            $result,
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($serializedOutput),
             $run,
@@ -6289,6 +6319,20 @@ final class WorkflowExecutor
             is_string($run?->namespace) ? $run->namespace : null,
         );
 
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            if ($serialized === null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'side_effect_result',
+                $serialized,
+            );
+        }
         if ($serialized === null) {
             return null;
         }
@@ -6421,7 +6465,13 @@ final class WorkflowExecutor
             : CodecRegistry::defaultCodec();
         $namespace = is_string($run->namespace) ? $run->namespace : null;
         $storedResult = ExternalPayloads::externalizeForNamespace(
-            Serializer::serializeWithCodec($payloadCodec, $result),
+            RunPayloadProtection::seal(
+                RunPayloadProtection::version($run),
+                $namespace,
+                $payloadCodec,
+                'side_effect_result',
+                $result,
+            ),
             $payloadCodec,
             $namespace,
         );

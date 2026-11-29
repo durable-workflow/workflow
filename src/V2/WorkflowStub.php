@@ -19,6 +19,7 @@ use PDOException;
 use Throwable;
 use Workflow\Serializers\AvroValueJsonProjection;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Compensation\Recovery\RecoveryRunAdmission;
 use Workflow\V2\Contracts\BufferedSignalProjectionRole;
@@ -87,6 +88,7 @@ use Workflow\V2\Support\PendingUpdateCloser;
 use Workflow\V2\Support\QueryStateReplayer;
 use Workflow\V2\Support\RoutingResolver;
 use Workflow\V2\Support\RunCommandContract;
+use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\SearchAttributeUpsertService;
 use Workflow\V2\Support\SelectedRunLocator;
 use Workflow\V2\Support\ServiceCallCancellationOrigin;
@@ -182,6 +184,8 @@ final class WorkflowStub
     private ?CommandContext $commandContext = null;
 
     private ?int $updateWaitTimeoutSeconds = null;
+
+    private bool $protectPayloads = false;
 
     /**
      * The one reserved `workflow-signal:` key this stub may admit: set only by
@@ -849,6 +853,8 @@ final class WorkflowStub
             throw new LogicException(sprintf('Workflow instance [%s] has not started yet.', $this->instance->id));
         }
 
+        RunPayloadProtection::refuseUnsupported($this->run);
+
         $resolvedTarget = $this->resolveQueryTargetForRun($this->run, $method);
 
         if ($resolvedTarget === null) {
@@ -1013,6 +1019,17 @@ final class WorkflowStub
 
         $clone = clone $this;
         $clone->updateWaitTimeoutSeconds = $seconds;
+
+        return $clone;
+    }
+
+    /**
+     * Require ProtectedValue for a new embedded run in this stub's explicit namespace.
+     */
+    public function withPayloadProtection(): self
+    {
+        $clone = clone $this;
+        $clone->protectPayloads = true;
 
         return $clone;
     }
@@ -1901,6 +1918,7 @@ final class WorkflowStub
         $task = null;
         $startedRun = null;
         $rootOutcome = null;
+        $preparedProtectedInput = null;
 
         SqliteTransaction::run(function () use (
             $metadata,
@@ -1912,6 +1930,7 @@ final class WorkflowStub
             &$command,
             &$startedRun,
             &$rootOutcome,
+            &$preparedProtectedInput,
         ): void {
             $task = null;
             $command = null;
@@ -2007,7 +2026,16 @@ final class WorkflowStub
             $runTimeoutSeconds = $startOptions->runTimeoutSeconds;
             $connection = RoutingResolver::workflowConnection($workflowClass, $metadata);
             $queue = RoutingResolver::workflowQueue($workflowClass, $metadata);
-            $command = $this->rejectIncompatibleStart($instance, $metadata->arguments, $connection, $queue);
+            $protectionVersion = $this->protectPayloads ? RunPayloadProtection::VERSION : RunPayloadProtection::version(
+                $predecessor
+            );
+            $command = $this->rejectIncompatibleStart(
+                $instance,
+                $metadata->arguments,
+                $connection,
+                $queue,
+                $protectionVersion,
+            );
             if ($command instanceof WorkflowCommand) {
                 if ($rootReservation !== null) {
                     throw new LogicException('The reserved root is incompatible with the available worker fleet.');
@@ -2035,11 +2063,30 @@ final class WorkflowStub
                 $runDeadlineAt = $predecessor->run_deadline_at;
             }
             $payloadCodec = CodecRegistry::defaultCodec();
-            $serializedArguments = ExternalPayloads::externalizeForNamespace(
-                Serializer::serializeWithCodec($payloadCodec, $metadata->arguments),
-                $payloadCodec,
-                is_string($instance->namespace) ? $instance->namespace : null,
-            );
+            $namespace = is_string($instance->namespace) ? $instance->namespace : null;
+            if ($protectionVersion === null) {
+                $serializedArguments = ExternalPayloads::externalizeForNamespace(
+                    Serializer::serializeWithCodec($payloadCodec, $metadata->arguments),
+                    $payloadCodec,
+                    $namespace,
+                );
+            } else {
+                // The transaction may retry after offload. Keep one envelope
+                // and reference for this admission even if it has to retry.
+                $preparedProtectedInput ??= ExternalPayloads::externalizeForNamespace(
+                    RunPayloadProtection::seal(
+                        $protectionVersion,
+                        $namespace,
+                        $payloadCodec,
+                        'workflow_input',
+                        $metadata->arguments
+                    ),
+                    $payloadCodec,
+                    $namespace,
+                );
+                $serializedArguments = $preparedProtectedInput;
+                StructuralLimits::guardPayloadSize($serializedArguments);
+            }
 
             /** @var WorkflowRun $run */
             $run = self::runQuery()->create([
@@ -2069,6 +2116,9 @@ final class WorkflowStub
                 'status' => RunStatus::Pending->value,
                 'compatibility' => WorkerCompatibility::current(),
                 'payload_codec' => $payloadCodec,
+                ...($protectionVersion === null ? [] : [
+                    'payload_protection_version' => $protectionVersion,
+                ]),
                 'arguments' => $serializedArguments,
                 'connection' => $connection,
                 'queue' => $queue,
@@ -2203,8 +2253,14 @@ final class WorkflowStub
         $canReturnExisting = $startOptions->duplicateStartPolicy === DuplicateStartPolicy::ReturnExistingActive
             && in_array($run->status, [RunStatus::Pending, RunStatus::Running, RunStatus::Waiting], true);
 
+        $protectionVersion = RunPayloadProtection::version($run);
+        if ($this->protectPayloads && $protectionVersion === null) {
+            throw new PayloadProtectionException('payload_protection_required');
+        }
+        $codec = $run->payload_codec ?? CodecRegistry::defaultCodec();
+
         $command = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
-            $commandContext ?? $this->resolvedCommandContext(),
+            $this->startPayloadContext($commandContext, $protectionVersion),
             [
                 'command_type' => CommandType::Start->value,
                 'target_scope' => 'instance',
@@ -2214,10 +2270,13 @@ final class WorkflowStub
                 'outcome' => $canReturnExisting
                     ? CommandOutcome::ReturnedExistingActive->value
                     : CommandOutcome::RejectedDuplicate->value,
-                'payload_codec' => $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                'payload' => Serializer::serializeWithCodec(
-                    $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                    $metadata->arguments
+                'payload_codec' => $codec,
+                'payload' => RunPayloadProtection::seal(
+                    $protectionVersion,
+                    $run->namespace,
+                    $codec,
+                    'workflow_input',
+                    $metadata->arguments,
                 ),
                 'rejection_reason' => $canReturnExisting
                     ? null
@@ -2306,6 +2365,7 @@ final class WorkflowStub
         array $arguments,
         ?string $connection,
         ?string $queue,
+        ?int $protectionVersion,
     ): ?WorkflowCommand {
         $reason = WorkflowStartGate::blockedReason(WorkerCompatibility::current(), $connection, $queue);
         if ($reason === null) {
@@ -2322,6 +2382,7 @@ final class WorkflowStub
                 $connection,
                 $queue,
             ) ?? sprintf('Workflow instance [%s] cannot start.', $instance->id),
+            $protectionVersion,
         );
     }
 
@@ -2364,9 +2425,19 @@ final class WorkflowStub
             'applied_at' => now(),
         ];
 
-        return WorkflowCommand::record($instance, $run, $commandContext === null
-            ? $this->commandAttributes($attributes)
-            : $this->commandAttributesForContext($commandContext, $attributes));
+        return WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
+            $this->startPayloadContext($commandContext, RunPayloadProtection::version($run)),
+            $attributes,
+        ));
+    }
+
+    private function startPayloadContext(?CommandContext $context, ?int $version): CommandContext
+    {
+        $context ??= $this->resolvedCommandContext();
+
+        return $version === null ? $context : $context->with([
+            'payload_protection_version' => $version,
+        ]);
     }
 
     /**
@@ -2951,6 +3022,7 @@ final class WorkflowStub
             }
 
             $currentRun = $this->currentRunForInstance($instance, true);
+            RunPayloadProtection::refuseUnsupported($currentRun);
 
             if (! $currentRun instanceof WorkflowRun) {
                 $command = $this->rejectCommand(
@@ -2974,6 +3046,7 @@ final class WorkflowStub
                 $run = self::runQuery()
                     ->lockForUpdate()
                     ->findOrFail($this->selectedRunId);
+                RunPayloadProtection::refuseUnsupported($run);
                 $updateName = $method;
                 $updateCommandAttributes = $this->updateCommandPayloadAttributes($updateName, $arguments);
                 $updateCommandAttributes['intent_digest'] = $this->updateIntentDigest($run, $updateName, $arguments);
@@ -3661,6 +3734,7 @@ final class WorkflowStub
         ?string $payloadCodec,
     ): WorkflowRun|WorkflowCommand {
         $currentRun = $this->currentRunForInstance($instance, true);
+        RunPayloadProtection::refuseUnsupported($currentRun);
         if (! $currentRun instanceof WorkflowRun) {
             $command = $this->rejectCommand(
                 $instance,
@@ -3680,6 +3754,7 @@ final class WorkflowStub
             $run = self::runQuery()
                 ->lockForUpdate()
                 ->findOrFail($this->selectedRunId);
+            RunPayloadProtection::refuseUnsupported($run);
 
             if ($run->id !== $currentRun->id) {
                 $command = $this->rejectCommand(
@@ -3832,6 +3907,9 @@ final class WorkflowStub
         StartOptions $startOptions,
     ): SignalWithStartResult {
         $this->validateCommandRequestId(CommandType::Signal);
+        if ($this->protectPayloads) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
 
         if ($name === '') {
             throw new LogicException('Signal name cannot be empty.');
@@ -3934,6 +4012,7 @@ final class WorkflowStub
             }
 
             $currentRun = $this->currentRunForInstance($instance, true);
+            RunPayloadProtection::refuseUnsupported($currentRun);
 
             if ($currentRun instanceof WorkflowRun && $this->runIsActive($currentRun)) {
                 [$startCommand, $signalCommand, $task] = $this->admitSignalWithExistingStart(
@@ -5410,22 +5489,33 @@ final class WorkflowStub
         array $arguments,
         string $reason,
         string $message,
+        ?int $protectionVersion,
     ): WorkflowCommand {
         /** @var WorkflowCommand $command */
-        $command = WorkflowCommand::record($instance, null, $this->commandAttributes([
-            'command_type' => CommandType::Start->value,
-            'target_scope' => 'instance',
-            'status' => CommandStatus::Rejected->value,
-            'outcome' => $this->rejectionOutcome($reason),
-            'payload_codec' => CodecRegistry::defaultCodec(),
-            'payload' => Serializer::serializeWithCodec(CodecRegistry::defaultCodec(), [
-                'arguments' => $arguments,
-                'reason' => $reason,
-                'message' => $message,
-            ]),
-            'rejection_reason' => $reason,
-            'rejected_at' => now(),
-        ]));
+        $codec = CodecRegistry::defaultCodec();
+        $command = WorkflowCommand::record($instance, null, $this->commandAttributesForContext(
+            $this->startPayloadContext(null, $protectionVersion),
+            [
+                'command_type' => CommandType::Start->value,
+                'target_scope' => 'instance',
+                'status' => CommandStatus::Rejected->value,
+                'outcome' => $this->rejectionOutcome($reason),
+                'payload_codec' => $codec,
+                'payload' => RunPayloadProtection::seal(
+                    $protectionVersion,
+                    $instance->namespace,
+                    $codec,
+                    'workflow_input',
+                    [
+                        'arguments' => $arguments,
+                        'reason' => $reason,
+                        'message' => $message,
+                    ],
+                ),
+                'rejection_reason' => $reason,
+                'rejected_at' => now(),
+            ]
+        ));
 
         return $command;
     }

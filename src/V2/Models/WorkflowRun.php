@@ -11,12 +11,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Workflow\Serializers\CodecRegistry;
-use Workflow\Serializers\Serializer;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Exceptions\WorkflowOutputCodecUnavailableException;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
+use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\UtcScheduleTimestamp;
 
 class WorkflowRun extends Model
@@ -278,6 +279,10 @@ class WorkflowRun extends Model
     public function workflowArguments(): array
     {
         if ($this->arguments === null) {
+            if (RunPayloadProtection::version($this) !== null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
             return [];
         }
 
@@ -290,6 +295,10 @@ class WorkflowRun extends Model
     public function workflowOutput(): mixed
     {
         if ($this->output === null) {
+            if ($this->status === RunStatus::Completed && RunPayloadProtection::version($this) !== null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
             return null;
         }
 
@@ -413,11 +422,13 @@ class WorkflowRun extends Model
             is_string($this->namespace) ? $this->namespace : null,
         );
 
-        if (is_string($this->payload_codec) && $this->payload_codec !== '') {
-            return Serializer::unserializeWithCodec($this->payload_codec, $blob);
-        }
-
-        return Serializer::unserializeWithCodec('avro', $blob);
+        return RunPayloadProtection::open(
+            RunPayloadProtection::version($this),
+            is_string($this->namespace) ? $this->namespace : null,
+            is_string($this->payload_codec) && $this->payload_codec !== '' ? $this->payload_codec : 'avro',
+            'workflow_input',
+            $blob,
+        );
     }
 
     /**
@@ -434,6 +445,12 @@ class WorkflowRun extends Model
             is_string($this->namespace) ? $this->namespace : null,
         );
 
-        return Serializer::unserializeWithCodec($codec, $blob);
+        return RunPayloadProtection::open(
+            RunPayloadProtection::version($this),
+            is_string($this->namespace) ? $this->namespace : null,
+            $codec,
+            'workflow_result',
+            $blob,
+        );
     }
 }

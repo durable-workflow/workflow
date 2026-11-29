@@ -20,6 +20,7 @@ use Workflow\V2\Support\CommandSequence;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\MessageStreamCursor;
+use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\ServiceCallEffectIdentity;
 
 class WorkflowCommand extends Model
@@ -165,6 +166,10 @@ class WorkflowCommand extends Model
 
     public function targetName(): ?string
     {
+        if ($this->startPayloadProtectionVersion() !== null) {
+            return null;
+        }
+
         if (is_string($this->payload) && ExternalPayloads::isStoredReference($this->payload)) {
             $name = $this->commandContext()['signal_name'] ?? null;
 
@@ -589,6 +594,20 @@ class WorkflowCommand extends Model
             ? $this->payload_codec
             : null;
 
+        $version = $this->startPayloadProtectionVersion();
+        if ($version !== null) {
+            $namespace = $this->workflow_run_id === null
+                ? $this->instance()
+                    ->value('namespace')
+                : $this->run()
+                    ->value('namespace');
+            $namespace = is_string($namespace) ? $namespace : null;
+            $blob = ExternalPayloads::resolveStoredPayload($this->payload, $codec, $namespace);
+            $payload = RunPayloadProtection::open($version, $namespace, $codec ?? 'avro', 'workflow_input', $blob);
+
+            return is_array($payload) ? $payload : null;
+        }
+
         $namespace = null;
 
         // Inline bytes do not consult namespace storage policy. Timeline
@@ -627,5 +646,15 @@ class WorkflowCommand extends Model
         }
 
         return $payload;
+    }
+
+    private function startPayloadProtectionVersion(): ?int
+    {
+        if ($this->command_type !== CommandType::Start) {
+            return null;
+        }
+        $version = $this->commandContext()['payload_protection_version'] ?? null;
+
+        return $version === null ? null : (int) $version;
     }
 }

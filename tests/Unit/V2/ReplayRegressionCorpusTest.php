@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Fixtures\V2\TestReplayMapOrderWorkflow;
 use Tests\Fixtures\V2\TestTracingReplayWorkflow;
+use Tests\Support\ProtectedReplayFixture;
 use Throwable;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Enums\HistoryEventType;
@@ -83,6 +84,11 @@ final class ReplayRegressionCorpusTest extends TestCase
     public function testFixtureExecutesThroughColdReplayRunner(array $fixture): void
     {
         $this->assertHistoryPayloadContract($fixture);
+        if (isset($fixture['protected_payload'])) {
+            $this->assertStepMatches($fixture['expected'], ProtectedReplayFixture::step($fixture), $fixture['id']);
+
+            return;
+        }
         if (isset($fixture['reservation_replay'])) {
             $scheduled = array_values(array_filter($fixture['history'], static fn (array $event): bool =>
                 $event['event_type'] === 'ChildWorkflowScheduled'))[0];

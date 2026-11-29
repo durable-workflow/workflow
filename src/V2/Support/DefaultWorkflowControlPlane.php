@@ -231,6 +231,9 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     'status' => RunStatus::Pending->value,
                     'compatibility' => $source->compatibility,
                     'payload_codec' => $source->payload_codec,
+                    ...(($protectionVersion = RunPayloadProtection::version($source)) === null ? [] : [
+                        'payload_protection_version' => $protectionVersion,
+                    ]),
                     'arguments' => $source->arguments,
                     'run_timeout_seconds' => $runTimeoutSeconds,
                     'execution_deadline_at' => $executionDeadlineAt,

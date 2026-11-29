@@ -306,6 +306,14 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 );
             }
 
+            if (RunPayloadProtection::version($run) !== null) {
+                return self::claimRejected(
+                    $taskId,
+                    'payload_envelope_unsupported',
+                    'Protected workflow runs require embedded queue workers.',
+                );
+            }
+
             TaskCompatibility::sync($task, $run);
 
             if (TaskBackendCapabilities::recordClaimFailureIfUnsupported($task) !== null) {
@@ -1410,6 +1418,17 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                         'reason' => $deadlineClose === WorkflowExecutor::DEADLINE_CLOSING
                             ? 'run_deadline_closing'
                             : 'run_timed_out',
+                    ];
+                }
+
+                if (RunPayloadProtection::version($run) !== null) {
+                    return [
+                        'completed' => false,
+                        'task_id' => $taskId,
+                        'workflow_run_id' => $run->id,
+                        'run_status' => $run->status->value,
+                        'created_task_ids' => [],
+                        'reason' => 'payload_envelope_unsupported',
                     ];
                 }
 

@@ -11,6 +11,7 @@ use LogicException;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CancellationContext;
 use Workflow\V2\Contracts\YieldedCommand;
@@ -1516,6 +1517,7 @@ final class WorkflowFiberRunner
             $this->historyEvents,
             $this->payloadCodec,
             $this->namespace,
+            RunPayloadProtection::version($this->workflow->run),
         );
         $this->recordedVersionMarkers = self::indexRecordedVersionMarkers($this->historyEvents);
         $this->versionDecisions->replaceMarkers($this->recordedVersionMarkers);
@@ -2603,6 +2605,7 @@ final class WorkflowFiberRunner
         array $historyEvents,
         string $payloadCodec,
         ?string $namespace,
+        ?int $protectionVersion,
     ): array {
         $sideEffects = [];
 
@@ -2614,17 +2617,31 @@ final class WorkflowFiberRunner
             $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
             $sequence = self::eventSequence($event, $payload);
 
-            if ($sequence === null || ! array_key_exists('result', $payload)) {
+            if ($sequence === null) {
                 continue;
             }
 
-            $sideEffects[$sequence] = [
-                'result' => self::decodePayload(
-                    $payload['result'],
-                    $payloadCodec,
-                    self::stringValue($payload['payload_codec'] ?? null),
+            $eventCodec = self::stringValue($payload['payload_codec'] ?? null);
+            $value = $payload['result'] ?? null;
+            if ($protectionVersion === null) {
+                if (! array_key_exists('result', $payload)) {
+                    continue;
+                }
+                $result = self::decodePayload($value, $payloadCodec, $eventCodec, $namespace);
+            } else {
+                $codec = self::payloadCodec($value, $eventCodec, $payloadCodec);
+                $bytes = ExternalPayloads::payloadBlob($value, $codec, $namespace);
+                $result = RunPayloadProtection::open(
+                    $protectionVersion,
                     $namespace,
-                ),
+                    $codec,
+                    'side_effect_result',
+                    $bytes ?? throw new PayloadProtectionException('payload_protection_required'),
+                );
+            }
+
+            $sideEffects[$sequence] = [
+                'result' => $result,
                 'recorded_at' => self::eventTime($payload['reused_recorded_at'] ?? null)
                     ?? self::eventRecordedAt($event, $payload),
             ];
