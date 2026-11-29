@@ -49,6 +49,16 @@ final class PhpClassScheduleStarter implements ScheduleWorkflowStarter
             runTimeoutSeconds: $action['run_timeout_seconds'] ?? null,
         );
 
+        if (SchedulePayloadProtection::marked($action)) {
+            $result = $stub->startWithProtectedScheduleInput(
+                $schedule,
+                new WorkflowOptions($schedule->connection, $schedule->queue),
+                $startOptions,
+            );
+
+            return new ScheduleStartResult(instanceId: $result->instanceId(), runId: $result->runId());
+        }
+
         $arguments = array_values(is_array($action['input'] ?? null) ? $action['input'] : []);
 
         $scheduleConnection = $schedule->connection;

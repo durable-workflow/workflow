@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
 use Tests\Fixtures\V2\TestContinueAsNewLargePayloadWorkflow;
 use Tests\Fixtures\V2\TestProtectedChildParentWorkflow;
+use Tests\Fixtures\V2\TestProtectedChildWorkflow;
 use Tests\Fixtures\V2\TestProtectedContinuationWorkflow;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
@@ -28,10 +29,12 @@ use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\ExternalPayloadStorageDriver;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
+use Workflow\V2\Contracts\ScheduleWorkflowStarter;
 use Workflow\V2\Enums\CommandType;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
+use Workflow\V2\Exceptions\StructuralLimitExceededException;
 use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
@@ -49,11 +52,13 @@ use Workflow\V2\Support\ExternalPayloadStorage;
 use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\HistoryTimeline;
 use Workflow\V2\Support\LocalFilesystemExternalPayloadStorage;
+use Workflow\V2\Support\PhpClassScheduleStarter;
 use Workflow\V2\Support\RunActivityView;
 use Workflow\V2\Support\RunDetailView;
 use Workflow\V2\Support\RunSignalView;
 use Workflow\V2\Support\RunTimelineProjector;
 use Workflow\V2\Support\RunUpdateView;
+use Workflow\V2\Support\ScheduleManager;
 use Workflow\V2\Support\WorkflowContinuationCache;
 use Workflow\V2\Webhooks;
 use Workflow\V2\WorkflowStub;
@@ -1393,6 +1398,184 @@ final class V2ProtectedPayloadTest extends TestCase
         }
         self::assertEquals($expected, $stub->refresh()->output());
         self::assertEquals($expected, $stub->query('result'));
+    }
+
+    #[DataProvider('storageModes')]
+    public function testProtectedScheduleStartsOpaqueAndPreservesTypedInput(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $originalStorage = $offload ? $this->app->make(ExternalPayloadStoragePolicy::class) : null;
+        $input = [self::INPUT, PHP_INT_MIN];
+        $schedule = ScheduleManager::create(
+            'protected-template',
+            TestProtectedChildWorkflow::class,
+            '*/5 * * * *',
+            $input,
+            maxRuns: 3,
+            namespace: self::TENANT,
+            executionTimeoutSeconds: 180,
+            runTimeoutSeconds: 120,
+            protectPayloads: true,
+        );
+        self::assertArrayNotHasKey('input', $schedule->action);
+        self::assertNull($schedule->workflow_arguments);
+        $stored = $schedule->action['protected_input'];
+        $this->assertProtectedBytes($stored, $offload);
+        self::assertSame(self::PROTECTED, ScheduleManager::describe($schedule)->action['input']);
+        self::assertArrayNotHasKey('protected_input', ScheduleManager::describe($schedule)->action);
+        $created = $schedule->historyEvents()
+            ->sole();
+        self::assertEquals($schedule->action, $created->payload['action']);
+
+        // An unchanged action keeps its stored envelope, even after the write key rotates.
+        $this->installKeys('new');
+        $action = $schedule->action;
+        unset($action['payload_protection_version'], $action['protected_input']);
+        $action['input'] = $input;
+        ScheduleManager::update($schedule, action: $action, protectPayloads: true);
+        self::assertSame($stored, $schedule->fresh()->action['protected_input']);
+        self::assertSame(1, $schedule->historyEvents()->count());
+
+        $this->expectNoKeyLookup();
+        $storage = $this->createMock(ExternalPayloadStoragePolicy::class);
+        $storage->expects(self::never())->method('driverFor');
+        $this->app->instance(ExternalPayloadStoragePolicy::class, $storage);
+        ScheduleManager::update($schedule, notes: 'Operator metadata');
+        $occurrence = $schedule->next_fire_at;
+        self::assertNotNull($occurrence);
+        $this->travelTo($occurrence);
+        $trigger = ScheduleManager::triggerDetailed($schedule, occurrenceTime: $occurrence);
+        self::assertSame('triggered', $trigger->outcome);
+        self::assertNotNull($trigger->runId);
+        self::assertSame('skipped', ScheduleManager::triggerDetailed($schedule, occurrenceTime: $occurrence)->outcome);
+        self::assertSame(1, (int) $schedule->fresh()->fires_count);
+        self::assertSame(2, (int) $schedule->fresh()->remaining_actions);
+
+        $stub = WorkflowStub::loadRun($trigger->runId, self::TENANT);
+        $run = $stub->run();
+        self::assertNotNull($run);
+        self::assertSame(1, (int) $run->payload_protection_version);
+        self::assertSame($stored, $run->arguments);
+        self::assertSame($stored, $run->commands()->sole()->payload);
+        self::assertTrue($occurrence->copy()->addSeconds(180)->equalTo($run->execution_deadline_at));
+        self::assertTrue($occurrence->copy()->addSeconds(120)->equalTo($run->run_deadline_at));
+        $started = $run->historyEvents()
+            ->where('event_type', HistoryEventType::WorkflowStarted->value)->sole();
+        self::assertEquals(
+            ExternalPayloads::historyValue($stored, 'avro', self::TENANT),
+            $started->payload['command']['payload'],
+        );
+
+        if ($originalStorage !== null) {
+            $this->app->instance(ExternalPayloadStoragePolicy::class, $originalStorage);
+        } else {
+            $this->app->forgetInstance(ExternalPayloadStoragePolicy::class);
+        }
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->installKeys('new', retainOld: false);
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertSame(TaskStatus::Ready, $task->fresh()->status);
+        self::assertSame('payload_key_unavailable', $task->fresh()->last_error);
+        $this->installKeys('new');
+        $this->travel(61)
+            ->seconds();
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertEquals(
+            [self::INPUT, PHP_INT_MIN, AvroBinaryValue::fromBytes("\x00\xff"), null],
+            $stub->refresh()
+                ->output(),
+        );
+    }
+
+    public function testProtectedScheduleRefusesStalePlaintextReplacementAndIncompatibleStarters(): void
+    {
+        $this->installKeys('old');
+        $schedule = ScheduleManager::create(
+            'protected-replacement',
+            TestProtectedChildWorkflow::class,
+            '*/5 * * * *',
+            ['original legacy value', 1],
+            namespace: self::TENANT,
+        );
+        $stale = $schedule->fresh();
+        $action = $schedule->action;
+        $action['input'] = [self::INPUT, PHP_INT_MIN];
+        ScheduleManager::update($schedule, action: $action, protectPayloads: true);
+        $stored = $schedule->action['protected_input'];
+        $this->expectNoKeyLookup();
+        try {
+            ScheduleManager::update($stale, action: $action);
+            self::fail('The stale action unexpectedly replaced protected input.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_protection_required', $exception->getMessage());
+        }
+        self::assertSame($stored, $schedule->fresh()->action['protected_input']);
+        self::assertArrayNotHasKey('input', $schedule->fresh()->action);
+        $updated = $schedule->historyEvents()
+            ->where('event_type', HistoryEventType::ScheduleUpdated->value)->sole();
+        self::assertArrayNotHasKey('input', $updated->payload['action']);
+
+        $starter = $this->createMock(ScheduleWorkflowStarter::class);
+        $starter->expects(self::never())->method('start');
+        $this->app->instance(ScheduleWorkflowStarter::class, $starter);
+        try {
+            ScheduleManager::triggerDetailed($schedule);
+            self::fail('An incompatible starter unexpectedly received protected input.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_envelope_unsupported', $exception->getMessage());
+        }
+
+        $this->app->instance(ScheduleWorkflowStarter::class, new PhpClassScheduleStarter());
+        $tampered = $schedule->action;
+        $tampered['protected_input'] = Avro::serialize([self::INPUT, PHP_INT_MIN]);
+        $schedule->forceFill([
+            'action' => $tampered,
+        ])->save();
+        try {
+            ScheduleManager::triggerDetailed($schedule);
+            self::fail('A substituted plaintext frame unexpectedly started.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_protection_required', $exception->getMessage());
+        }
+        self::assertSame(0, (int) $schedule->fresh()->fires_count);
+        self::assertNull($schedule->fresh()->latest_workflow_instance_id);
+    }
+
+    public function testProtectedScheduleChecksNewSizeLimitWithoutReadingExternalPayload(): void
+    {
+        $this->useExternalStorage();
+        $this->installKeys('old');
+        $schedule = ScheduleManager::create(
+            'protected-template-size',
+            TestProtectedChildWorkflow::class,
+            '*/5 * * * *',
+            [str_repeat(self::INPUT, 100), PHP_INT_MIN],
+            namespace: self::TENANT,
+            protectPayloads: true,
+        );
+        $stored = $schedule->action['protected_input'];
+        self::assertLessThan(1024, strlen($stored));
+        self::assertGreaterThan(1024, ExternalPayloads::storedEnvelope($stored)['external_storage']['size_bytes']);
+        config([
+            'workflows.v2.structural_limits.payload_size_bytes' => 1024,
+        ]);
+        $this->expectNoKeyLookup();
+        $storage = $this->createMock(ExternalPayloadStoragePolicy::class);
+        $storage->expects(self::never())->method('driverFor');
+        $this->app->instance(ExternalPayloadStoragePolicy::class, $storage);
+
+        try {
+            ScheduleManager::triggerDetailed($schedule);
+            self::fail('The oversized scheduled payload unexpectedly started.');
+        } catch (StructuralLimitExceededException $exception) {
+            self::assertSame('payload_size', $exception->limitKind->value);
+        }
+        self::assertSame(0, (int) $schedule->fresh()->fires_count);
+        self::assertNull($schedule->fresh()->latest_workflow_instance_id);
     }
 
     public static function protectedChildModes(): iterable

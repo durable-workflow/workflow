@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\ScheduleStatus;
 use Workflow\V2\Support\ConfiguredV2Models;
+use Workflow\V2\Support\SchedulePayloadProtection;
 use Workflow\V2\Support\UtcScheduleTimestamp;
 
 /**
@@ -115,6 +116,9 @@ class WorkflowSchedule extends Model
     public function getWorkflowArgumentsAttribute(): ?array
     {
         $action = is_array($this->action) ? $this->action : [];
+        if (SchedulePayloadProtection::marked($action)) {
+            return null;
+        }
         $input = $action['input'] ?? null;
 
         return is_array($input) ? array_values($input) : null;

@@ -57,6 +57,7 @@ use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowLink;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
+use Workflow\V2\Models\WorkflowSchedule;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
@@ -90,6 +91,7 @@ use Workflow\V2\Support\QueryStateReplayer;
 use Workflow\V2\Support\RoutingResolver;
 use Workflow\V2\Support\RunCommandContract;
 use Workflow\V2\Support\RunPayloadProtection;
+use Workflow\V2\Support\SchedulePayloadProtection;
 use Workflow\V2\Support\SearchAttributeUpsertService;
 use Workflow\V2\Support\SelectedRunLocator;
 use Workflow\V2\Support\ServiceCallCancellationOrigin;
@@ -187,6 +189,8 @@ final class WorkflowStub
     private ?int $updateWaitTimeoutSeconds = null;
 
     private bool $protectPayloads = false;
+
+    private ?string $protectedScheduleInput = null;
 
     /**
      * The one reserved `workflow-signal:` key this stub may admit: set only by
@@ -1038,6 +1042,25 @@ final class WorkflowStub
         $clone->protectPayloads = true;
 
         return $clone;
+    }
+
+    /**
+     * @internal Admit the protected input of a locked application schedule.
+     */
+    public function startWithProtectedScheduleInput(
+        WorkflowSchedule $schedule,
+        \Workflow\WorkflowOptions $routing,
+        StartOptions $options,
+    ): StartResult {
+        if ($schedule->namespace !== $this->instance->namespace
+            || $schedule->workflow_class !== $this->instance->workflow_class) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
+
+        $stub = $this->withPayloadProtection();
+        $stub->protectedScheduleInput = SchedulePayloadProtection::storedInput($schedule);
+
+        return $stub->start($routing, $options);
     }
 
     public function start(...$arguments): StartResult
@@ -2097,9 +2120,12 @@ final class WorkflowStub
                 $executionDeadlineAt = $predecessor->execution_deadline_at;
                 $runDeadlineAt = $predecessor->run_deadline_at;
             }
-            $payloadCodec = CodecRegistry::defaultCodec();
+            $payloadCodec = $this->protectedScheduleInput === null ? CodecRegistry::defaultCodec() : 'avro';
             $namespace = is_string($instance->namespace) ? $instance->namespace : null;
-            if ($protectionVersion === null) {
+            if ($this->protectedScheduleInput !== null) {
+                $serializedArguments = $this->protectedScheduleInput;
+                StructuralLimits::guardPayloadSize($serializedArguments);
+            } elseif ($protectionVersion === null) {
                 $serializedArguments = ExternalPayloads::externalizeForNamespace(
                     Serializer::serializeWithCodec($payloadCodec, $metadata->arguments),
                     $payloadCodec,
@@ -2292,6 +2318,9 @@ final class WorkflowStub
         $context = $commandContext ?? $this->resolvedCommandContext();
         $this->assertCommandProtectionMode($run, $context->supportsProtectedPayloads());
         $codec = $run->payload_codec ?? CodecRegistry::defaultCodec();
+        if ($this->protectedScheduleInput !== null && ($protectionVersion !== RunPayloadProtection::VERSION || $codec !== 'avro')) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
 
         $command = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
             $this->startPayloadContext($commandContext, $protectionVersion),
@@ -2305,7 +2334,7 @@ final class WorkflowStub
                     ? CommandOutcome::ReturnedExistingActive->value
                     : CommandOutcome::RejectedDuplicate->value,
                 'payload_codec' => $codec,
-                'payload' => RunPayloadProtection::seal(
+                'payload' => $this->protectedScheduleInput ?? RunPayloadProtection::seal(
                     $protectionVersion,
                     $run->namespace,
                     $codec,
@@ -2406,18 +2435,17 @@ final class WorkflowStub
             return null;
         }
 
-        return $this->rejectStartCommand(
-            $instance,
-            $arguments,
-            $reason,
-            WorkflowStartGate::blockedMessage(
-                sprintf('Workflow instance [%s] cannot start.', $instance->id),
-                WorkerCompatibility::current(),
-                $connection,
-                $queue,
-            ) ?? sprintf('Workflow instance [%s] cannot start.', $instance->id),
-            $protectionVersion,
-        );
+        $message = WorkflowStartGate::blockedMessage(
+            sprintf('Workflow instance [%s] cannot start.', $instance->id),
+            WorkerCompatibility::current(),
+            $connection,
+            $queue,
+        ) ?? sprintf('Workflow instance [%s] cannot start.', $instance->id);
+        if ($this->protectedScheduleInput !== null) {
+            throw new WorkflowExecutionUnavailableException('start', $instance->id, $reason, $message);
+        }
+
+        return $this->rejectStartCommand($instance, $arguments, $reason, $message, $protectionVersion);
     }
 
     private function recordInitialStartAccepted(
