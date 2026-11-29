@@ -2,10 +2,18 @@
 
 ## Unreleased
 
-- Embedded V2 `all()` and `parallel()` can cancel open work after the first
-  failure or wait for every member's value or failure. Both policies are
-  opt-in. When omitted, sibling work continues under its existing
-  cancellation and run-close policies. (durable-workflow/.github#232)
+## 2.44.0 - 2026-11-29
+
+- Embedded V2 `all()` and `parallel()` can cancel eligible remaining members
+  after the first failure or wait for every member's value or failure.
+  With the default policy, siblings keep running under their existing
+  cancellation and run-close policies. Update the workers that serve a
+  workflow before enabling an explicit policy in it. (durable-workflow/.github#232)
+- Ordinary child-workflow groups schedule up to 256 starts per workflow task.
+  The next task resumes from recorded child starts, and the last batch commits
+  before the parent observes an earlier child failure. (#1322)
+- Deferred run projections reuse tasks they already loaded. (#1320)
+- Workflow task queue timeouts report the affected task ID. (#1319)
 
 ## 2.43.0 - 2026-11-28
 
