@@ -1092,11 +1092,19 @@ final class WorkflowFiberRunner
 
             $resolution = $this->durableLeafResolution($descriptor['call'], $sequence, $identity);
             if ($resolution['failure'] instanceof Throwable) {
+                $recordedAt = $resolution['recorded_at'];
+                if ($call->failurePolicy !== null) {
+                    $eventTime = $event->recorded_at;
+                    $recordedAt = $eventTime === null ? null : CarbonImmutable::createFromTimestampMs(
+                        $eventTime->getTimestampMs()
+                    );
+                }
+
                 return [
                     'resolved' => true,
                     'value' => null,
                     'failure' => $resolution['failure'],
-                    'recorded_at' => $resolution['recorded_at'],
+                    'recorded_at' => $recordedAt,
                 ];
             }
 

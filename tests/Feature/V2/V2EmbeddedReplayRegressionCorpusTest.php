@@ -3319,6 +3319,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
 
             if (in_array($fixture['id'], [
                 'embedded-parallel-propagate-same-millisecond',
+                'embedded-parallel-explicit-failure-clock',
                 'embedded-parallel-cancel-sibling',
                 'embedded-parallel-settle-last-member',
             ], true)) {
