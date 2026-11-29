@@ -41,17 +41,29 @@ final class NamespaceIdentity
     {
         $column = $query->getModel()
             ->qualifyColumn('namespace');
+        self::constrainColumn($query, $column, $namespace);
+
+        return $query;
+    }
+
+    /**
+     * Add an indexed namespace predicate plus an exact comparison for database
+     * collations that otherwise fold case or accents.
+     */
+    public static function constrainColumn(Builder|QueryBuilder $query, string $column, ?string $namespace): void
+    {
         $query->where($column, $namespace);
         if ($namespace === null) {
-            return $query;
+            return;
         }
 
         // Retain the ordinary indexed predicate and enforce exact identity
         // even when the database's default collation folds case.
-        $column = $query->getQuery()
+        $base = $query instanceof Builder ? $query->getQuery() : $query;
+        $column = $base
             ->getGrammar()
             ->wrap($column);
-        $comparison = match ($query->getQuery()->getConnection()->getDriverName()) {
+        $comparison = match ($base->getConnection()->getDriverName()) {
             'mysql', 'mariadb' => "CAST({$column} AS BINARY) = CAST(? AS BINARY)",
             'sqlite' => "CAST({$column} AS BLOB) = CAST(? AS BLOB)",
             'pgsql' => "CAST({$column} AS TEXT) COLLATE \"C\" = CAST(? AS TEXT) COLLATE \"C\"",
@@ -61,7 +73,5 @@ final class NamespaceIdentity
         if ($comparison !== null) {
             $query->whereRaw($comparison, [$namespace]);
         }
-
-        return $query;
     }
 }

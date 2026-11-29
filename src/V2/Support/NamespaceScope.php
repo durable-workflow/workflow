@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Workflow\V2\Support;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use Workflow\V2\Models\ActivityAttempt;
+use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowServiceCall;
 use Workflow\V2\Models\WorkflowTask;
@@ -265,6 +268,46 @@ final class NamespaceScope
     }
 
     /**
+     * Limit tasks and require their recorded namespace, run and instance to
+     * agree with this scope. Inconsistent legacy rows fail closed.
+     */
+    public function applyToOwnedTasks($query, string $namespaceColumn = 'namespace'): void
+    {
+        if ($this->namespaces === null) {
+            return;
+        }
+
+        if ($this->namespaces === []) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $representations = [];
+        foreach ($this->namespaces as $namespace) {
+            $representations = [
+                ...$representations,
+                ...($namespace === self::DEFAULT_NAMESPACE ? [self::DEFAULT_NAMESPACE, '', null] : [$namespace]),
+            ];
+        }
+
+        $query->where(static function (Builder $owned) use ($namespaceColumn, $representations): void {
+            foreach ($representations as $index => $namespace) {
+                $method = $index === 0 ? 'where' : 'orWhere';
+                $owned->{$method}(static function (Builder $sameOwner) use ($namespace, $namespaceColumn): void {
+                    NamespaceIdentity::constrainColumn($sameOwner, $namespaceColumn, $namespace);
+                    $sameOwner->whereHas('run', static function (Builder $run) use ($namespace): void {
+                        NamespaceIdentity::constrain($run, $namespace)
+                            ->whereHas('instance', static function (Builder $instance) use ($namespace): void {
+                                NamespaceIdentity::constrain($instance, $namespace);
+                            });
+                    });
+                });
+            }
+        });
+    }
+
+    /**
      * Gate for a queued task job, including jobs serialized before this check
      * existed. A refused job leaves the task untouched for its own app's
      * worker or repair pass.
@@ -311,6 +354,86 @@ final class NamespaceScope
     public function admitsTask(string $taskId): bool
     {
         return $this->refusedTaskNamespace($taskId) === null;
+    }
+
+    /**
+     * Whether an HTTP task endpoint may address this task. Missing tasks are
+     * admitted so the endpoint can return its ordinary not-found response;
+     * an orphaned task is refused because its owner cannot be established.
+     */
+    public function admitsHttpTask(string $taskId): bool
+    {
+        if ($this->namespaces === null) {
+            return true;
+        }
+
+        /** @var WorkflowTask|null $task */
+        $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
+            ->select(['id', 'namespace', 'workflow_run_id'])
+            ->find($taskId);
+
+        if ($task === null) {
+            return true;
+        }
+
+        $run = is_string($task->workflow_run_id)
+            ? ConfiguredV2Models::query('run_model', WorkflowRun::class)
+                ->whereKey($task->workflow_run_id)
+                ->first(['id', 'workflow_instance_id', 'namespace'])
+            : null;
+
+        if (! $run instanceof WorkflowRun) {
+            return false;
+        }
+
+        $instance = is_string($run->workflow_instance_id)
+            ? ConfiguredV2Models::query('instance_model', WorkflowInstance::class)
+                ->whereKey($run->workflow_instance_id)
+                ->first(['id', 'namespace'])
+            : null;
+
+        return $instance instanceof WorkflowInstance
+            && $this->allowsConsistentOwners($task->namespace, $run->namespace, $instance->namespace);
+    }
+
+    /**
+     * Whether an HTTP activity-attempt endpoint may address this attempt.
+     * Missing attempts retain their normal not-found response. An existing
+     * attempt without an owning run is refused closed.
+     */
+    public function admitsHttpActivityAttempt(string $attemptId): bool
+    {
+        if ($this->namespaces === null) {
+            return true;
+        }
+
+        /** @var ActivityAttempt|null $attempt */
+        $attempt = ConfiguredV2Models::query('activity_attempt_model', ActivityAttempt::class)
+            ->select(['id', 'workflow_run_id'])
+            ->find($attemptId);
+
+        if ($attempt === null) {
+            return true;
+        }
+
+        $run = is_string($attempt->workflow_run_id)
+            ? ConfiguredV2Models::query('run_model', WorkflowRun::class)
+                ->whereKey($attempt->workflow_run_id)
+                ->first(['id', 'workflow_instance_id', 'namespace'])
+            : null;
+
+        if (! $run instanceof WorkflowRun) {
+            return false;
+        }
+
+        $instance = is_string($run->workflow_instance_id)
+            ? ConfiguredV2Models::query('instance_model', WorkflowInstance::class)
+                ->whereKey($run->workflow_instance_id)
+                ->first(['id', 'namespace'])
+            : null;
+
+        return $instance instanceof WorkflowInstance
+            && $this->allowsConsistentOwners($run->namespace, $instance->namespace);
     }
 
     /**
@@ -423,24 +546,39 @@ final class NamespaceScope
             (array) $this->namespaces,
             static fn (string $namespace): bool => $namespace !== self::DEFAULT_NAMESPACE,
         ));
+        $allowsDefault = in_array(self::DEFAULT_NAMESPACE, (array) $this->namespaces, true);
+        $values = $allowsDefault
+            ? [self::DEFAULT_NAMESPACE, '', ...$named]
+            : $named;
 
-        if (in_array(self::DEFAULT_NAMESPACE, (array) $this->namespaces, true)) {
-            $query->where(static function ($default) use ($column, $nullIsDefault): void {
-                $default->where($column, self::DEFAULT_NAMESPACE)
-                    ->orWhere($column, '');
-
-                if ($nullIsDefault) {
-                    $default->orWhereNull($column);
-                }
-            });
-
-            if ($named !== []) {
-                $query->orWhereIn($column, $named);
+        $query->where(static function ($allowed) use ($allowsDefault, $column, $nullIsDefault, $values): void {
+            foreach ($values as $index => $namespace) {
+                $method = $index === 0 ? 'where' : 'orWhere';
+                $allowed->{$method}(static function ($exact) use ($column, $namespace): void {
+                    NamespaceIdentity::constrainColumn($exact, $column, $namespace);
+                });
             }
 
-            return;
+            if ($allowsDefault && $nullIsDefault) {
+                $allowed->orWhereNull($column);
+            }
+        });
+    }
+
+    private function allowsConsistentOwners(mixed ...$owners): bool
+    {
+        $owner = array_shift($owners);
+
+        if (! is_string($owner) && $owner !== null) {
+            return false;
         }
 
-        $query->whereIn($column, $named);
+        foreach ($owners as $candidate) {
+            if ($candidate !== $owner) {
+                return false;
+            }
+        }
+
+        return $this->allows($owner);
     }
 }
