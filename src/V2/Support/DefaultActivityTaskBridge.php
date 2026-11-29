@@ -366,6 +366,20 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLea
                 $task = $task?->fresh();
             }
 
+            if ($canContinue && $renewLease && $progress !== null && RunPayloadProtection::version($run) !== null) {
+                return self::attemptStatus(
+                    $attemptId,
+                    $attempt,
+                    $execution,
+                    $run,
+                    $task,
+                    false,
+                    false,
+                    'payload_envelope_unsupported',
+                    false,
+                );
+            }
+
             if ($canContinue && $renewLease) {
                 /** @var ActivityAttempt $attempt */
                 /** @var ActivityExecution $execution */

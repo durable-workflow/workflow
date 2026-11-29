@@ -11,6 +11,7 @@ use LogicException;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CancellationContext;
 use Workflow\V2\Contracts\YieldedCommand;
@@ -1332,7 +1333,16 @@ final class WorkflowFiberRunner
         }
 
         $sequence = $this->updateHandlerSequence($event, $payload);
-        $arguments = self::updateArgumentsFromPayload($payload, $this->payloadCodec, $this->namespace);
+        $version = RunPayloadProtection::version($this->workflow->run);
+        $arguments = $version === null
+            ? self::updateArgumentsFromPayload($payload, $this->payloadCodec, $this->namespace)
+            : RunPayloadProtection::inputArguments(
+                $version,
+                $this->namespace,
+                self::stringValue($payload['payload_codec'] ?? null) ?? $this->payloadCodec,
+                'update_input',
+                $payload['arguments'] ?? null,
+            );
         $method = new ReflectionMethod($this->workflow, $resolved['method']);
         $parameters = $this->workflow->resolveMethodDependencies($arguments, $method);
 
@@ -1450,10 +1460,12 @@ final class WorkflowFiberRunner
         $this->workflow->beginReplayRegion(self::closesRun($this->historyEvents)
             ? PHP_INT_MAX
             : count($this->historySequencesByPosition));
+        $protectionVersion = RunPayloadProtection::version($this->workflow->run);
         $this->recordedActivityOutcomes = self::indexRecordedActivityOutcomes(
             $this->historyEvents,
             $this->payloadCodec,
             $this->namespace,
+            $protectionVersion,
         );
         $this->openActivityWaits = array_diff_key(
             self::indexOpenActivityWaits($this->historyEvents),
@@ -1474,6 +1486,7 @@ final class WorkflowFiberRunner
             $this->historyEvents,
             $this->payloadCodec,
             $this->namespace,
+            $protectionVersion,
         );
         $this->recordedCancellationDeliveries = self::indexRecordedCancellationDeliveries($this->historyEvents);
         $this->recordedScopeSequences = [];
@@ -1516,6 +1529,7 @@ final class WorkflowFiberRunner
             $this->historyEvents,
             $this->payloadCodec,
             $this->namespace,
+            $protectionVersion,
         );
         $this->recordedVersionMarkers = self::indexRecordedVersionMarkers($this->historyEvents);
         $this->versionDecisions->replaceMarkers($this->recordedVersionMarkers);
@@ -1882,6 +1896,7 @@ final class WorkflowFiberRunner
         array $historyEvents,
         string $payloadCodec,
         ?string $namespace,
+        ?int $protectionVersion,
     ): array {
         $outcomes = [];
 
@@ -1918,11 +1933,12 @@ final class WorkflowFiberRunner
             if ($type === 'ActivityCompleted') {
                 $outcomes[$sequence] = [
                     'status' => 'completed',
-                    'result' => self::decodePayload(
-                        $payload['result'] ?? null,
+                    'result' => self::decodeRecordedResult(
+                        $payload,
                         $payloadCodec,
-                        self::stringValue($payload['payload_codec'] ?? null),
                         $namespace,
+                        $protectionVersion,
+                        'activity_result',
                     ),
                     'recorded_at' => $recordedAt,
                 ];
@@ -2262,6 +2278,7 @@ final class WorkflowFiberRunner
         array $historyEvents,
         string $payloadCodec,
         ?string $namespace,
+        ?int $protectionVersion,
     ): array {
         $outcomes = [];
         $openBySequence = self::indexOpenSignalWaits($historyEvents);
@@ -2324,7 +2341,14 @@ final class WorkflowFiberRunner
                 continue;
             }
 
-            if ($type === 'SignalApplied' && array_key_exists('value', $payload)) {
+            if ($protectionVersion !== null) {
+                $result = RunPayloadProtection::signalValue(
+                    $protectionVersion,
+                    $namespace,
+                    self::stringValue($payload['payload_codec'] ?? null) ?? $payloadCodec,
+                    $payload['arguments'] ?? null,
+                );
+            } elseif ($type === 'SignalApplied' && array_key_exists('value', $payload)) {
                 $result = self::decodePayload(
                     $payload['value'],
                     $payloadCodec,
@@ -2603,6 +2627,7 @@ final class WorkflowFiberRunner
         array $historyEvents,
         string $payloadCodec,
         ?string $namespace,
+        ?int $protectionVersion,
     ): array {
         $sideEffects = [];
 
@@ -2614,16 +2639,17 @@ final class WorkflowFiberRunner
             $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
             $sequence = self::eventSequence($event, $payload);
 
-            if ($sequence === null || ! array_key_exists('result', $payload)) {
+            if ($sequence === null || ($protectionVersion === null && ! array_key_exists('result', $payload))) {
                 continue;
             }
 
             $sideEffects[$sequence] = [
-                'result' => self::decodePayload(
-                    $payload['result'],
+                'result' => self::decodeRecordedResult(
+                    $payload,
                     $payloadCodec,
-                    self::stringValue($payload['payload_codec'] ?? null),
                     $namespace,
+                    $protectionVersion,
+                    'side_effect_result',
                 ),
                 'recorded_at' => self::eventTime($payload['reused_recorded_at'] ?? null)
                     ?? self::eventRecordedAt($event, $payload),
@@ -2717,6 +2743,31 @@ final class WorkflowFiberRunner
         }
 
         return $upserts;
+    }
+
+    private static function decodeRecordedResult(
+        array $payload,
+        string $payloadCodec,
+        ?string $namespace,
+        ?int $protectionVersion,
+        string $boundary,
+    ): mixed {
+        $eventCodec = self::stringValue($payload['payload_codec'] ?? null);
+        $value = $payload['result'] ?? null;
+        if ($protectionVersion === null) {
+            return self::decodePayload($value, $payloadCodec, $eventCodec, $namespace);
+        }
+
+        $codec = self::payloadCodec($value, $eventCodec, $payloadCodec);
+        $bytes = ExternalPayloads::payloadBlob($value, $codec, $namespace);
+
+        return RunPayloadProtection::open(
+            $protectionVersion,
+            $namespace,
+            $codec,
+            $boundary,
+            $bytes ?? throw new PayloadProtectionException('payload_protection_required'),
+        );
     }
 
     private static function decodePayload(

@@ -8,11 +8,12 @@ use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Workflow\Serializers\Serializer;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\ActivityStatus;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
+use Workflow\V2\Support\RunPayloadProtection;
 
 class ActivityExecution extends Model
 {
@@ -67,53 +68,55 @@ class ActivityExecution extends Model
      */
     public function activityArguments(): array
     {
+        $run = $this->payloadRun();
         if ($this->arguments === null) {
+            if (RunPayloadProtection::version($run) !== null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
             return [];
         }
 
         /** @var array<int, mixed> $arguments */
-        $arguments = $this->unserializeWithRowCodec($this->arguments);
+        $arguments = $this->openPayload($this->arguments, $run, 'activity_input');
 
         return $arguments;
     }
 
     public function activityResult(): mixed
     {
-        if ($this->result === null) {
+        if ($this->result === null && $this->status !== ActivityStatus::Completed) {
             return null;
         }
 
-        return $this->unserializeWithRowCodec($this->result);
+        $run = $this->payloadRun();
+        if ($this->result === null) {
+            if (RunPayloadProtection::version($run) !== null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
+            return null;
+        }
+
+        return $this->openPayload($this->result, $run, 'activity_result');
     }
 
-    /**
-     * Decode an activity payload with the codec persisted beside the row.
-     * Null is kept as a defensive fallback for rows written before this
-     * column existed in unreleased v2 builds.
-     */
-    private function unserializeWithRowCodec(string $blob): mixed
+    private function payloadRun(): ?WorkflowRun
     {
-        $namespace = null;
-
         if ($this->relationLoaded('run') && $this->run instanceof WorkflowRun) {
-            $namespace = is_string($this->run->namespace) ? $this->run->namespace : null;
-        } elseif ($this->workflow_run_id !== null) {
-            $namespace = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-                ->whereKey($this->workflow_run_id)
-                ->value('namespace');
-            $namespace = is_string($namespace) ? $namespace : null;
+            return $this->run;
         }
 
-        $blob = ExternalPayloads::resolveStoredPayload(
-            $blob,
-            is_string($this->payload_codec) ? $this->payload_codec : null,
-            $namespace,
-        );
+        return $this->workflow_run_id === null ? null : ConfiguredV2Models::query('run_model', WorkflowRun::class)
+            ->find($this->workflow_run_id);
+    }
 
-        if (is_string($this->payload_codec) && $this->payload_codec !== '') {
-            return Serializer::unserializeWithCodec($this->payload_codec, $blob);
-        }
+    private function openPayload(string $blob, ?WorkflowRun $run, string $boundary): mixed
+    {
+        $namespace = is_string($run?->namespace) ? $run->namespace : null;
+        $codec = is_string($this->payload_codec) && $this->payload_codec !== '' ? $this->payload_codec : 'avro';
+        $blob = ExternalPayloads::resolveStoredPayload($blob, $codec, $namespace);
 
-        return Serializer::unserializeWithCodec('avro', $blob);
+        return RunPayloadProtection::open(RunPayloadProtection::version($run), $namespace, $codec, $boundary, $blob);
     }
 }

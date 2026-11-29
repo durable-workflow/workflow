@@ -159,6 +159,10 @@ OFFICIAL_BINDING_CONSUMER_SUPPORT = {
         )
     ]: (
         "tests/Feature/V2/V2EmbeddedReplayRegressionCorpusTest.php",
+        "tests/Unit/V2/ReplayRegressionCorpusTest.php",
+        "tests/Support/ProtectedReplayFixture.php",
+        "tests/Fixtures/V2/TestProtectedSignalWorkflow.php",
+        "tests/Fixtures/V2/TestProtectedUpdateWorkflow.php",
         "tests/Fixtures/V2/EntityReferences/Order.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceAdapter.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceResolver.php",
@@ -659,6 +663,10 @@ def _consumer_payload(
                 payload,
                 f"{context}.{field}",
                 default_codec,
+                allow_protected=(
+                    event_type in {"ActivityCompleted", "SideEffectRecorded"} and field == "result"
+                    or event_type in {"SignalReceived", "SignalApplied", "UpdateAccepted", "UpdateApplied"} and field == "arguments"
+                ),
             )
         except CorpusError as error:
             malformed_service_response = (
@@ -688,6 +696,8 @@ def _decoded_php_replay_field(
     event_payload: Mapping[str, Any],
     context: str,
     default_codec: str,
+    *,
+    allow_protected: bool = False,
 ) -> Mapping[str, str]:
     """Decode one replay payload field with the PHP consumer's codec precedence."""
 
@@ -709,6 +719,17 @@ def _decoded_php_replay_field(
     codec = event_codec or envelope_codec
     if codec is None:
         codec = _canonical_php_codec(default_codec, f"{context} fallback codec")
+
+    if codec == "avro" and allow_protected:
+        try:
+            frame = base64.b64decode(blob, validate=True)
+        except (ValueError, binascii.Error):
+            frame = b""
+        if (frame.startswith(bytes.fromhex("c3010ba70c3fd6c311ca"))
+                and base64.b64encode(frame).decode("ascii") == blob):
+            # The official replay runner authenticates the versioned envelope.
+            # Inventory uses its exact bytes without needing workflow keys.
+            return {"protected_value_v1": blob}
 
     return _decode_php_payload(codec, blob, context)
 

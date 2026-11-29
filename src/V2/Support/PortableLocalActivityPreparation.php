@@ -856,6 +856,9 @@ final class PortableLocalActivityPreparation
             if ($run->status->isTerminal()) {
                 return self::response('run_closed');
             }
+            if (RunPayloadProtection::version($run) !== null) {
+                return self::response('payload_envelope_unsupported');
+            }
             if (! CancellationScopeHistory::isRecordedBefore(
                 $run,
                 $normalized['cancellation_scope_id'] ?? CancellationScopeHistory::ROOT_SCOPE_ID,

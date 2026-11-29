@@ -9,6 +9,7 @@ use LogicException;
 use Throwable;
 use Workflow\Serializers\AvroValueJsonProjection;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Compensation\Recovery\RecoveryRunAdmission;
@@ -231,6 +232,9 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     'status' => RunStatus::Pending->value,
                     'compatibility' => $source->compatibility,
                     'payload_codec' => $source->payload_codec,
+                    ...(($protectionVersion = RunPayloadProtection::version($source)) === null ? [] : [
+                        'payload_protection_version' => $protectionVersion,
+                    ]),
                     'arguments' => $source->arguments,
                     'run_timeout_seconds' => $runTimeoutSeconds,
                     'execution_deadline_at' => $executionDeadlineAt,
@@ -407,9 +411,6 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $searchAttributes = $options['search_attributes'] ?? null;
         $searchAttributeTypes = self::normalizeSearchAttributeTypes($options['search_attribute_types'] ?? null);
         $namespace = $this->resolveNamespace($options);
-        if (is_string($arguments)) {
-            $arguments = ExternalPayloads::externalizeForNamespace($arguments, $payloadCodec, $namespace);
-        }
         $commandContext = $this->commandContext($options);
         $executionTimeoutSeconds = isset($options['execution_timeout_seconds']) ? (int) $options['execution_timeout_seconds'] : null;
         $runTimeoutSeconds = isset($options['run_timeout_seconds']) ? (int) $options['run_timeout_seconds'] : null;
@@ -434,8 +435,10 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $command = null;
         $task = null;
         $instance = null;
+        $protectedRunId = null;
+        $storedArguments = null;
 
-        ConfiguredV2Models::connection()->transaction(function () use (
+        $recordStart = function () use (
             $workflowType,
             $workflowClass,
             $resolvedClass,
@@ -463,6 +466,8 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             &$command,
             &$task,
             &$instance,
+            &$protectedRunId,
+            &$storedArguments,
         ): void {
             $command = null;
             $task = null;
@@ -479,6 +484,8 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     ->lockForUpdate()
                     ->first();
                 if ($existing instanceof WorkflowCommand) {
+                    $protectedRunId = $existing->workflow_run_id;
+                    RunPayloadProtection::refuseUnsupported($existing->run);
                     $command = $existing;
 
                     return;
@@ -486,7 +493,17 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             }
 
             $currentRun = CurrentRunResolver::forInstance($instance, lockForUpdate: true);
+            $protectedRunId = $currentRun?->id;
+            RunPayloadProtection::refuseUnsupported($currentRun);
             CurrentRunResolver::syncPointer($instance, $currentRun);
+
+            if (is_string($arguments)) {
+                $arguments = $storedArguments ??= ExternalPayloads::externalizeForNamespace(
+                    $arguments,
+                    $payloadCodec,
+                    $namespace,
+                );
+            }
 
             if ($currentRun instanceof WorkflowRun) {
                 $canReturnExisting = $duplicatePolicy === DuplicateStartPolicy::ReturnExistingActive
@@ -725,7 +742,23 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     'fairness_key' => $run->fairness_key ?? $fairnessKey,
                     'fairness_weight' => $run->fairness_weight ?? $fairnessWeight,
                 ]);
-        }, self::storageTransactionAttempts());
+        };
+
+        try {
+            ConfiguredV2Models::connection()->transaction($recordStart, self::storageTransactionAttempts());
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'started' => false,
+                'workflow_instance_id' => $instance?->id ?? ($instanceId ?? ''),
+                'workflow_run_id' => $protectedRunId,
+                'workflow_type' => $workflowType,
+                'outcome' => 'unknown',
+                'task_id' => null,
+                'reason' => $exception->getMessage(),
+                'message' => $exception->getMessage(),
+                'status' => 409,
+            ];
+        }
 
         if ($task instanceof WorkflowTask) {
             try {
@@ -801,7 +834,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         }
 
         try {
-            $result = $stub->queryWithArguments($name, $this->commandArguments($options));
+            $result = $stub->queryWithArguments($name, $this->commandArguments($options), supportsProtection: false);
         } catch (InvalidQueryArgumentsException $exception) {
             return [
                 'success' => false,
@@ -830,7 +863,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 'message' => $exception->getMessage(),
                 'status' => 409,
             ];
-        } catch (LogicException $exception) {
+        } catch (LogicException|PayloadProtectionException $exception) {
             return [
                 'success' => false,
                 'workflow_instance_id' => $instanceId,
@@ -839,7 +872,9 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 'target_scope' => 'instance',
                 'query_name' => $queryName,
                 'result' => null,
-                'reason' => 'query_rejected',
+                'reason' => $exception instanceof PayloadProtectionException
+                    ? $exception->getMessage()
+                    : 'query_rejected',
                 'message' => $exception->getMessage(),
                 'status' => 409,
             ];
@@ -887,11 +922,23 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 );
             }
 
+            $arguments = $this->commandArguments($options);
             $result = $waitFor === UpdateWaitPolicy::WAIT_FOR_ACCEPTED
-                ? $stub->submitUpdateWithArguments($name, $this->commandArguments($options))
-                : $stub->attemptUpdateWithArguments($name, $this->commandArguments($options));
+                ? $stub->submitUpdateWithArguments($name, $arguments, supportsProtection: false)
+                : $stub->attemptUpdateWithArguments($name, $arguments, supportsProtection: false);
         } catch (InvalidCommandRequestIdException $exception) {
             return $this->invalidRequestIdResult($instanceId, $exception);
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'accepted' => false,
+                'workflow_instance_id' => $instanceId,
+                'workflow_id' => $instanceId,
+                'run_id' => $stub->runId(),
+                'update_id' => null,
+                'update_name' => $name,
+                'reason' => $exception->getMessage(),
+                'status' => 409,
+            ];
         }
 
         return array_merge(
@@ -1096,6 +1143,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $currentRun = $instance->currentRun;
         $isCurrentRun = $currentRun !== null && $currentRun->id === $run->id;
         $isOpen = ! $run->status->isTerminal();
+        $protected = RunPayloadProtection::version($run) !== null;
         $classResolvable = $this->tryResolveWorkflowClass(
             $instance->workflow_type ?? $instance->workflow_class,
         ) !== null;
@@ -1157,9 +1205,9 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             ],
             'run_count' => (int) $instance->run_count,
             'actions' => [
-                'can_signal' => $isCurrentRun && $isOpen,
-                'can_query' => $classResolvable && $isOpen,
-                'can_update' => $isCurrentRun && $isOpen && $classResolvable,
+                'can_signal' => $isCurrentRun && $isOpen && ! $protected,
+                'can_query' => $classResolvable && $isOpen && ! $protected,
+                'can_update' => $isCurrentRun && $isOpen && $classResolvable && ! $protected,
                 'can_cancel' => $isCurrentRun && $isOpen,
                 'can_terminate' => $isCurrentRun && $isOpen,
                 'can_repair' => $isCurrentRun && $isOpen,
@@ -1197,9 +1245,25 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             $stub = $this->withRequestIdOption($stub->withCommandContext($this->commandContext($options)), $options);
             $result = $runtimeReserved
                 ? $stub->attemptRuntimeSignalWithArguments($name, $arguments, $payloadCodec, $payloadBlob)
-                : $stub->attemptSignalWithArguments($name, $arguments, $payloadCodec, $payloadBlob);
+                : $stub->attemptSignalWithArguments(
+                    $name,
+                    $arguments,
+                    $payloadCodec,
+                    $payloadBlob,
+                    supportsProtection: false,
+                );
         } catch (InvalidCommandRequestIdException $exception) {
             return $this->invalidRequestIdResult($instanceId, $exception);
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'accepted' => false,
+                'workflow_instance_id' => $instanceId,
+                'workflow_id' => $instanceId,
+                'workflow_command_id' => null,
+                'signal_name' => $name,
+                'reason' => $exception->getMessage(),
+                'status' => 409,
+            ];
         }
 
         return array_merge(

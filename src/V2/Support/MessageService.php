@@ -49,6 +49,7 @@ class MessageService
         array $metadata = [],
         ?\DateTimeInterface $expiresAt = null,
     ): WorkflowMessage {
+        RunPayloadProtection::refuseUnsupported($sourceRun);
         $channel = is_string($channel) ? $channel : $channel->value;
         $streamKey = $streamKey ?? "instance:{$targetInstanceId}";
 
@@ -79,6 +80,8 @@ class MessageService
             /** @var WorkflowInstance $targetInstance */
             $targetInstance = $instances->get($targetInstanceId)
                 ?? WorkflowInstance::where('id', $targetInstanceId)->firstOrFail();
+
+            RunPayloadProtection::refuseUnsupported($targetInstance->currentRun);
 
             $outboundSequence = MessageStreamCursor::reserveNextSequence($sourceInstance);
             $inboundSequence = $sourceRun->workflow_instance_id === $targetInstanceId

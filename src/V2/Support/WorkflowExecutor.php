@@ -15,6 +15,7 @@ use Throwable;
 use WeakMap;
 use Workflow\Serializers\AvroValueJsonProjection;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Contracts\HistoryProjectionRole;
@@ -516,6 +517,8 @@ final class WorkflowExecutor
             return null;
         }
 
+        RunPayloadProtection::assertWritable($run);
+
         // At the work deadline an opted-in run enters timeout cleanup once and
         // this task runs workflow code with the interruption (#863).
         if (TimeoutCleanup::enter($run, now())) {
@@ -712,6 +715,32 @@ final class WorkflowExecutor
             return null;
         }
         $current = $state->frame->current;
+        if (RunPayloadProtection::version($state->run) !== null
+            && ! $current instanceof AwaitCall
+            && ! $current instanceof AwaitWithTimeoutCall
+            && ! $current instanceof ActivityCall
+            && ! $current instanceof AllCall
+            && ! ($current instanceof ChildWorkflowCall && $current->reservation === null)
+            && ! ($current instanceof StartChildWorkflowCall && $current->child->reservation === null)
+            && ! $current instanceof AwaitStartedChildWorkflowCall
+            && ! $current instanceof ContinueAsNewCall
+            && ! $current instanceof SignalCall
+            && ! $current instanceof SideEffectCall
+            && ! $current instanceof VersionCall
+            && ! $current instanceof UpsertSearchAttributesCall
+            && ! $current instanceof UpsertMemoCall
+            && ! $current instanceof TimerCall) {
+            $this->failRun(
+                $state->run,
+                $state->task,
+                new PayloadProtectionException('payload_envelope_unsupported'),
+                'workflow_run',
+                $state->run->id,
+            );
+
+            return null;
+        }
+
         return match (true) {
             $current instanceof CancelDurableOperationCall => $this->executeCancelDurableOperation(
                 $state->run,
@@ -1070,6 +1099,9 @@ final class WorkflowExecutor
                 );
             }
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun(
                 $run,
                 $task,
@@ -1098,6 +1130,7 @@ final class WorkflowExecutor
         try {
             $this->syncWorkflowCursor($workflow, $sequence + 1);
             if ($execution->status === ActivityStatus::Completed) {
+                $execution->setRelation('run', $run);
                 $current = $workflowExecution->send($execution->activityResult(), $execution->closed_at);
             } else {
                 $failure = $run->failures->firstWhere('source_id', $execution->id);
@@ -1117,6 +1150,9 @@ final class WorkflowExecutor
                 );
             }
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun(
                 $run,
                 $task,
@@ -1385,6 +1421,8 @@ final class WorkflowExecutor
                 RedriveReplayClock::recordedAt($sideEffectEvent),
                 advanceCancellationTime: false
             );
+        } catch (PayloadProtectionException $exception) {
+            throw $exception;
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
@@ -1914,6 +1952,9 @@ final class WorkflowExecutor
                 RedriveReplayClock::recordedAt($signalEvent),
             );
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
@@ -2097,6 +2138,9 @@ final class WorkflowExecutor
             ++$frame->sequence;
             return WorkflowTaskStep::ContinueExecution;
         } catch (Throwable $error) {
+            if ($error instanceof PayloadProtectionException && $error->isRetryable()) {
+                throw $error;
+            }
             $this->failRun($run, $task, $error, 'workflow_run', $run->id);
             return null;
         }
@@ -2162,6 +2206,9 @@ final class WorkflowExecutor
             $this->syncWorkflowCursor($frame->workflow, $sequence + 1);
             return $this->waitForNextResumeSource($run, $task);
         } catch (Throwable $error) {
+            if ($error instanceof PayloadProtectionException && $error->isRetryable()) {
+                throw $error;
+            }
             $this->failRun($run, $task, $error, 'workflow_run', $run->id);
             return null;
         }
@@ -2249,7 +2296,7 @@ final class WorkflowExecutor
             // A child call that redrive reused keeps the time it first closed.
             if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
                 $current = $workflowExecution->send(
-                    ChildRunHistory::outputForResolution($resolutionEvent, $childRun),
+                    ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run),
                     RedriveReplayClock::recordedAt($resolutionEvent)
                 );
             } else {
@@ -2267,6 +2314,9 @@ final class WorkflowExecutor
                 );
             }
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
@@ -2287,6 +2337,27 @@ final class WorkflowExecutor
 
         $this->syncWorkflowCursorForCurrent($workflow, $run, $current, $sequence);
         $leafDescriptors = $current->leafDescriptors($sequence);
+        if (RunPayloadProtection::version($run) !== null) {
+            foreach ($leafDescriptors as $descriptor) {
+                $member = $descriptor['call'];
+                if (! $member instanceof ActivityCall
+                    && ! ($member instanceof ChildWorkflowCall && $member->reservation === null)
+                    && ! $member instanceof SignalCall
+                    && ! $member instanceof TimerCall
+                    && ! $member instanceof AwaitCall
+                    && ! $member instanceof AwaitWithTimeoutCall) {
+                    $this->failRun(
+                        $run,
+                        $task,
+                        new PayloadProtectionException('payload_envelope_unsupported'),
+                        'workflow_run',
+                        $run->id,
+                    );
+
+                    return null;
+                }
+            }
+        }
         $conditionInputOrder = $this->parallelConditionInputOrder($run, $sequence, $leafDescriptors);
         if (! $this->applyRecordedUpdates($run, $workflow, $sequence, $task, $conditionInputOrder)) {
             return $this->restartAfterPendingUpdateFailure($run, $task);
@@ -2355,11 +2426,21 @@ final class WorkflowExecutor
         // A structural limit any member would hit refuses the group before
         // its first member is written (#1232).
         try {
-            $this->admitParallelGroup($run, $sequence, $dispatchDescriptors);
+            $preparedInputs = $this->admitParallelGroup($run, $sequence, $dispatchDescriptors);
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
+        $dispatchDescriptors = array_map(static function (array $descriptor) use ($sequence, $preparedInputs): array {
+            $memberSequence = $sequence + $descriptor['offset'];
+            $descriptor['prepared_activity_input'] = $preparedInputs['activities'][$memberSequence] ?? null;
+            $descriptor['prepared_child_input'] = $preparedInputs['children'][$memberSequence] ?? null;
+
+            return $descriptor;
+        }, $dispatchDescriptors);
         $group = new WorkflowParallelDispatch($sequence, $current->failurePolicy !== null);
         $group->conditionInputOrder = $conditionInputOrder;
         $this->groupParentRows = [
@@ -2477,10 +2558,17 @@ final class WorkflowExecutor
      * refused by its own dispatch, so admission stops there. Admission also
      * stops at a timer the pending-timer limit may refuse, so that refusal
      * escapes the task and rolls it back, as a sequential timer's does.
+     *
+     * @return array{activities: array<int, array{list<int>, string, string}>, children: array<int, array{string, string}>}
      */
-    private function admitParallelGroup(WorkflowRun $run, int $sequence, array $descriptors): void
+    private function admitParallelGroup(WorkflowRun $run, int $sequence, array $descriptors): array
     {
         $recorded = [];
+        $prepared = [
+            'activities' => [],
+            'children' => [],
+        ];
+        $protected = RunPayloadProtection::version($run) !== null;
         foreach ($run->historyEvents as $event) {
             $eventSequence = is_array($event->payload) ? ($event->payload['sequence'] ?? null) : null;
             if (is_int($eventSequence)) {
@@ -2502,12 +2590,15 @@ final class WorkflowExecutor
             $isNew = ! isset($recorded[$itemSequence]);
             if ($call instanceof ActivityCall) {
                 if ($isNew && ! isset($activityRows[$itemSequence])) {
-                    $admission->admitActivity($call);
+                    $input = $admission->admitActivity($call);
+                    if ($protected) {
+                        $prepared['activities'][$itemSequence] = $input;
+                    }
                 }
             } elseif ($call instanceof TimerCall) {
                 if ($isNew && $call->seconds !== 0 && ! isset($timerRows[$itemSequence])) {
                     if ($admission->timerMayBeRefused()) {
-                        return;
+                        return $prepared;
                     }
                     $admission->timerOpened();
                 }
@@ -2518,13 +2609,17 @@ final class WorkflowExecutor
                 }
             } elseif ($call instanceof ChildWorkflowCall) {
                 if ($call->reservation !== null) {
-                    return;
+                    return $prepared;
                 }
                 if ($isNew && ChildRunHistory::childRunForSequence($run, $itemSequence) === null) {
-                    $admission->admitChild($call);
+                    $input = $admission->admitChild($call);
+                    if ($protected) {
+                        $prepared['children'][$itemSequence] = $input;
+                    }
                 }
             }
         }
+        return $prepared;
     }
 
     /**
@@ -2803,7 +2898,8 @@ final class WorkflowExecutor
                 $itemSequence,
                 $call,
                 $parallelMetadata,
-                false
+                false,
+                $descriptor['prepared_activity_input'] ?? null,
             );
             if (! $activityTask instanceof WorkflowTask) {
                 return false;
@@ -2823,6 +2919,7 @@ final class WorkflowExecutor
             return false;
         }
         if ($execution->status === ActivityStatus::Completed) {
+            $execution->setRelation('run', $run);
             $group->results[$offset] = $execution->activityResult();
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
@@ -3193,7 +3290,7 @@ final class WorkflowExecutor
             }
         }
         if ($resolutionEvent !== null) {
-            return $this->resolveParallelChildFromEvent($childRun, $resolutionEvent, $offset, $group);
+            return $this->resolveParallelChildFromEvent($run, $childRun, $resolutionEvent, $offset, $group);
         }
         if (! $childRun instanceof WorkflowRun) {
             return $this->dispatchMissingParallelChild(
@@ -3225,17 +3322,18 @@ final class WorkflowExecutor
         if (! $this->ensureTypedStepHistoryRecorded($run, $task, $itemSequence, WorkflowStepHistory::CHILD_WORKFLOW)) {
             return false;
         }
-        return $this->resolveParallelChildRun($childRun, $childStatus, $offset, $group);
+        return $this->resolveParallelChildRun($run, $childRun, $childStatus, $offset, $group);
     }
 
     private function resolveParallelChildRun(
+        WorkflowRun $run,
         WorkflowRun $childRun,
         RunStatus $childStatus,
         int $offset,
         WorkflowParallelDispatch $group,
     ): bool {
         if ($childStatus === RunStatus::Completed) {
-            $group->results[$offset] = ChildRunHistory::outputForChildRun($childRun);
+            $group->results[$offset] = ChildRunHistory::outputForChildRun($childRun, $run);
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
                 $childRun->closed_at ?? $childRun->updated_at ?? $childRun->created_at
@@ -3257,13 +3355,14 @@ final class WorkflowExecutor
     }
 
     private function resolveParallelChildFromEvent(
+        WorkflowRun $run,
         ?WorkflowRun $childRun,
         WorkflowHistoryEvent $resolutionEvent,
         int $offset,
         WorkflowParallelDispatch $group,
     ): bool {
         if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
-            $group->results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun);
+            $group->results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run);
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
                 $resolutionEvent->recorded_at ?? $resolutionEvent->created_at
@@ -3311,6 +3410,7 @@ final class WorkflowExecutor
             $parallelMetadata,
             parkRun: false,
             continuesScheduling: $continuesScheduling,
+            preparedArguments: $descriptor['prepared_child_input'] ?? null,
         );
         if (! $childTask instanceof WorkflowTask) {
             return false;
@@ -3377,6 +3477,7 @@ final class WorkflowExecutor
         ActivityCall $activityCall,
         ?array $parallelMetadata = null,
         bool $parkRun = true,
+        ?array $preparedArguments = null,
     ): WorkflowTask {
         StructuralLimits::guardPendingActivities($run);
         $this->logApproachingLimit(StructuralLimits::warnApproachingPendingActivities($run), $run);
@@ -3396,7 +3497,7 @@ final class WorkflowExecutor
                 ->addSeconds($options->scheduleToCloseTimeout)
             : null;
 
-        [$referencePositions, $argumentsCodec, $serializedArguments] = ParallelGroupAdmission::activityArguments(
+        [$referencePositions, $argumentsCodec, $serializedArguments] = $preparedArguments ?? ParallelGroupAdmission::activityArguments(
             $run,
             $activityCall
         );
@@ -3482,10 +3583,22 @@ final class WorkflowExecutor
         ActivityCall $activityCall,
         ?array $parallelMetadata = null,
         bool $parkRun = true,
+        ?array $preparedArguments = null,
     ): ?WorkflowTask {
         try {
-            return $this->scheduleActivity($run, $task, $sequence, $activityCall, $parallelMetadata, $parkRun);
+            return $this->scheduleActivity(
+                $run,
+                $task,
+                $sequence,
+                $activityCall,
+                $parallelMetadata,
+                $parkRun,
+                $preparedArguments,
+            );
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
 
             return null;
@@ -3618,7 +3731,12 @@ final class WorkflowExecutor
         bool $parkRun = true,
         bool $startMilestone = false,
         bool $continuesScheduling = false,
+        ?array $preparedArguments = null,
     ): WorkflowTask {
+        $protectionVersion = RunPayloadProtection::version($run);
+        if ($protectionVersion !== null && $childWorkflowCall->reservation !== null) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
         $reservedChild = $childWorkflowCall->reservation === null ? null
             : ChildReservationStore::lockForAdmission($run, $childWorkflowCall);
         StructuralLimits::guardPendingChildren($run);
@@ -3635,7 +3753,10 @@ final class WorkflowExecutor
         // parents working. PHP-only objects must be adapted before they
         // reach this public v2 boundary; child payloads never fall back to a
         // legacy serializer.
-        [$childCodec, $serializedChildArguments] = ParallelGroupAdmission::childArguments($run, $metadata);
+        [$childCodec, $serializedChildArguments] = $preparedArguments ?? ParallelGroupAdmission::childArguments(
+            $run,
+            $metadata
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($serializedChildArguments),
             $run,
@@ -3687,6 +3808,9 @@ final class WorkflowExecutor
             'status' => RunStatus::Pending->value,
             'compatibility' => $run->compatibility ?? WorkerCompatibility::current(),
             'payload_codec' => $childCodec,
+            ...($protectionVersion === null ? [] : [
+                'payload_protection_version' => $protectionVersion,
+            ]),
             'arguments' => $storedChildArguments,
             'connection' => ($reservedChild !== null ? $childWorkflowCall->options?->connection : null)
                 ?? RoutingResolver::workflowConnection($childWorkflowCall->workflow, $metadata),
@@ -3891,6 +4015,7 @@ final class WorkflowExecutor
         bool $parkRun = true,
         bool $startMilestone = false,
         bool $continuesScheduling = false,
+        ?array $preparedArguments = null,
     ): ?WorkflowTask {
         try {
             if ($childWorkflowCall->reservation !== null) {
@@ -3918,6 +4043,7 @@ final class WorkflowExecutor
                 $parkRun,
                 $startMilestone,
                 $continuesScheduling,
+                $preparedArguments,
             );
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
@@ -4177,7 +4303,20 @@ final class WorkflowExecutor
         string $signalWaitId,
         ?array $parallelMetadata = null,
     ): WorkflowHistoryEvent {
-        $value = $this->signalPayloadValue($run, $command, $signalCall->name);
+        $version = RunPayloadProtection::version($run);
+        if ($version === null) {
+            $value = $this->signalPayloadValue($run, $command, $signalCall->name);
+        } else {
+            if (($command->protectedSignal()['version'] ?? null) !== $version) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+            RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $command->payload_codec ?? 'avro',
+                $command->payload,
+            );
+        }
         $signal = WorkflowSignal::query()
             ->where('workflow_command_id', $command->id)
             ->first();
@@ -4200,11 +4339,25 @@ final class WorkflowExecutor
             MessageStreamCursor::advanceCursor($run, (int) $command->message_sequence, $task);
         }
 
-        $storedValue = ExternalPayloads::externalizeForNamespace(
-            Serializer::serializeWithCodec($run->payload_codec, $value),
-            $run->payload_codec,
-            is_string($run->namespace) ? $run->namespace : null,
-        );
+        if ($version === null) {
+            $storedValue = ExternalPayloads::externalizeForNamespace(
+                Serializer::serializeWithCodec($run->payload_codec, $value),
+                $run->payload_codec,
+                is_string($run->namespace) ? $run->namespace : null,
+            );
+            $resolution = [
+                'value' => ExternalPayloads::historyValue($storedValue, $run->payload_codec, $run->namespace),
+            ];
+        } else {
+            $resolution = [
+                'arguments' => ExternalPayloads::historyValue(
+                    $command->payload,
+                    $command->payload_codec,
+                    $run->namespace
+                ),
+                'payload_codec' => $command->payload_codec,
+            ];
+        }
 
         $event = WorkflowHistoryEvent::record($run, HistoryEventType::SignalApplied, array_filter([
             'workflow_command_id' => $command->id,
@@ -4212,7 +4365,7 @@ final class WorkflowExecutor
             'signal_name' => $signalCall->name,
             'signal_wait_id' => $signalWaitId,
             'sequence' => $sequence,
-            'value' => ExternalPayloads::historyValue($storedValue, $run->payload_codec, $run->namespace),
+            ...$resolution,
             ...($parallelMetadata ?? []),
         ], static fn (mixed $payloadValue): bool => $payloadValue !== null), $task, $command);
         if (ExecutionTracing::enabled()) {
@@ -4302,6 +4455,16 @@ final class WorkflowExecutor
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
     {
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                $event->payload['arguments'] ?? null,
+            );
+        }
+
         $serialized = ExternalPayloads::payloadBlob(
             $event->payload['value'] ?? null,
             $run?->payload_codec,
@@ -4357,6 +4520,7 @@ final class WorkflowExecutor
         int $sequence,
         WorkflowRun $childRun,
     ): WorkflowHistoryEvent {
+        ChildRunHistory::assertProtectionMatchesParent($run, $childRun);
         $link = ChildRunHistory::latestLinkForSequence($run, $sequence);
         $eventType = match (ChildRunHistory::resolvedStatus(null, $childRun)) {
             RunStatus::Completed => HistoryEventType::ChildRunCompleted,
@@ -4678,7 +4842,15 @@ final class WorkflowExecutor
                 ->addSeconds((int) $runTimeoutSeconds)
             : null;
 
-        $continueAsNewArguments = Serializer::serializeWithCodec($run->payload_codec, $continueAsNew->arguments);
+        $protectionVersion = RunPayloadProtection::version($run);
+        $payloadCodec = $run->payload_codec ?? CodecRegistry::defaultCodec();
+        $continueAsNewArguments = RunPayloadProtection::seal(
+            $protectionVersion,
+            $run->namespace,
+            $payloadCodec,
+            'workflow_input',
+            $continueAsNew->arguments,
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($continueAsNewArguments),
             $run,
@@ -4687,10 +4859,13 @@ final class WorkflowExecutor
                 'target_workflow_class' => $workflowClass,
             ],
         );
+        if ($protectionVersion !== null) {
+            StructuralLimits::guardPayloadSize($continueAsNewArguments);
+        }
         $storedContinueAsNewArguments = ExternalPayloads::externalizeForNamespace(
             $continueAsNewArguments,
-            is_string($run->payload_codec) ? $run->payload_codec : CodecRegistry::defaultCodec(),
-            is_string($run->namespace) ? $run->namespace : null,
+            $payloadCodec,
+            $run->namespace,
         );
         StructuralLimits::guardPayloadSize($storedContinueAsNewArguments);
 
@@ -4726,6 +4901,9 @@ final class WorkflowExecutor
             'status' => RunStatus::Pending->value,
             'compatibility' => $compatibility,
             'payload_codec' => $run->payload_codec,
+            ...($protectionVersion === null ? [] : [
+                'payload_protection_version' => $protectionVersion,
+            ]),
             'arguments' => $storedContinueAsNewArguments,
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -5169,7 +5347,13 @@ final class WorkflowExecutor
         $outputCodec = is_string($run->payload_codec) && $run->payload_codec !== ''
             ? $run->payload_codec
             : CodecRegistry::defaultCodec();
-        $serializedOutput = Serializer::serializeWithCodec($outputCodec, $result);
+        $serializedOutput = RunPayloadProtection::seal(
+            RunPayloadProtection::version($run),
+            $run->namespace,
+            $outputCodec,
+            'workflow_result',
+            $result,
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($serializedOutput),
             $run,
@@ -5238,28 +5422,38 @@ final class WorkflowExecutor
         ?string $childCallId = null,
         ?int $commandSequence = null,
     ): WorkflowCommand {
-        $startCommandCodec = Serializer::chooseCodecForData(
-            $sourceRun->payload_codec ?? CodecRegistry::defaultCodec(),
-            $arguments,
+        $context = CommandContext::workflow(
+            $sourceRun->workflow_instance_id,
+            $sourceRun->id,
+            $sourceSequence,
+            $childCallId,
         );
-        $startCommandPayload = Serializer::serializeWithCodec($startCommandCodec, $arguments);
-        $startCommandPayload = ExternalPayloads::externalizeForNamespace(
-            $startCommandPayload,
-            $startCommandCodec,
-            is_string($targetRun->namespace) ? $targetRun->namespace : null,
-        );
+        $protectionVersion = RunPayloadProtection::version($targetRun);
+        if ($protectionVersion !== null) {
+            $startCommandCodec = $targetRun->payload_codec ?? 'avro';
+            $startCommandPayload = $targetRun->arguments
+                ?? throw new PayloadProtectionException('payload_protection_required');
+            $context = $context->with([
+                'payload_protection_version' => $protectionVersion,
+            ]);
+        } else {
+            $startCommandCodec = Serializer::chooseCodecForData(
+                $sourceRun->payload_codec ?? CodecRegistry::defaultCodec(),
+                $arguments,
+            );
+            $startCommandPayload = ExternalPayloads::externalizeForNamespace(
+                Serializer::serializeWithCodec($startCommandCodec, $arguments),
+                $startCommandCodec,
+                is_string($targetRun->namespace) ? $targetRun->namespace : null,
+            );
+        }
 
         /** @var WorkflowCommand $command */
         $command = WorkflowCommand::record(
             $targetInstance,
             $targetRun,
             array_merge(
-                CommandContext::workflow(
-                    $sourceRun->workflow_instance_id,
-                    $sourceRun->id,
-                    $sourceSequence,
-                    $childCallId,
-                )->attributes(),
+                $context->attributes(),
                 [
                     'command_type' => CommandType::Start->value,
                     'target_scope' => 'instance',
@@ -5511,6 +5705,7 @@ final class WorkflowExecutor
             throw $throwable;
         }
 
+        $includeFailureDetails = RunPayloadProtection::version($run) === null;
         if (ExecutionTracing::enabled()) {
             ExecutionTracing::recordFailure($throwable);
         }
@@ -5553,7 +5748,7 @@ final class WorkflowExecutor
             // failure is recorded and linked (#863).
             /** @var WorkflowFailure $cleanupFailure */
             $cleanupFailure = WorkflowFailure::query()->create(array_merge(
-                FailureFactory::make($throwable),
+                FailureFactory::make($throwable, $includeFailureDetails),
                 [
                     'workflow_run_id' => $run->id,
                     'source_kind' => $sourceKind,
@@ -5574,7 +5769,7 @@ final class WorkflowExecutor
 
         /** @var WorkflowFailure $failure */
         $failure = WorkflowFailure::query()->create(array_merge(
-            FailureFactory::make($throwable),
+            FailureFactory::make($throwable, $includeFailureDetails),
             [
                 'workflow_run_id' => $run->id,
                 'source_kind' => $sourceKind,
@@ -5595,7 +5790,7 @@ final class WorkflowExecutor
             'last_progress_at' => now(),
         ])->save();
 
-        $exceptionPayload = FailureFactory::payload($throwable);
+        $exceptionPayload = FailureFactory::payload($throwable, $includeFailureDetails);
 
         $failedEventPayload = [
             'failure_id' => $failure->id,
@@ -6266,6 +6461,17 @@ final class WorkflowExecutor
             is_string($run?->namespace) ? $run->namespace : null,
         );
 
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'activity_result',
+                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
+
         if ($serialized === null) {
             return null;
         }
@@ -6289,6 +6495,20 @@ final class WorkflowExecutor
             is_string($run?->namespace) ? $run->namespace : null,
         );
 
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            if ($serialized === null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'side_effect_result',
+                $serialized,
+            );
+        }
         if ($serialized === null) {
             return null;
         }
@@ -6421,7 +6641,13 @@ final class WorkflowExecutor
             : CodecRegistry::defaultCodec();
         $namespace = is_string($run->namespace) ? $run->namespace : null;
         $storedResult = ExternalPayloads::externalizeForNamespace(
-            Serializer::serializeWithCodec($payloadCodec, $result),
+            RunPayloadProtection::seal(
+                RunPayloadProtection::version($run),
+                $namespace,
+                $payloadCodec,
+                'side_effect_result',
+                $result,
+            ),
             $payloadCodec,
             $namespace,
         );
@@ -7436,22 +7662,33 @@ final class WorkflowExecutor
                 $method = WorkflowDefinition::resolveUpdateTarget($workflow::class, $target)['method'] ?? $target;
 
                 $serializedArguments = $event->payload['arguments'] ?? null;
-                $arguments = is_string($serializedArguments)
-                    ? WorkflowPayloadDecoder::unserializeWithRun($serializedArguments, $run, [
-                        'workflow_id' => $run->workflow_instance_id,
-                        'run_id' => $run->id,
-                        'event_id' => $event->id,
-                        'update_name' => $target,
-                        'workflow_command_id' => $command?->id,
-                    ])
-                    : ($command === null
-                        ? null
-                        : WorkflowPayloadDecoder::commandArguments($command, [
+                $version = RunPayloadProtection::version($run);
+                if ($version !== null) {
+                    $arguments = RunPayloadProtection::inputArguments(
+                        $version,
+                        $run->namespace,
+                        $run->payload_codec ?? CodecRegistry::defaultCodec(),
+                        'update_input',
+                        $serializedArguments,
+                    );
+                } else {
+                    $arguments = is_string($serializedArguments)
+                        ? WorkflowPayloadDecoder::unserializeWithRun($serializedArguments, $run, [
                             'workflow_id' => $run->workflow_instance_id,
                             'run_id' => $run->id,
                             'event_id' => $event->id,
                             'update_name' => $target,
-                        ]));
+                            'workflow_command_id' => $command?->id,
+                        ])
+                        : ($command === null
+                            ? null
+                            : WorkflowPayloadDecoder::commandArguments($command, [
+                                'workflow_id' => $run->workflow_instance_id,
+                                'run_id' => $run->id,
+                                'event_id' => $event->id,
+                                'update_name' => $target,
+                            ]));
+                }
 
                 $parameters = $workflow->resolveMethodDependencies(
                     is_array($arguments) ? array_values($arguments) : [],
@@ -7520,6 +7757,7 @@ final class WorkflowExecutor
                 return $left->id <=> $right->id;
             });
 
+        $version = RunPayloadProtection::version($run);
         foreach ($updates as $update) {
             if (! $update instanceof WorkflowUpdate) {
                 continue;
@@ -7534,6 +7772,17 @@ final class WorkflowExecutor
                 ? null
                 : $run->commands->firstWhere('id', $update->workflow_command_id);
 
+            $updateCodec = self::payloadCodecForUpdate($update, $run);
+            $namespace = is_string($run->namespace) ? $run->namespace : null;
+            // A protected receipt must authenticate before application code can run.
+            $protectedArguments = $version === null ? null : RunPayloadProtection::inputArguments(
+                $version,
+                $namespace,
+                $updateCodec,
+                'update_input',
+                $update->arguments,
+            );
+
             try {
                 $target = $update->update_name;
                 $resolvedTarget = WorkflowDefinition::resolveUpdateTarget($workflow::class, $target);
@@ -7547,7 +7796,7 @@ final class WorkflowExecutor
                 }
 
                 $parameters = $workflow->resolveMethodDependencies(
-                    WorkflowPayloadDecoder::updateArguments($update, [
+                    $protectedArguments ?? WorkflowPayloadDecoder::updateArguments($update, [
                         'workflow_id' => $run->workflow_instance_id,
                         'run_id' => $run->id,
                         'update_name' => $target,
@@ -7565,13 +7814,22 @@ final class WorkflowExecutor
                     ),
                 );
 
+                // Encode and size protected results before recording application.
+                // A refused result must never leave a successful replay event.
+                $storedResult = $version === null ? null : $this->storeUpdateResult(
+                    $version,
+                    $namespace,
+                    $updateCodec,
+                    $result,
+                );
+
                 $appliedPayload = [
                     'workflow_command_id' => $command?->id,
                     'update_id' => $update->id,
                     'workflow_instance_id' => $run->workflow_instance_id,
                     'workflow_run_id' => $run->id,
                     'update_name' => $target,
-                    'arguments' => $update->arguments,
+                    'arguments' => ExternalPayloads::historyValue($update->arguments, $updateCodec, $namespace),
                     'sequence' => $sequence,
                 ];
 
@@ -7588,14 +7846,7 @@ final class WorkflowExecutor
                 );
                 $run->historyEvents->push($appliedEvent);
 
-                $updateCodec = self::payloadCodecForUpdate($update, $run);
-                $namespace = is_string($run->namespace) ? $run->namespace : null;
-                $serializedResult = Serializer::serializeWithCodec($updateCodec, $result);
-                $storedResult = ExternalPayloads::externalizeForNamespace(
-                    $serializedResult,
-                    $updateCodec,
-                    $namespace,
-                );
+                $storedResult ??= $this->storeUpdateResult(null, $namespace, $updateCodec, $result);
                 $completedEvent = WorkflowHistoryEvent::record($run, HistoryEventType::UpdateCompleted, [
                     'workflow_command_id' => $command?->id,
                     'update_id' => $update->id,
@@ -7633,13 +7884,16 @@ final class WorkflowExecutor
                     }
                 }
             } catch (Throwable $throwable) {
-                $exceptionPayload = FailureFactory::payload($throwable);
+                if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                    throw $throwable;
+                }
+                $exceptionPayload = FailureFactory::payload($throwable, includeDetails: $version === null);
                 $updateFailureCategory = FailureFactory::classify('update', 'workflow_command', $throwable);
                 $updateNonRetryable = FailureFactory::isNonRetryable($throwable);
 
                 /** @var WorkflowFailure $failure */
                 $failure = WorkflowFailure::query()->create(array_merge(
-                    FailureFactory::make($throwable),
+                    FailureFactory::make($throwable, includeDetails: $version === null),
                     [
                         'workflow_run_id' => $run->id,
                         'source_kind' => 'workflow_command',
@@ -7695,6 +7949,20 @@ final class WorkflowExecutor
         }
 
         return true;
+    }
+
+    private function storeUpdateResult(?int $version, ?string $namespace, string $codec, mixed $result): string
+    {
+        $stored = ExternalPayloads::externalizeForNamespace(
+            RunPayloadProtection::seal($version, $namespace, $codec, 'update_result', $result),
+            $codec,
+            $namespace,
+        );
+        if ($version !== null) {
+            StructuralLimits::guardPayloadSize($stored);
+        }
+
+        return $stored;
     }
 
     private function restartAfterPendingUpdateFailure(WorkflowRun $run, WorkflowTask $task): WorkflowTask
@@ -8128,7 +8396,7 @@ final class WorkflowExecutor
                 return $event->event_type === HistoryEventType::ChildRunCompleted
                     ? [
                         'resolved' => true,
-                        'value' => ChildRunHistory::outputForResolution($event, $childRun),
+                        'value' => ChildRunHistory::outputForResolution($event, $childRun, $run),
                         'failure' => null,
                         'recorded_at' => $event->recorded_at,
                     ]

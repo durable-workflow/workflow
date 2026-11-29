@@ -6,6 +6,7 @@ namespace Workflow\V2\Support;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use SensitiveParameter;
 use Workflow\V2\ActivityHeartbeatCheckpoint;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
@@ -45,15 +46,20 @@ final class ActivityTaskClaim
 
     private ?int $maintainedAdmissionDeadline = null;
 
+    /**
+     * @param array<int, mixed>|null $protectedArguments Input authenticated before committing this claim.
+     */
     public function __construct(
         public readonly WorkflowTask $task,
         public readonly WorkflowRun $run,
         public readonly ActivityExecution $execution,
         public readonly ActivityAttempt $attempt,
+        #[SensitiveParameter] private readonly ?array $protectedArguments = null,
     ) {
         $monotonic = hrtime(true);
         $this->claimedAt = $monotonic;
-        $this->heartbeatResumeSupported = array_key_exists('last_heartbeat_checkpoint', $execution->getAttributes());
+        $this->heartbeatResumeSupported = RunPayloadProtection::version($run) === null
+            && array_key_exists('last_heartbeat_checkpoint', $execution->getAttributes());
         $checkpoint = $execution->getRawOriginal('last_heartbeat_checkpoint');
         $this->receivedHeartbeatCheckpoint = $this->attemptNumber() > 1 && is_string($checkpoint)
             ? $checkpoint : null;
@@ -95,6 +101,14 @@ final class ActivityTaskClaim
         }
         $this->businessAdmissionDeadline = $businessRemaining === null
             ? null : $monotonic + (int) ($businessRemaining * 1_000);
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    public function activityArguments(): array
+    {
+        return $this->protectedArguments ?? $this->execution->activityArguments();
     }
 
     public function supportsHeartbeatResume(): bool

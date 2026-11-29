@@ -54,7 +54,11 @@ final class RunSignalView
                 continue;
             }
 
-            $rows[] = self::rowFromCommandFallback($command, $eventsByCommandId->get($command->id));
+            $rows[] = self::rowFromCommandFallback(
+                $command,
+                $eventsByCommandId->get($command->id),
+                RunPayloadProtection::version($run),
+            );
         }
 
         usort($rows, static function (array $left, array $right): int {
@@ -107,7 +111,11 @@ final class RunSignalView
             'validation_errors' => $signal->normalizedValidationErrors(),
             'payload_codec' => $signal->payload_codec,
             'arguments_available' => is_string($signal->arguments),
-            'arguments' => self::normalizeTypedValue($signal->arguments, $signal->payload_codec),
+            'arguments' => RunPayloadProtection::operatorPreview(
+                RunPayloadProtection::version($run),
+                $signal->arguments
+            )
+                ?? self::normalizeTypedValue($signal->arguments, $signal->payload_codec),
             'received_at' => self::timestamp($signal->received_at),
             'applied_at' => self::timestamp($signal->applied_at),
             'rejected_at' => self::timestamp($signal->rejected_at),
@@ -119,8 +127,11 @@ final class RunSignalView
      * @param iterable<int, WorkflowHistoryEvent>|null $events
      * @return array<string, mixed>
      */
-    private static function rowFromCommandFallback(WorkflowCommand $command, iterable|null $events): array
-    {
+    private static function rowFromCommandFallback(
+        WorkflowCommand $command,
+        iterable|null $events,
+        ?int $protectionVersion,
+    ): array {
         $eventList = [];
 
         foreach ($events ?? [] as $event) {
@@ -150,7 +161,8 @@ final class RunSignalView
             'validation_errors' => self::commandValidationErrors($command),
             'payload_codec' => $command->payload_codec,
             'arguments_available' => CommandPayloadPreview::available($command->payload),
-            'arguments' => self::commandArguments($command),
+            'arguments' => $protectionVersion === null ? self::commandArguments($command)
+                : RunPayloadProtection::operatorPreview($protectionVersion, $command->payload),
             'received_at' => self::timestamp($command->accepted_at),
             'applied_at' => self::timestamp($command->applied_at),
             'rejected_at' => self::timestamp($rejected?->recorded_at ?? $command->rejected_at),

@@ -7,12 +7,13 @@ namespace Workflow\V2\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Workflow\Serializers\Serializer;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Enums\SignalStatus;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
+use Workflow\V2\Support\RunPayloadProtection;
 
 class WorkflowSignal extends Model
 {
@@ -68,26 +69,27 @@ class WorkflowSignal extends Model
      */
     public function signalArguments(): array
     {
+        $run = $this->relationLoaded('run') ? $this->run : $this->run()
+            ->first();
+        $version = RunPayloadProtection::version($run);
         if (! is_string($this->arguments) || $this->arguments === '') {
+            if ($version !== null && $this->status !== SignalStatus::Rejected) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
             return [];
         }
 
-        $namespace = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-            ->whereKey($this->workflow_run_id)
-            ->value('namespace');
-        $blob = ExternalPayloads::resolveStoredPayload(
-            $this->arguments,
-            is_string($this->payload_codec) ? $this->payload_codec : null,
-            is_string($namespace) ? $namespace : null,
-        );
+        $namespace = is_string($run?->namespace) ? $run->namespace : null;
+        $codec = is_string($this->payload_codec) && $this->payload_codec !== '' ? $this->payload_codec : 'avro';
+        if ($version !== null) {
+            return RunPayloadProtection::signalArguments($version, $namespace, $codec, $this->arguments);
+        }
 
-        $arguments = is_string($this->payload_codec) && $this->payload_codec !== ''
-            ? Serializer::unserializeWithCodec($this->payload_codec, $blob)
-            : Serializer::unserializeWithCodec('avro', $blob);
+        $blob = ExternalPayloads::resolveStoredPayload($this->arguments, $codec, $namespace);
+        $arguments = RunPayloadProtection::open(null, $namespace, $codec, 'signal_input', $blob);
 
-        return is_array($arguments)
-            ? array_values($arguments)
-            : [];
+        return is_array($arguments) ? array_values($arguments) : [];
     }
 
     /**

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "protected-side-effect-cold-replay",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestManySideEffectsWorkflow",
+    "arguments": [
+      1
+    ],
+    "payload_codec": "avro"
+  },
+  "protected_payload": {
+    "namespace": "protected-replay-fixture",
+    "version": 1
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "SideEffectRecorded",
+      "payload": {
+        "sequence": 1,
+        "result": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMEltGnQw4iMU0RktvUr2uT1wJS2pL7gkCzgc3ZQfV1UW08OZgUDv9V+mkGd4e9PcSGGwR/6s"
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": [
+      47
+    ],
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}

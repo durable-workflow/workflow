@@ -460,13 +460,19 @@ final class StructuralLimits
 
     public static function guardPayloadSize(string $serialized): void
     {
+        self::guardPayloadSizeBytes(strlen($serialized));
+    }
+
+    /**
+     * @internal A stored reference can supply the encoded byte length.
+     */
+    public static function guardPayloadSizeBytes(int $bytes): void
+    {
         $limit = self::payloadSizeLimit();
 
         if ($limit <= 0) {
             return;
         }
-
-        $bytes = strlen($serialized);
 
         if ($bytes > $limit) {
             throw StructuralLimitExceededException::payloadSize($bytes, $limit);

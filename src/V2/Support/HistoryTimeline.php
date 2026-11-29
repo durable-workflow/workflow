@@ -90,6 +90,7 @@ final class HistoryTimeline
         }
 
         $failures = $needsFailures ? collect(FailureSnapshots::keyedForRun($run)) : collect();
+        $protectionVersion = RunPayloadProtection::version($run);
 
         foreach ($events as $event) {
             if ($activityExecutionId !== null) {
@@ -118,7 +119,7 @@ final class HistoryTimeline
                 }
             }
 
-            yield self::mapEvent($event, $commands, $tasks, $activities, $timers, $failures);
+            yield self::mapEvent($event, $commands, $tasks, $activities, $timers, $failures, $protectionVersion);
         }
     }
 
@@ -149,19 +150,19 @@ final class HistoryTimeline
     /**
      * @return array<string, mixed>
      */
-    public static function fromSignalReceivedEvent(WorkflowHistoryEvent $event): array
+    public static function fromSignalReceivedEvent(WorkflowHistoryEvent $event, ?int $protectionVersion = null): array
     {
         if ($event->event_type !== HistoryEventType::SignalReceived) {
             throw new \LogicException('Incremental signal timeline projection requires a SignalReceived event.');
         }
 
-        return self::mapEvent($event, collect(), collect(), collect(), collect(), collect());
+        return self::mapEvent($event, collect(), collect(), collect(), collect(), collect(), $protectionVersion);
     }
 
     /**
      * @return array<string, mixed>
      */
-    public static function fromWorkerTerminalEvent(WorkflowHistoryEvent $event): array
+    public static function fromWorkerTerminalEvent(WorkflowHistoryEvent $event, ?int $protectionVersion = null): array
     {
         if (! in_array($event->event_type, [
             HistoryEventType::WorkflowCompleted,
@@ -177,7 +178,7 @@ final class HistoryTimeline
             ])
             : collect();
 
-        return self::mapEvent($event, collect(), collect(), collect(), collect(), $failures);
+        return self::mapEvent($event, collect(), collect(), collect(), collect(), $failures, $protectionVersion);
     }
 
     /**
@@ -249,6 +250,7 @@ final class HistoryTimeline
         Collection $activities,
         Collection $timers,
         Collection $failures,
+        ?int $protectionVersion = null,
     ): array {
         if ($event->event_type === HistoryEventType::ActivityOutcomeRejected) {
             return self::fromActivityOutcomeRejection($event);
@@ -272,7 +274,7 @@ final class HistoryTimeline
         $timer = $timerId === null ? null : $timers->get($timerId);
         /** @var array<string, mixed>|null $failure */
         $failure = $failureId === null ? null : $failures->get($failureId);
-        $commandMetadata = self::commandMetadata($event, $command, $payload, $commandId);
+        $commandMetadata = self::commandMetadata($event, $command, $payload, $commandId, $protectionVersion);
         $taskMetadata = self::taskMetadata($event, $task, $payload, $taskId);
         $activityMetadata = self::activityMetadata($event, $activity, $payload, $activityId, $failure);
         $timerMetadata = self::timerMetadata($event, $timer, $payload, $timerId);
@@ -969,6 +971,7 @@ final class HistoryTimeline
         ?WorkflowCommand $command,
         array $payload,
         ?string $commandId,
+        ?int $protectionVersion,
     ): ?array {
         $snapshot = self::arrayValue($payload['command'] ?? null);
         $publicContext = $command?->publicContext() ?? [];
@@ -994,13 +997,14 @@ final class HistoryTimeline
             ?? (is_string($command?->payload ?? null) ? $command->payload : null);
         $payloadStoredExternally = $snapshotPayloadEnvelope !== null
             || ($payloadBlob !== null && ExternalPayloads::isStoredReference($payloadBlob));
+        $commandType = self::stringValue($snapshot['type'] ?? null)
+            ?? $command?->command_type?->value
+            ?? self::stringValue($payload['command_type'] ?? null);
 
         return [
             'id' => $resolvedCommandId,
             'sequence' => self::intValue($snapshot['sequence'] ?? null) ?? $command?->command_sequence,
-            'type' => self::stringValue($snapshot['type'] ?? null)
-                ?? $command?->command_type?->value
-                ?? self::stringValue($payload['command_type'] ?? null),
+            'type' => $commandType,
             'target_scope' => self::stringValue($snapshot['target_scope'] ?? null)
                 ?? $command?->target_scope,
             'requested_run_id' => self::stringValue($snapshot['requested_run_id'] ?? null)
@@ -1013,10 +1017,10 @@ final class HistoryTimeline
                 ?? self::stringValue($payload['update_name'] ?? null),
             'payload_codec' => $payloadCodec,
             'payload_available' => $snapshotPayloadEnvelope !== null || CommandPayloadPreview::available($payloadBlob),
-            'payload' => $snapshotPayloadEnvelope ?? CommandPayloadPreview::previewWithCodec(
-                $payloadBlob,
-                $payloadCodec
-            ),
+            'payload' => RunPayloadProtection::operatorPreview(
+                RunPayloadProtection::commandInputVersion($protectionVersion, $commandType),
+                $snapshotPayloadEnvelope ?? $payloadBlob,
+            ) ?? $snapshotPayloadEnvelope ?? CommandPayloadPreview::previewWithCodec($payloadBlob, $payloadCodec),
             'source' => self::stringValue($snapshot['source'] ?? null) ?? $command?->source,
             'context' => self::arrayValue(
                 $snapshot['context'] ?? null

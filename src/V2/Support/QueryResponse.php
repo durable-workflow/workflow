@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use LogicException;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Exceptions\InvalidQueryArgumentsException;
 use Workflow\V2\Exceptions\WorkflowExecutionUnavailableException;
 use Workflow\V2\WorkflowStub;
@@ -27,7 +28,7 @@ final class QueryResponse
         $queryName = $workflow->resolveQueryTarget($query)['name'] ?? $query;
 
         try {
-            $result = $workflow->queryWithArguments($query, $arguments);
+            $result = $workflow->queryWithArguments($query, $arguments, supportsProtection: false);
         } catch (InvalidQueryArgumentsException $exception) {
             return [
                 'status' => 422,
@@ -52,7 +53,7 @@ final class QueryResponse
                     'message' => $exception->getMessage(),
                 ],
             ];
-        } catch (LogicException $exception) {
+        } catch (LogicException|PayloadProtectionException $exception) {
             return [
                 'status' => 409,
                 'payload' => [
@@ -61,6 +62,9 @@ final class QueryResponse
                     'run_id' => $workflow->runId(),
                     'target_scope' => $targetScope,
                     'message' => $exception->getMessage(),
+                    ...($exception instanceof PayloadProtectionException ? [
+                        'reason' => $exception->getMessage(),
+                    ] : []),
                 ],
             ];
         }

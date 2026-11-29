@@ -1,0 +1,70 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "protected-signal-arguments-cold-replay",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestProtectedSignalWorkflow",
+    "arguments": [
+      false
+    ],
+    "payload_codec": "avro"
+  },
+  "protected_payload": {
+    "namespace": "protected-replay-fixture",
+    "version": 1
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "SignalWaitOpened",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "wake",
+        "signal_wait_id": "fixture-wake"
+      }
+    },
+    {
+      "sequence": 3,
+      "event_type": "SignalReceived",
+      "payload": {
+        "signal_name": "wake",
+        "signal_wait_id": "fixture-wake",
+        "payload_codec": "avro",
+        "arguments": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMOLm86nB56X5TucVH91mqSEtvscS6zTolGz20sYnMHETbSyCFR0adopQpav8tnXEMoh6+OnqmsMIQ6f2+0rHUPDakYPiorK9A6b52+kEdvE="
+      }
+    },
+    {
+      "sequence": 4,
+      "event_type": "SignalApplied",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "wake",
+        "signal_wait_id": "fixture-wake",
+        "payload_codec": "avro",
+        "arguments": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMOLm86nB56X5TucVH91mqSEtvscS6zTolGz20sYnMHETbSyCFR0adopQpav8tnXEMoh6+OnqmsMIQ6f2+0rHUPDakYPiorK9A6b52+kEdvE="
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": [
+      "Bonjour ☃",
+      -9223372036854775808,
+      null
+    ],
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}

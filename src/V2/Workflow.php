@@ -15,6 +15,7 @@ use Workflow\V2\Support\ChildWorkflowHandles;
 use Workflow\V2\Support\HistoryBudget;
 use Workflow\V2\Support\MessageReplayLedger;
 use Workflow\V2\Support\MessageService;
+use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\ScheduleOrigin;
 use Workflow\V2\Support\ServiceOperationOptions;
 use Workflow\V2\Support\SignalExternalWorkflowCall;
@@ -289,6 +290,7 @@ abstract class Workflow
      */
     public function messages(?string $streamKey = null, ?MessageService $messages = null): MessageStream
     {
+        RunPayloadProtection::refuseUnsupported($this->run);
         $this->messageReplayLedger ??= new MessageReplayLedger();
 
         return MessageStream::forWorkflowCode(

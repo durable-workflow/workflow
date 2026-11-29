@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use Illuminate\Support\Str;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\ActivityStatus;
@@ -24,8 +25,9 @@ final class ActivityTaskClaimer
         string $taskId,
         ?string $leaseOwner = null,
         bool $releaseFutureTasks = false,
+        bool $embeddedProtection = false,
     ): array {
-        $result = self::claimDetailed($taskId, $leaseOwner, $releaseFutureTasks);
+        $result = self::claimDetailed($taskId, $leaseOwner, $releaseFutureTasks, $embeddedProtection);
 
         return [$result['claim'], $result['retry_after_seconds']];
     }
@@ -43,11 +45,13 @@ final class ActivityTaskClaimer
         string $taskId,
         ?string $leaseOwner = null,
         bool $releaseFutureTasks = false,
+        bool $embeddedProtection = false,
     ): array {
         return SqliteTransaction::forTask($taskId, static function () use (
             $taskId,
             $leaseOwner,
-            $releaseFutureTasks
+            $releaseFutureTasks,
+            $embeddedProtection,
         ): array {
             /** @var WorkflowTask|null $task */
             $task = WorkflowTask::query()
@@ -149,6 +153,40 @@ final class ActivityTaskClaimer
                 return self::claimFailure('task_not_claimable');
             }
 
+            $protectedArguments = null;
+            if (RunPayloadProtection::version($run) !== null) {
+                if (! $embeddedProtection) {
+                    return self::claimFailure('payload_envelope_unsupported');
+                }
+
+                try {
+                    RunPayloadProtection::assertWritable($run);
+                    $execution->setRelation('run', $run);
+                    $protectedArguments = $execution->activityArguments();
+                } catch (PayloadProtectionException $refusal) {
+                    $task->repair_count = (int) $task->repair_count + 1;
+                    $task->forceFill([
+                        'last_claim_failed_at' => now(),
+                        'last_claim_error' => $refusal->getMessage(),
+                        'available_at' => TaskRepairPolicy::repairAvailableAtAfterFailure($task, now()),
+                    ])->save();
+
+                    return self::claimFailure(
+                        $refusal->getMessage(),
+                        $releaseFutureTasks ? self::releaseDelaySeconds($task) : null,
+                    );
+                }
+
+                // Protected input can require an external read. Preserve the
+                // original schedule deadlines while that read is in flight.
+                $now = now();
+                if (ActivityTimeoutEnforcer::hasExpiredDeadline($execution, $now)
+                    || ($run->execution_deadline_at !== null && $now->gte($run->execution_deadline_at))
+                    || ($run->run_deadline_at !== null && $now->gte($run->run_deadline_at))) {
+                    return self::claimFailure('task_not_claimable');
+                }
+            }
+
             $attemptId = (string) Str::ulid();
             $attemptCount = ((int) $task->attempt_count) + 1;
 
@@ -210,7 +248,7 @@ final class ActivityTaskClaimer
                 self::historyProjectionRole()->recordActivityStarted($run, $execution, $attempt, $task);
             }
 
-            return self::claimSuccess(new ActivityTaskClaim($task, $run, $execution, $attempt));
+            return self::claimSuccess(new ActivityTaskClaim($task, $run, $execution, $attempt, $protectedArguments));
         });
     }
 

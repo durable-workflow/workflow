@@ -42,9 +42,9 @@ final class FailureFactory
      *     trace_preview: string
      * }
      */
-    public static function make(Throwable $throwable): array
+    public static function make(Throwable $throwable, bool $includeDetails = true): array
     {
-        $payload = self::payload($throwable);
+        $payload = self::payload($throwable, $includeDetails);
         $restored = $throwable instanceof RestoredWorkflowException;
 
         return [
@@ -156,7 +156,7 @@ final class FailureFactory
      *     runtime_diagnostics?: array<string, mixed>
      * }
      */
-    public static function payload(Throwable $throwable): array
+    public static function payload(Throwable $throwable, bool $includeDetails = true): array
     {
         if ($throwable instanceof RestoredWorkflowException) {
             /** @var array{
@@ -174,7 +174,9 @@ final class FailureFactory
              */
             $payload = $throwable->failurePayload();
 
-            return $payload;
+            return $includeDetails ? $payload : array_intersect_key($payload, array_flip([
+                'class', 'type', 'message', 'code', 'file', 'line', 'non_retryable',
+            ]));
         }
 
         $payload = [
@@ -184,7 +186,9 @@ final class FailureFactory
             'file' => $throwable->getFile(),
             'line' => $throwable->getLine(),
             'trace' => self::normalizeTrace($throwable),
-            'properties' => self::normalizeProperties($throwable),
+            ...($includeDetails ? [
+                'properties' => self::normalizeProperties($throwable),
+            ] : []),
         ];
 
         $type = TypeRegistry::typeForThrowable($throwable::class);

@@ -10,6 +10,7 @@ use ReflectionMethod;
 use RuntimeException;
 use Throwable;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CancellationContext;
 use Workflow\V2\Enums\ActivityStatus;
@@ -665,7 +666,7 @@ final class QueryStateReplayer
                     $this->syncWorkflowCursor($workflow, $sequence + 1);
                     $current = $resolution->event_type === HistoryEventType::ChildRunCompleted
                         ? $workflowExecution->send(
-                            ChildRunHistory::outputForResolution($resolution, $target),
+                            ChildRunHistory::outputForResolution($resolution, $target, $run),
                             RedriveReplayClock::recordedAt($resolution)
                         )
                         : $workflowExecution->throw(
@@ -692,7 +693,7 @@ final class QueryStateReplayer
                         $this->syncWorkflowCursor($workflow, $sequence + 1);
                         if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
                             $current = $workflowExecution->send(
-                                ChildRunHistory::outputForResolution($resolutionEvent, $childRun),
+                                ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run),
                                 RedriveReplayClock::recordedAt($resolutionEvent),
                             );
                         } else {
@@ -738,7 +739,7 @@ final class QueryStateReplayer
                         $this->syncWorkflowCursor($workflow, $sequence + 1);
                         if ($childStatus === RunStatus::Completed) {
                             $current = $workflowExecution->send(
-                                ChildRunHistory::outputForChildRun($childRun),
+                                ChildRunHistory::outputForChildRun($childRun, $run),
                                 $childRun->closed_at,
                             );
                         } else {
@@ -959,7 +960,11 @@ final class QueryStateReplayer
 
                         if ($resolutionEvent !== null) {
                             if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
-                                $results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun);
+                                $results[$offset] = ChildRunHistory::outputForResolution(
+                                    $resolutionEvent,
+                                    $childRun,
+                                    $run
+                                );
 
                                 continue;
                             }
@@ -1004,7 +1009,7 @@ final class QueryStateReplayer
                             );
 
                             if ($childStatus === RunStatus::Completed) {
-                                $results[$offset] = ChildRunHistory::outputForChildRun($childRun);
+                                $results[$offset] = ChildRunHistory::outputForChildRun($childRun, $run);
 
                                 continue;
                             }
@@ -1336,7 +1341,7 @@ final class QueryStateReplayer
                 return $event->event_type === HistoryEventType::ChildRunCompleted
                     ? [
                         'resolved' => true,
-                        'value' => ChildRunHistory::outputForResolution($event, $childRun),
+                        'value' => ChildRunHistory::outputForResolution($event, $childRun, $run),
                         'failure' => null,
                         'recorded_at' => $event->recorded_at,
                     ]
@@ -1662,6 +1667,16 @@ final class QueryStateReplayer
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run): mixed
     {
         $payload = is_array($event->payload) ? $event->payload : [];
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $this->stringValue($payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                $payload['arguments'] ?? null,
+            );
+        }
+
         $serialized = $payload['value'] ?? null;
 
         if (is_string($serialized)) {
@@ -1817,6 +1832,17 @@ final class QueryStateReplayer
             is_string($run?->namespace) ? $run->namespace : null,
         );
 
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'activity_result',
+                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
+
         if ($serialized === null) {
             return null;
         }
@@ -1837,6 +1863,17 @@ final class QueryStateReplayer
             ),
             is_string($run?->namespace) ? $run->namespace : null,
         );
+
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'side_effect_result',
+                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
 
         if ($serialized === null) {
             return null;
@@ -2492,6 +2529,16 @@ final class QueryStateReplayer
         ?WorkflowRun $run,
     ): array {
         $serialized = $event->payload['arguments'] ?? null;
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::inputArguments(
+                $version,
+                $run->namespace,
+                $run->payload_codec ?? 'avro',
+                'update_input',
+                $serialized,
+            );
+        }
 
         if (is_string($serialized)) {
             $arguments = WorkflowPayloadDecoder::unserializeWithRun($serialized, $run, [

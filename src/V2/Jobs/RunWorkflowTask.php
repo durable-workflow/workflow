@@ -12,6 +12,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Log;
 use Throwable;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -255,6 +256,10 @@ final class RunWorkflowTask implements ShouldQueue
             $nextTask = WorkerInterceptors::releaseFailedTask($this->taskId, $failure);
         } catch (Throwable $throwable) {
             $continuation?->disable('transaction_failure');
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                $this->releaseProtectionRefusal($throwable);
+                return null;
+            }
             SqliteTransaction::forTask($this->taskId, function () use ($throwable): void {
                 /** @var WorkflowTask|null $task */
                 $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
@@ -288,6 +293,14 @@ final class RunWorkflowTask implements ShouldQueue
             );
         }
         return $deferred;
+    }
+
+    private function releaseProtectionRefusal(PayloadProtectionException $refusal): void
+    {
+        $task = WorkerInterceptors::releaseFailedTask($this->taskId, $refusal);
+        if ($task instanceof WorkflowTask) {
+            TaskDispatcher::dispatch($task);
+        }
     }
 
     private function recordPromotedBuildRefusal(PromotedBuildUnavailableException $refusal): ?WorkflowTask

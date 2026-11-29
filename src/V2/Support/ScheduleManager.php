@@ -13,6 +13,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use LogicException;
 use PDOException;
 use Throwable;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Contracts\ScheduleWorkflowStarter;
 use Workflow\V2\Enums\HistoryEventType;
@@ -74,6 +75,7 @@ final class ScheduleManager
         ?string $namespace = null,
         ?int $executionTimeoutSeconds = null,
         ?int $runTimeoutSeconds = null,
+        bool $protectPayloads = false,
     ): WorkflowSchedule {
         self::assertValidCron($cronExpression);
 
@@ -104,6 +106,7 @@ final class ScheduleManager
             queue: $queue,
             note: $notes,
             namespace: $namespace,
+            protectPayloads: $protectPayloads,
         );
     }
 
@@ -129,6 +132,7 @@ final class ScheduleManager
         ?string $note = null,
         ?string $namespace = null,
         ?CommandContext $context = null,
+        bool $protectPayloads = false,
     ): WorkflowSchedule {
         $namespace ??= config('workflows.v2.namespace') ?? 'default';
         $action = WorkflowSchedule::normalizeActionTimeouts($action);
@@ -147,6 +151,7 @@ final class ScheduleManager
             throw new ScheduleAlreadyExistsException($scheduleId, $namespace, $existing->status?->value);
         }
 
+        $action = SchedulePayloadProtection::prepare($action, $namespace, $protectPayloads, $context);
         try {
             /** @var WorkflowSchedule $schedule */
             $schedule = WorkflowSchedule::query()->create([
@@ -252,113 +257,152 @@ final class ScheduleManager
         ?array $searchAttributes = null,
         ?int $maxRuns = null,
         ?CommandContext $context = null,
+        bool $protectPayloads = false,
     ): WorkflowSchedule {
-        if ($schedule->status === ScheduleStatus::Deleted) {
-            throw new LogicException(sprintf('Cannot update deleted schedule [%s].', $schedule->schedule_id));
-        }
-
-        $currentSpec = is_array($schedule->spec) ? $schedule->spec : [];
-        $currentAction = is_array($schedule->action) ? $schedule->action : [];
-
-        if ($cronExpression !== null) {
-            self::assertValidCron($cronExpression);
-            $currentSpec['cron_expressions'] = [$cronExpression];
-        }
-
-        if ($timezone !== null) {
-            $currentSpec['timezone'] = $timezone;
-        }
-
-        if ($spec !== null) {
-            self::assertValidSpec($spec);
-            $currentSpec = $spec;
-        }
-
-        if ($action !== null) {
-            $currentAction = WorkflowSchedule::normalizeActionTimeouts($action);
-            self::assertValidPhpActionTimeouts($currentAction);
-        }
-
-        $updates = [
-            'spec' => $currentSpec,
-            'action' => $currentAction,
-        ];
-
-        if ($overlapPolicy !== null) {
-            $updates['overlap_policy'] = $overlapPolicy->value;
-        }
-
-        if ($jitterSeconds !== null) {
-            $updates['jitter_seconds'] = $jitterSeconds;
-        }
-
-        if ($notes !== null) {
-            $updates['note'] = $notes;
-        }
-
-        if ($memo !== null) {
-            $updates['memo'] = $memo !== [] ? $memo : null;
-        }
-
-        if ($searchAttributes !== null) {
-            $updates['search_attributes'] = $searchAttributes !== [] ? $searchAttributes : null;
-        }
-
-        if ($maxRuns !== null) {
-            $updates['max_runs'] = $maxRuns;
-            $updates['remaining_actions'] = ($schedule->remaining_actions === null || $maxRuns > (int) $schedule->fires_count)
-                ? $maxRuns - (int) $schedule->fires_count
-                : (int) $schedule->remaining_actions;
-        }
-
-        $schedule->forceFill($updates);
-        // Only fields whose stored value changes count. Re-applying the same
-        // configuration, as deploy tooling does, records nothing and keeps
-        // the next fire time and its jitter (#876).
-        $changedFields = array_values(array_keys($schedule->getDirty()));
-
-        if ($changedFields === []) {
-            return $schedule;
-        }
-
-        $schedule->save();
-
-        // Only a timing change moves the next fire. Metadata-only updates keep
-        // it, so they cannot skip an occurrence that is already due.
-        if (array_intersect($changedFields, ['spec', 'jitter_seconds']) !== []) {
-            $schedule->next_fire_at = $schedule->computeNextFireAtWithJitter();
-            $schedule->save();
-        }
-
-        // A buffered fire was buffered for the old action. Starting it with the
-        // new action would silently run something nobody scheduled, so each
-        // one is dropped with an explicit reason instead (#876).
-        $droppedBuffer = in_array('action', $changedFields, true) && $schedule->hasBufferedActions()
-            ? (array) $schedule->buffered_actions
-            : [];
-
-        self::recordScheduleEvent($schedule, HistoryEventType::ScheduleUpdated, [
-            'changed_fields' => $changedFields,
-            'spec' => is_array($schedule->spec) ? $schedule->spec : [],
-            'action' => is_array($schedule->action) ? $schedule->action : [],
-            'overlap_policy' => $schedule->overlap_policy,
-            'next_fire_at' => $schedule->next_fire_at?->toIso8601String(),
-        ], $context);
-
-        if ($droppedBuffer !== []) {
-            $schedule->forceFill([
-                'buffered_actions' => null,
-            ])->save();
-
-            foreach ($droppedBuffer as $buffered) {
-                $occurrenceTime = is_array($buffered) && is_string($buffered['occurrence_time'] ?? null)
-                    ? $buffered['occurrence_time']
-                    : null;
-                self::recordSkip($schedule, 'action_changed', $context, $occurrenceTime);
+        $apply = static function () use (
+            $schedule,
+            $cronExpression,
+            $timezone,
+            $overlapPolicy,
+            $jitterSeconds,
+            $notes,
+            $spec,
+            $action,
+            $memo,
+            $searchAttributes,
+            $maxRuns,
+            $context,
+            $protectPayloads,
+        ): WorkflowSchedule {
+            $locked = $schedule->newQuery()
+                ->lockForUpdate()
+                ->findOrFail($schedule->id);
+            $schedule->setRawAttributes($locked->getAttributes(), true);
+            if ($schedule->status === ScheduleStatus::Deleted) {
+                throw new LogicException(sprintf('Cannot update deleted schedule [%s].', $schedule->schedule_id));
             }
-        }
 
-        return $schedule;
+            $currentSpec = is_array($schedule->spec) ? $schedule->spec : [];
+            $currentAction = is_array($schedule->action) ? $schedule->action : [];
+
+            if ($cronExpression !== null) {
+                self::assertValidCron($cronExpression);
+                $currentSpec['cron_expressions'] = [$cronExpression];
+            }
+
+            if ($timezone !== null) {
+                $currentSpec['timezone'] = $timezone;
+            }
+
+            if ($spec !== null) {
+                self::assertValidSpec($spec);
+                $currentSpec = $spec;
+            }
+
+            if ($action !== null) {
+                $action = WorkflowSchedule::normalizeActionTimeouts($action);
+                self::assertValidPhpActionTimeouts($action);
+                $currentAction = SchedulePayloadProtection::prepare(
+                    $action,
+                    $schedule->namespace ?? 'default',
+                    $protectPayloads,
+                    $context,
+                    $currentAction,
+                );
+            } elseif ($protectPayloads) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
+            $updates = [
+                'spec' => $currentSpec,
+                'action' => $currentAction,
+            ];
+
+            if ($overlapPolicy !== null) {
+                $updates['overlap_policy'] = $overlapPolicy->value;
+            }
+
+            if ($jitterSeconds !== null) {
+                $updates['jitter_seconds'] = $jitterSeconds;
+            }
+
+            if ($notes !== null) {
+                $updates['note'] = $notes;
+            }
+
+            if ($memo !== null) {
+                $updates['memo'] = $memo !== [] ? $memo : null;
+            }
+
+            if ($searchAttributes !== null) {
+                $updates['search_attributes'] = $searchAttributes !== [] ? $searchAttributes : null;
+            }
+
+            if ($maxRuns !== null) {
+                $updates['max_runs'] = $maxRuns;
+                $updates['remaining_actions'] = ($schedule->remaining_actions === null || $maxRuns > (int) $schedule->fires_count)
+                    ? $maxRuns - (int) $schedule->fires_count
+                    : (int) $schedule->remaining_actions;
+            }
+
+            $schedule->forceFill($updates);
+            // Only fields whose stored value changes count. Re-applying the same
+            // configuration, as deploy tooling does, records nothing and keeps
+            // the next fire time and its jitter (#876).
+            $changedFields = array_values(array_keys($schedule->getDirty()));
+
+            if ($changedFields === []) {
+                return $schedule;
+            }
+
+            $schedule->save();
+
+            // Only a timing change moves the next fire. Metadata-only updates keep
+            // it, so they cannot skip an occurrence that is already due.
+            if (array_intersect($changedFields, ['spec', 'jitter_seconds']) !== []) {
+                $schedule->next_fire_at = $schedule->computeNextFireAtWithJitter();
+                $schedule->save();
+            }
+
+            // A buffered fire was buffered for the old action. Starting it with the
+            // new action would silently run something nobody scheduled, so each
+            // one is dropped with an explicit reason instead (#876).
+            $droppedBuffer = in_array('action', $changedFields, true) && $schedule->hasBufferedActions()
+                ? (array) $schedule->buffered_actions
+                : [];
+
+            self::recordScheduleEvent($schedule, HistoryEventType::ScheduleUpdated, [
+                'changed_fields' => $changedFields,
+                'spec' => is_array($schedule->spec) ? $schedule->spec : [],
+                'action' => is_array($schedule->action) ? $schedule->action : [],
+                'overlap_policy' => $schedule->overlap_policy,
+                'next_fire_at' => $schedule->next_fire_at?->toIso8601String(),
+            ], $context);
+
+            if ($droppedBuffer !== []) {
+                $schedule->forceFill([
+                    'buffered_actions' => null,
+                ])->save();
+
+                foreach ($droppedBuffer as $buffered) {
+                    $occurrenceTime = is_array($buffered) && is_string($buffered['occurrence_time'] ?? null)
+                        ? $buffered['occurrence_time']
+                        : null;
+                    self::recordSkip($schedule, 'action_changed', $context, $occurrenceTime);
+                }
+            }
+
+            return $schedule;
+        };
+
+        return SqliteTransaction::run($apply, admission: static function () use ($schedule): void {
+            $schedule->newQuery()
+                ->whereKey($schedule->getKey())
+                ->toBase()
+                ->update([
+                    $schedule->getKeyName() => $schedule->getKey(),
+                ]);
+        }, connection: $schedule->getConnection());
     }
 
     public static function delete(WorkflowSchedule $schedule, ?CommandContext $context = null): WorkflowSchedule
@@ -586,7 +630,7 @@ final class ScheduleManager
             id: $schedule->id,
             scheduleId: $schedule->schedule_id,
             spec: is_array($schedule->spec) ? $schedule->spec : [],
-            action: is_array($schedule->action) ? $schedule->action : [],
+            action: SchedulePayloadProtection::operatorAction(is_array($schedule->action) ? $schedule->action : []),
             status: $schedule->status ?? ScheduleStatus::Active,
             overlapPolicy: ScheduleOverlapPolicy::tryFrom($schedule->overlap_policy ?? '')
                 ?? ScheduleOverlapPolicy::Skip,
@@ -1063,6 +1107,10 @@ final class ScheduleManager
         $starter = app(ScheduleWorkflowStarter::class);
 
         try {
+            if (SchedulePayloadProtection::marked(is_array($schedule->action) ? $schedule->action : [])
+                && ! $starter instanceof PhpClassScheduleStarter) {
+                throw new PayloadProtectionException('payload_envelope_unsupported');
+            }
             $result = $starter->start($schedule, $occurrenceTime, $outcome, $effectiveOverlapPolicy);
         } catch (WorkflowExecutionUnavailableException $exception) {
             throw $exception;

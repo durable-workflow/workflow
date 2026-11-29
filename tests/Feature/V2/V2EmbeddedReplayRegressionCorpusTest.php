@@ -39,6 +39,7 @@ use Tests\Fixtures\V2\TestTimerWorkflow;
 use Tests\Fixtures\V2\TestVersionPendingRangeRepairWorkflow;
 use Tests\Fixtures\V2\TestVersionRangeRepairActivity;
 use Tests\Support\NexusCallerDeliveryScenario;
+use Tests\Support\ProtectedReplayFixture;
 use Tests\TestCase;
 use Throwable;
 use Workflow\Serializers\Serializer;
@@ -3307,6 +3308,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         Queue::fake();
 
         foreach ($this->fixtures() as $fixture) {
+            if (isset($fixture['protected_payload'])) {
+                $this->assertStepMatches($fixture['expected'], ProtectedReplayFixture::step($fixture), $fixture['id']);
+
+                continue;
+            }
             $this->executeColdReplayFixture($fixture);
             if ($fixture['id'] === 'embedded-authored-call-step-reorder') {
                 continue; // The offline replay report is asserted in the dedicated corpus test.

@@ -512,6 +512,8 @@ final class HistoryEventPayloadContract
             'signal_name',
             'signal_wait_id',
             'sequence',
+            'arguments',
+            'payload_codec',
             'value',
             'parallel_group_id',
             'parallel_group_kind',

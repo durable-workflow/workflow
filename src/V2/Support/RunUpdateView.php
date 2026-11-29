@@ -50,6 +50,7 @@ final class RunUpdateView
                 ) ?? ''
             );
         $failureSnapshots = FailureSnapshots::keyedForRun($run);
+        $protectionVersion = RunPayloadProtection::version($run);
         $updatesByCommandId = $run->updates
             ->filter(static fn (WorkflowUpdate $update): bool => $update->workflow_command_id !== null)
             ->keyBy('workflow_command_id');
@@ -88,6 +89,7 @@ final class RunUpdateView
                 $command,
                 $eventsByCommandId->get($command->id),
                 $failureSnapshots,
+                $protectionVersion,
             );
             $rows[] = $row;
 
@@ -103,7 +105,7 @@ final class RunUpdateView
                 continue;
             }
 
-            $rows[] = self::rowFromHistoryFallback(self::mergeEvents($events), $failureSnapshots);
+            $rows[] = self::rowFromHistoryFallback(self::mergeEvents($events), $failureSnapshots, $protectionVersion);
             $seenUpdateIds[$updateId] = true;
         }
 
@@ -162,6 +164,7 @@ final class RunUpdateView
         $resultCodec = self::resultPayloadCodec($completed, $update->payload_codec);
         $arguments = self::argumentsPayload($update, $accepted, $rejected, $applied, $completed);
         $commandSnapshot = self::commandSnapshot($accepted, $rejected, $applied, $completed);
+        $protectionVersion = RunPayloadProtection::version($run);
 
         return [
             'id' => $update->id,
@@ -196,9 +199,13 @@ final class RunUpdateView
             'validation_errors' => self::validationErrors($rejected) ?: $update->normalizedValidationErrors(),
             'payload_codec' => $update->payload_codec,
             'arguments_available' => self::payloadAvailable($arguments),
-            'arguments' => self::normalizeTypedValue($arguments, $update->payload_codec),
+            'arguments' => self::normalizeTypedValue($arguments, $update->payload_codec, $protectionVersion),
             'result_available' => self::payloadAvailable($result) && $failureId === null,
-            'result' => $failureId === null ? self::normalizeTypedValue($result, $resultCodec) : null,
+            'result' => $failureId === null ? self::normalizeTypedValue(
+                $result,
+                $resultCodec,
+                $protectionVersion
+            ) : null,
             'failure_id' => $failureId,
             'failure_message' => self::failureMessage($completed, $failureSnapshot)
                 ?? $update->failure_message
@@ -225,6 +232,7 @@ final class RunUpdateView
         WorkflowCommand $command,
         iterable|null $events,
         array $failureSnapshots,
+        ?int $protectionVersion,
     ): array {
         $eventList = self::mergeEvents($events);
 
@@ -270,9 +278,14 @@ final class RunUpdateView
             'validation_errors' => self::commandValidationErrors($command),
             'payload_codec' => $command->payload_codec,
             'arguments_available' => CommandPayloadPreview::available($command->payload),
-            'arguments' => self::commandArguments($command),
+            'arguments' => $protectionVersion === null ? self::commandArguments($command)
+                : RunPayloadProtection::operatorPreview($protectionVersion, $command->payload),
             'result_available' => self::payloadAvailable($result) && $failureId === null,
-            'result' => $failureId === null ? self::normalizeTypedValue($result, $resultCodec) : null,
+            'result' => $failureId === null ? self::normalizeTypedValue(
+                $result,
+                $resultCodec,
+                $protectionVersion
+            ) : null,
             'failure_id' => $failureId,
             'failure_message' => self::failureMessage($completed, $failureSnapshot),
             'exception_type' => $failureSnapshot['exception_type'] ?? null,
@@ -295,8 +308,11 @@ final class RunUpdateView
      * @param array<string, array<string, mixed>> $failureSnapshots
      * @return array<string, mixed>
      */
-    private static function rowFromHistoryFallback(array $events, array $failureSnapshots): array
-    {
+    private static function rowFromHistoryFallback(
+        array $events,
+        array $failureSnapshots,
+        ?int $protectionVersion,
+    ): array {
         $accepted = self::findEvent($events, HistoryEventType::UpdateAccepted);
         $rejected = self::findEvent($events, HistoryEventType::UpdateRejected);
         $applied = self::findEvent($events, HistoryEventType::UpdateApplied);
@@ -346,10 +362,15 @@ final class RunUpdateView
             'arguments_available' => self::payloadAvailable($arguments),
             'arguments' => self::normalizeTypedValue(
                 $arguments,
-                self::stringValue($commandSnapshot['payload_codec'] ?? null)
+                self::stringValue($commandSnapshot['payload_codec'] ?? null),
+                $protectionVersion,
             ),
             'result_available' => self::payloadAvailable($result) && $failureId === null,
-            'result' => $failureId === null ? self::normalizeTypedValue($result, $resultCodec) : null,
+            'result' => $failureId === null ? self::normalizeTypedValue(
+                $result,
+                $resultCodec,
+                $protectionVersion
+            ) : null,
             'failure_id' => $failureId,
             'failure_message' => self::failureMessage($completed, $failureSnapshot),
             'exception_type' => $failureSnapshot['exception_type'] ?? null,
@@ -712,8 +733,12 @@ final class RunUpdateView
             : null;
     }
 
-    private static function normalizeTypedValue(mixed $value, ?string $codec = null): mixed
+    private static function normalizeTypedValue(mixed $value, ?string $codec, ?int $protectionVersion): mixed
     {
+        if ($protectionVersion !== null) {
+            return RunPayloadProtection::operatorPreview($protectionVersion, $value);
+        }
+
         if (! is_string($value)) {
             return $value;
         }

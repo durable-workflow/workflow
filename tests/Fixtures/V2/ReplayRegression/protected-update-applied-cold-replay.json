@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "protected-update-applied-cold-replay",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestProtectedUpdateWorkflow",
+    "arguments": [
+      false
+    ],
+    "payload_codec": "avro"
+  },
+  "protected_payload": {
+    "namespace": "protected-replay-fixture",
+    "version": 1
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "SignalWaitOpened",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "finish",
+        "signal_wait_id": "fixture-finish"
+      }
+    },
+    {
+      "sequence": 3,
+      "event_type": "UpdateAccepted",
+      "payload": {
+        "update_id": "fixture-update",
+        "update_name": "record",
+        "arguments": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMNlQC+UOKZbk86c8neSWrZnNyFFglJlRcmoEDB2qgwZaUGVfsF5Iga0OyzbbCDCrYAuYnq+k/eA3NfkE1JN6DUH7ad7n2wX75mcjyTAW6g=="
+      }
+    },
+    {
+      "sequence": 4,
+      "event_type": "UpdateApplied",
+      "payload": {
+        "sequence": 1,
+        "update_id": "fixture-update",
+        "update_name": "record",
+        "arguments": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMNlQC+UOKZbk86c8neSWrZnNyFFglJlRcmoEDB2qgwZaUGVfsF5Iga0OyzbbCDCrYAuYnq+k/eA3NfkE1JN6DUH7ad7n2wX75mcjyTAW6g=="
+      }
+    },
+    {
+      "sequence": 5,
+      "event_type": "SignalApplied",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "finish",
+        "signal_wait_id": "fixture-finish",
+        "payload_codec": "avro",
+        "arguments": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMHOasQHB9ImKKz96Ahus7IJnF7yv5OpstDgGcMR5gq7QBlzeKrhvdablhI1pdZPfVCJrgI7k"
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": [
+      "Bonjour ☃"
+    ],
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}

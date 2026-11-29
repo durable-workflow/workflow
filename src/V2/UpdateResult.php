@@ -9,6 +9,7 @@ use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowFailure;
 use Workflow\V2\Models\WorkflowUpdate;
+use Workflow\V2\Support\RunPayloadProtection;
 
 final class UpdateResult extends CommandResult
 {
@@ -47,6 +48,25 @@ final class UpdateResult extends CommandResult
     public function resultEnvelope(): ?array
     {
         return $this->update?->resultEnvelope();
+    }
+
+    /**
+     * @internal JSON command responses can expose outcome metadata for any run.
+     *
+     * @return array{result: mixed, result_envelope: array<string, mixed>|null}
+     */
+    public function operatorResultPayload(): array
+    {
+        $storedResult = $this->update?->result;
+        $protected = $storedResult === null ? null : RunPayloadProtection::operatorPreview(
+            RunPayloadProtection::version($this->update?->run),
+            $storedResult,
+        );
+
+        return [
+            'result' => $protected ?? $this->result(),
+            'result_envelope' => $protected === null ? $this->resultEnvelope() : null,
+        ];
     }
 
     public function completed(): bool

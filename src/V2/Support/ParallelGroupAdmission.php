@@ -52,8 +52,10 @@ final class ParallelGroupAdmission
 
     /**
      * The checks scheduling an activity runs before its first write.
+     *
+     * @return array{0: list<int>, 1: string, 2: string}
      */
-    public function admitActivity(ActivityCall $call): void
+    public function admitActivity(ActivityCall $call): array
     {
         $limit = StructuralLimits::pendingActivityLimit();
         if ($limit > 0) {
@@ -65,15 +67,19 @@ final class ParallelGroupAdmission
         EntryMethod::describeActivity($call->activity);
         ActivityOptions::assertMaxAttempts($call->options?->maxAttempts);
 
-        [, , $serialized] = self::activityArguments($this->run, $call);
-        $this->admitPayload($serialized);
+        $prepared = self::activityArguments($this->run, $call);
+        $this->admitPayload($prepared[2]);
+
+        return $prepared;
     }
 
     /**
      * The checks scheduling a child without a reservation runs before its
      * first write.
+     *
+     * @return array{0: string, 1: string}
      */
-    public function admitChild(ChildWorkflowCall $call): void
+    public function admitChild(ChildWorkflowCall $call): array
     {
         $limit = StructuralLimits::pendingChildLimit();
         if ($limit > 0) {
@@ -86,8 +92,10 @@ final class ParallelGroupAdmission
         TypeRegistry::for($call->workflow);
         RunCommandContract::snapshot($call->workflow);
 
-        [, $serialized] = self::childArguments($this->run, $metadata);
-        $this->admitPayload($serialized);
+        $prepared = self::childArguments($this->run, $metadata);
+        $this->admitPayload($prepared[1]);
+
+        return $prepared;
     }
 
     /**
@@ -126,7 +134,13 @@ final class ParallelGroupAdmission
         [$arguments, $referencePositions] = EntityReferenceArguments::encode($call->arguments);
         $codec = Serializer::chooseCodecForData($run->payload_codec, $arguments);
 
-        return [$referencePositions, $codec, Serializer::serializeWithCodec($codec, $arguments)];
+        return [$referencePositions, $codec, RunPayloadProtection::seal(
+            RunPayloadProtection::version($run),
+            is_string($run->namespace) ? $run->namespace : null,
+            $codec,
+            'activity_input',
+            $arguments,
+        )];
     }
 
     /**
@@ -143,7 +157,19 @@ final class ParallelGroupAdmission
             : CodecRegistry::defaultCodec();
         $codec = Serializer::chooseCodecForData($preferredCodec, $metadata->arguments);
 
-        return [$codec, Serializer::serializeWithCodec($codec, $metadata->arguments)];
+        $version = RunPayloadProtection::version($run);
+        $serialized = RunPayloadProtection::seal(
+            $version,
+            $run->namespace,
+            $codec,
+            'workflow_input',
+            $metadata->arguments
+        );
+        if ($version !== null) {
+            StructuralLimits::guardPayloadSize($serialized);
+        }
+
+        return [$codec, $serialized];
     }
 
     /**
