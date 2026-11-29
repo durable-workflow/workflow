@@ -222,7 +222,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         if ($namespace !== null) {
-            $query->where($taskTable . '.namespace', $namespace);
+            NamespaceScope::of([$namespace])->applyToOwnedTasks($query, $taskTable . '.namespace');
         }
 
         if ($requestedWorkflowTypes !== []) {

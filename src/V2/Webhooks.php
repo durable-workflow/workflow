@@ -24,11 +24,13 @@ use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Exceptions\InvalidCommandRequestIdException;
 use Workflow\V2\Exceptions\UpdateValidationFailedException;
+use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\EntryMethod;
 use Workflow\V2\Support\HeartbeatProgress;
+use Workflow\V2\Support\NamespaceScope;
 use Workflow\V2\Support\QueryResponse;
 use Workflow\V2\Support\TaskFairnessKey;
 use Workflow\V2\Support\TaskFairnessScheduler;
@@ -58,6 +60,7 @@ final class Webhooks
                 $commandContext = self::commandContext($request);
 
                 [$instanceId, $arguments, $startOptions] = self::resolveStartArguments($workflow, $request->all());
+                self::guardStartInScope($instanceId);
 
                 $stub = WorkflowStub::make($workflow, $instanceId)->withCommandContext($commandContext);
                 try {
@@ -85,6 +88,7 @@ final class Webhooks
                     $request->all(),
                     DuplicateStartPolicy::ReturnExistingActive,
                 );
+                self::guardStartInScope($instanceId);
 
                 if ($startOptions->duplicateStartPolicy !== DuplicateStartPolicy::ReturnExistingActive) {
                     throw ValidationException::withMessages([
@@ -140,6 +144,7 @@ final class Webhooks
             string $attemptId,
         ) {
             $request = self::validateAuth($request);
+            self::guardActivityAttemptInScope($attemptId);
 
             return self::activityAttemptStatusResponse(ActivityTaskBridge::status($attemptId));
         })->name('workflows.v2.activity-attempts.status');
@@ -149,6 +154,7 @@ final class Webhooks
             string $attemptId,
         ) {
             $request = self::validateAuth($request);
+            self::guardActivityAttemptInScope($attemptId);
 
             return self::activityAttemptStatusResponse(
                 ActivityTaskBridge::heartbeatStatus(
@@ -163,6 +169,7 @@ final class Webhooks
             string $attemptId,
         ) {
             $request = self::validateAuth($request);
+            self::guardActivityAttemptInScope($attemptId);
 
             return self::activityAttemptOutcomeResponse(
                 ActivityTaskBridge::complete($attemptId, self::resolveActivityResult($request->all())),
@@ -174,6 +181,7 @@ final class Webhooks
             string $attemptId,
         ) {
             $request = self::validateAuth($request);
+            self::guardActivityAttemptInScope($attemptId);
 
             return self::activityAttemptOutcomeResponse(
                 ActivityTaskBridge::fail($attemptId, self::resolveActivityFailure($request->all())),
@@ -939,9 +947,11 @@ final class Webhooks
 
     private static function selectionStub(string $workflowId, ?string $runId = null): WorkflowStub
     {
+        $namespace = self::instanceNamespaceInScope($workflowId);
+
         return $runId === null
-            ? WorkflowStub::load($workflowId)
-            : WorkflowStub::loadSelection($workflowId, $runId);
+            ? WorkflowStub::load($workflowId, $namespace)
+            : WorkflowStub::loadSelection($workflowId, $runId, $namespace);
     }
 
     private static function issueUpdate(
@@ -1018,6 +1028,8 @@ final class Webhooks
 
     private static function activityTaskClaimResponse(string $taskId, ?string $leaseOwner)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = ActivityTaskBridge::claimStatus($taskId, $leaseOwner);
         $payload = self::projectWorkerArgumentEnvelope($payload);
         $status = match ($payload['reason']) {
@@ -1158,6 +1170,8 @@ final class Webhooks
 
     private static function workflowTaskClaimResponse(string $taskId, ?string $leaseOwner)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = self::workflowTaskBridge()->claimStatus($taskId, $leaseOwner);
         $status = match ($payload['reason']) {
             null => 200,
@@ -1170,6 +1184,8 @@ final class Webhooks
 
     private static function workflowTaskHistoryResponse(string $taskId)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = self::workflowTaskBridge()->historyPayload($taskId);
 
         if ($payload === null) {
@@ -1202,6 +1218,8 @@ final class Webhooks
 
     private static function workflowTaskExecuteResponse(string $taskId)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = self::workflowTaskBridge()->execute($taskId);
         $status = $payload['executed'] ? 200 : 409;
 
@@ -1214,6 +1232,8 @@ final class Webhooks
 
     private static function workflowTaskCompleteResponse(string $taskId, Request $request)
     {
+        self::guardTaskInScope($taskId);
+
         $header = $request->header('X-Durable-Workflow-Protocol-Version');
         $protocolVersion = is_string($header) ? $header : '';
         if (! WorkerProtocolVersion::isWellFormed($protocolVersion)) {
@@ -1271,6 +1291,8 @@ final class Webhooks
      */
     private static function workflowTaskFailResponse(string $taskId, array|string $failure)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = self::workflowTaskBridge()->fail($taskId, $failure);
         $status = match ($payload['reason']) {
             null => 200,
@@ -1283,6 +1305,8 @@ final class Webhooks
 
     private static function workflowTaskHeartbeatResponse(string $taskId)
     {
+        self::guardTaskInScope($taskId);
+
         $payload = self::workflowTaskBridge()->heartbeat($taskId);
         $status = match ($payload['reason']) {
             null => 200,
@@ -1301,9 +1325,18 @@ final class Webhooks
     private static function describeResponse(string $workflowId, ?string $runId = null)
     {
         $options = [];
+        [$found, $namespace] = self::scopedInstanceNamespace($workflowId);
+
+        if (! $found) {
+            return response()->json(self::describeNotFoundPayload($workflowId), 404);
+        }
 
         if ($runId !== null) {
             $options['run_id'] = $runId;
+        }
+
+        if ($namespace !== null) {
+            $options['namespace'] = $namespace;
         }
 
         $payload = self::controlPlane()->describe($workflowId, $options);
@@ -1323,7 +1356,16 @@ final class Webhooks
         int $limit,
         ?string $compatibility,
     ) {
-        $tasks = ActivityTaskBridge::poll($connection, $queue, $limit, $compatibility);
+        $tasks = self::pollWithinNamespaceScope(
+            static fn (?string $namespace): array => ActivityTaskBridge::poll(
+                $connection,
+                $queue,
+                $limit,
+                $compatibility,
+                $namespace,
+            ),
+            $limit,
+        );
         $tasks = self::applyFairnessReorder(self::FAIRNESS_BUCKET_ACTIVITY_TASK, $queue, $tasks);
 
         return response()->json([
@@ -1337,12 +1379,177 @@ final class Webhooks
         int $limit,
         ?string $compatibility,
     ) {
-        $tasks = self::workflowTaskBridge()->poll($connection, $queue, $limit, $compatibility);
+        $bridge = self::workflowTaskBridge();
+        $tasks = self::pollWithinNamespaceScope(
+            static fn (?string $namespace): array => $bridge->poll(
+                $connection,
+                $queue,
+                $limit,
+                $compatibility,
+                $namespace,
+            ),
+            $limit,
+        );
         $tasks = self::applyFairnessReorder(self::FAIRNESS_BUCKET_WORKFLOW_TASK, $queue, $tasks);
 
         return response()->json([
             'tasks' => $tasks,
         ]);
+    }
+
+    /**
+     * Poll once per configured namespace so a shared queue cannot disclose or
+     * starve another embedded application's work. The task id check is the
+     * authoritative backstop for custom bridge implementations.
+     *
+     * @param callable(?string): array<int, array<string, mixed>> $poll
+     * @return list<array<string, mixed>>
+     */
+    private static function pollWithinNamespaceScope(callable $poll, int $limit): array
+    {
+        $scope = NamespaceScope::configured();
+        $namespaces = $scope->namespaces();
+
+        if ($namespaces === []) {
+            return [];
+        }
+
+        $batches = $namespaces === null
+            ? [$poll(null)]
+            : array_map(static fn (string $namespace): array => $poll($namespace), $namespaces);
+        $tasksById = [];
+
+        foreach ($batches as $batch) {
+            foreach ($batch as $task) {
+                $taskId = $task['task_id'] ?? null;
+
+                if (! is_string($taskId) || ! $scope->admitsHttpTask($taskId)) {
+                    continue;
+                }
+
+                $tasksById[$taskId] = $task;
+            }
+        }
+
+        $tasks = array_values($tasksById);
+        usort($tasks, static function (array $left, array $right): int {
+            $priority = (is_int($left['priority'] ?? null) ? $left['priority'] : TaskPriority::DEFAULT)
+                <=> (is_int($right['priority'] ?? null) ? $right['priority'] : TaskPriority::DEFAULT);
+            if ($priority !== 0) {
+                return $priority;
+            }
+
+            $availableAt = (is_string($left['available_at'] ?? null) ? $left['available_at'] : '')
+                <=> (is_string($right['available_at'] ?? null) ? $right['available_at'] : '');
+
+            return $availableAt !== 0
+                ? $availableAt
+                : ((string) ($left['task_id'] ?? '') <=> (string) ($right['task_id'] ?? ''));
+        });
+
+        return array_slice($tasks, 0, $limit);
+    }
+
+    private static function guardTaskInScope(string $taskId): void
+    {
+        if (! NamespaceScope::configured()->admitsHttpTask($taskId)) {
+            abort(404);
+        }
+    }
+
+    private static function guardActivityAttemptInScope(string $attemptId): void
+    {
+        if (! NamespaceScope::configured()->admitsHttpActivityAttempt($attemptId)) {
+            abort(404);
+        }
+    }
+
+    private static function instanceNamespaceInScope(string $workflowId): ?string
+    {
+        [$found, $namespace] = self::scopedInstanceNamespace($workflowId);
+
+        if (! $found) {
+            abort(404);
+        }
+
+        return $namespace;
+    }
+
+    /**
+     * @return array{0: bool, 1: string|null}
+     */
+    private static function scopedInstanceNamespace(string $workflowId): array
+    {
+        $query = ConfiguredV2Models::query('instance_model', WorkflowInstance::class)
+            ->whereKey($workflowId);
+        NamespaceScope::configured()->apply($query);
+
+        /** @var WorkflowInstance|null $instance */
+        $instance = $query->first(['id', 'namespace']);
+
+        if (! $instance instanceof WorkflowInstance) {
+            return [false, null];
+        }
+
+        $namespace = is_string($instance->namespace) && trim($instance->namespace) !== ''
+            ? $instance->namespace
+            : null;
+
+        return [true, $namespace];
+    }
+
+    /**
+     * Keep missing and out-of-scope instances indistinguishable without
+     * handing an out-of-scope id to a replaceable control-plane adapter.
+     *
+     * @return array<string, mixed>
+     */
+    private static function describeNotFoundPayload(string $workflowId): array
+    {
+        return [
+            'found' => false,
+            'workflow_instance_id' => $workflowId,
+            'workflow_type' => null,
+            'workflow_class' => null,
+            'business_key' => null,
+            'run' => null,
+            'run_count' => 0,
+            'actions' => [
+                'can_signal' => false,
+                'can_query' => false,
+                'can_update' => false,
+                'can_cancel' => false,
+                'can_terminate' => false,
+                'can_repair' => false,
+                'can_archive' => false,
+            ],
+            'reason' => 'instance_not_found',
+        ];
+    }
+
+    private static function guardStartInScope(?string $workflowId): void
+    {
+        $scope = NamespaceScope::configured();
+        $configured = config('workflows.v2.namespace');
+        $namespace = is_string($configured) && trim($configured) !== '' ? $configured : null;
+
+        if (! $scope->allows($namespace)) {
+            abort(404);
+        }
+
+        if ($workflowId === null) {
+            return;
+        }
+
+        /** @var WorkflowInstance|null $instance */
+        $instance = ConfiguredV2Models::query('instance_model', WorkflowInstance::class)
+            ->whereKey($workflowId)
+            ->first(['id', 'namespace']);
+
+        if ($instance instanceof WorkflowInstance
+            && ! $scope->allows(is_string($instance->namespace) ? $instance->namespace : null)) {
+            abort(404);
+        }
     }
 
     /**
@@ -1435,11 +1642,12 @@ final class Webhooks
      */
     private static function priorityFairnessSurface(string $queue, string $taskType, string $bucket): array
     {
-        $rows = ConfiguredV2Models::query('task_model', WorkflowTask::class)
+        $query = ConfiguredV2Models::query('task_model', WorkflowTask::class)
             ->where('queue', $queue)
             ->where('task_type', $taskType)
-            ->where('status', TaskStatus::Ready->value)
-            ->get(['priority', 'fairness_key', 'fairness_weight']);
+            ->where('status', TaskStatus::Ready->value);
+        NamespaceScope::configured()->applyToOwnedTasks($query);
+        $rows = $query->get(['priority', 'fairness_key', 'fairness_weight']);
 
         /** @var array<int, array<string, array{fairness_key: ?string, count: int, fairness_weight: int}>> $byPriority */
         $byPriority = [];
@@ -1599,6 +1807,8 @@ final class Webhooks
                 ]);
             }
         }
+
+        self::guardStartInScope($instanceId);
 
         $options = [];
 

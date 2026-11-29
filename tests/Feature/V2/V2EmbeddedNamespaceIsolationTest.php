@@ -34,6 +34,7 @@ use Workflow\V2\Support\NamespaceScopeRefusals;
 use Workflow\V2\Support\OperatorMetrics;
 use Workflow\V2\Support\ScheduleManager;
 use Workflow\V2\TaskWatchdog;
+use Workflow\V2\Webhooks;
 use Workflow\V2\WorkflowStub;
 
 /**
@@ -56,11 +57,13 @@ final class V2EmbeddedNamespaceIsolationTest extends TestCase
         Queue::fake();
         config()
             ->set([
+                'workflows.webhook_auth.method' => 'none',
                 'workflows.v2.connection' => self::CONNECTION,
                 'workflows.v2.queue' => self::QUEUE,
                 'workflows.v2.all_namespaces' => false,
             ]);
         $this->asApp(null);
+        Webhooks::routes([TestGreetingWorkflow::class]);
     }
 
     protected function tearDown(): void
@@ -507,6 +510,242 @@ final class V2EmbeddedNamespaceIsolationTest extends TestCase
             ->set('workflows.v2.all_namespaces', true);
         TaskWatchdog::runPass(self::CONNECTION, self::QUEUE);
         $this->assertSame(2, $this->refusalCheck()['data']['by_path'][NamespaceScopeRefusals::PATH_REPAIR]);
+    }
+
+    public function testWebhookPollAndInstanceRoutesStayInsideTheConfiguredNamespace(): void
+    {
+        $owned = $this->startIn('app-a');
+        $foreign = $this->startIn('app-b');
+        $ownedTask = $this->workflowTask($owned);
+        $foreignTask = $this->workflowTask($foreign);
+        $ownedId = $owned->id();
+        $foreignId = $foreign->id();
+        $foreignRunId = (string) $foreign->runId();
+        $foreignTaskBefore = $foreignTask->getAttributes();
+        $foreignRunBefore = WorkflowRun::query()->findOrFail($foreignRunId)->getAttributes();
+
+        $this->asApp('app-a');
+
+        $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(1, 'tasks')
+            ->assertJsonPath('tasks.0.task_id', $ownedTask->id)
+            ->assertJsonPath('tasks.0.namespace', 'app-a');
+
+        $this->getJson("/webhooks/instances/{$ownedId}/describe")
+            ->assertOk()
+            ->assertJsonPath('workflow_instance_id', $ownedId);
+        $this->getJson("/webhooks/instances/{$foreignId}/describe")
+            ->assertNotFound()
+            ->assertJsonPath('found', false)
+            ->assertJsonPath('workflow_instance_id', $foreignId)
+            ->assertJsonPath('reason', 'instance_not_found');
+        $this->getJson("/webhooks/instances/{$foreignId}/runs/{$foreignRunId}/describe")
+            ->assertNotFound();
+
+        foreach ([
+            ['POST', "/webhooks/instances/{$foreignId}/queries/missing", []],
+            ['POST', "/webhooks/instances/{$foreignId}/signals/missing", []],
+            ['POST', "/webhooks/instances/{$foreignId}/updates/missing", []],
+            ['GET', "/webhooks/instances/{$foreignId}/updates/missing", []],
+            ['POST', "/webhooks/instances/{$foreignId}/repair", []],
+            ['POST', "/webhooks/instances/{$foreignId}/cancel", []],
+            ['POST', "/webhooks/instances/{$foreignId}/terminate", []],
+            ['POST', "/webhooks/instances/{$foreignId}/archive", []],
+        ] as [$method, $path, $payload]) {
+            $this->json($method, $path, $payload)
+                ->assertNotFound();
+        }
+
+        $this->assertSame($foreignTaskBefore, $foreignTask->fresh()->getAttributes());
+        $this->assertSame($foreignRunBefore, WorkflowRun::query()->findOrFail($foreignRunId)->getAttributes());
+    }
+
+    public function testWebhookPollHonorsMultiDefaultEmptyAndAdministrativeScopes(): void
+    {
+        $default = $this->startIn(null);
+        $literalDefault = $this->startIn('default');
+        $a = $this->startIn('app-a');
+        $this->startIn('APP-A');
+        $b = $this->startIn('app-b');
+
+        $this->asApp('app-a', ['app-b', 'app-a']);
+        $response = $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(2, 'tasks');
+        $this->assertEqualsCanonicalizing(
+            [$this->workflowTask($a)->id, $this->workflowTask($b)->id],
+            collect($response->json('tasks'))
+                ->pluck('task_id')
+                ->all(),
+        );
+
+        $this->asApp(null);
+        $response = $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(2, 'tasks');
+        $this->assertEqualsCanonicalizing(
+            [$this->workflowTask($default)->id, $this->workflowTask($literalDefault)->id],
+            collect($response->json('tasks'))
+                ->pluck('task_id')
+                ->all(),
+        );
+
+        $this->asApp('app-a', []);
+        $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(0, 'tasks');
+
+        $this->asApp('app-a');
+        config()
+            ->set('workflows.v2.all_namespaces', true);
+        $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(5, 'tasks');
+    }
+
+    public function testWebhookTaskRoutesRefuseForeignTaskIdsBeforeReadingOrWriting(): void
+    {
+        $foreign = $this->startIn('app-b');
+        $task = $this->workflowTask($foreign);
+        $before = $task->getAttributes();
+        $historyBefore = $this->historyCount($foreign);
+
+        $this->asApp('app-a');
+
+        foreach ([
+            ['POST', "/webhooks/workflow-tasks/{$task->id}/claim", [
+                'lease_owner' => 'app-a-worker',
+            ], []],
+            ['GET', "/webhooks/workflow-tasks/{$task->id}/history", [], []],
+            ['POST', "/webhooks/workflow-tasks/{$task->id}/execute", [], []],
+            [
+                'POST', "/webhooks/workflow-tasks/{$task->id}/complete", [
+                    'commands' => [[
+                        'type' => 'complete_workflow',
+                    ]],
+                ], [
+                    'X-Durable-Workflow-Protocol-Version' => '2.0',
+                ]],
+            ['POST', "/webhooks/workflow-tasks/{$task->id}/fail", [
+                'failure' => 'foreign failure',
+            ], []],
+            ['POST', "/webhooks/workflow-tasks/{$task->id}/heartbeat", [], []],
+        ] as [$method, $path, $payload, $headers]) {
+            $this->json($method, $path, $payload, $headers)
+                ->assertNotFound();
+        }
+
+        $this->assertSame($before, $task->fresh()->getAttributes());
+        $this->assertSame($historyBefore, $this->historyCount($foreign));
+    }
+
+    public function testWebhookTaskRoutesFailClosedWhenRecordedAndOwningNamespacesDisagree(): void
+    {
+        $foreign = $this->startIn('app-b');
+        $task = $this->workflowTask($foreign);
+        $task->forceFill([
+            'namespace' => 'app-a',
+        ])->save();
+        $before = $task->fresh()
+            ->getAttributes();
+
+        $this->asApp('app-a');
+        $this->getJson('/webhooks/workflow-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(0, 'tasks');
+        $this->getJson('/webhooks/task-queues/' . self::QUEUE . '/priority-fairness')
+            ->assertOk()
+            ->assertJsonPath('workflow_task.ready_tasks', 0);
+        $this->getJson("/webhooks/workflow-tasks/{$task->id}/history")
+            ->assertNotFound();
+
+        $this->assertSame($before, $task->fresh()->getAttributes());
+    }
+
+    public function testWebhookActivityRoutesRefuseForeignTasksAndAttempts(): void
+    {
+        $owned = $this->startIn('app-a');
+        $foreign = $this->startIn('app-b');
+        $this->runWorkflowTaskAs('app-a', $owned);
+        $this->runWorkflowTaskAs('app-b', $foreign);
+        $ownedTask = WorkflowTask::query()
+            ->where('workflow_run_id', $owned->runId())
+            ->where('task_type', TaskType::Activity->value)
+            ->firstOrFail();
+        $foreignTask = WorkflowTask::query()
+            ->where('workflow_run_id', $foreign->runId())
+            ->where('task_type', TaskType::Activity->value)
+            ->firstOrFail();
+
+        $this->asApp('app-a');
+        $this->getJson('/webhooks/activity-tasks/poll?queue=' . self::QUEUE . '&limit=10')
+            ->assertOk()
+            ->assertJsonCount(1, 'tasks')
+            ->assertJsonPath('tasks.0.task_id', $ownedTask->id);
+        $this->postJson("/webhooks/activity-tasks/{$foreignTask->id}/claim", [
+            'lease_owner' => 'app-a-worker',
+        ])->assertNotFound();
+
+        $this->asApp('app-b');
+        $attemptId = $this->postJson("/webhooks/activity-tasks/{$foreignTask->id}/claim", [
+            'lease_owner' => 'app-b-worker',
+        ])->assertOk()
+            ->json('activity_attempt_id');
+        $this->assertIsString($attemptId);
+        $attemptBefore = $foreignTask->fresh()
+            ->getAttributes();
+
+        $this->asApp('app-a');
+        foreach ([
+            ['GET', "/webhooks/activity-attempts/{$attemptId}", []],
+            ['POST', "/webhooks/activity-attempts/{$attemptId}/heartbeat", []],
+            [
+                'POST', "/webhooks/activity-attempts/{$attemptId}/complete", [
+                    'result' => 'foreign result',
+                ]],
+            [
+                'POST', "/webhooks/activity-attempts/{$attemptId}/fail", [
+                    'failure' => 'foreign failure',
+                ]],
+        ] as [$method, $path, $payload]) {
+            $this->json($method, $path, $payload)
+                ->assertNotFound();
+        }
+
+        $this->assertSame($attemptBefore, $foreignTask->fresh()->getAttributes());
+    }
+
+    public function testWebhookStartsCannotProbeOrReuseAForeignInstanceId(): void
+    {
+        $foreign = $this->startIn('app-b');
+        $this->asApp('app-a');
+
+        $this->postJson('/webhooks/start/test-greeting-workflow', [
+            'workflow_id' => $foreign->id(),
+            'name' => 'Mallory',
+        ])->assertNotFound();
+        $this->postJson('/webhooks/start/test-greeting-workflow/signals/approve', [
+            'workflow_id' => $foreign->id(),
+            'name' => 'Mallory',
+            'signal_arguments' => [],
+        ])->assertNotFound();
+        $this->postJson('/webhooks/control-plane/start', [
+            'workflow_type' => 'test-greeting-workflow',
+            'instance_id' => $foreign->id(),
+            'arguments' => ['Mallory'],
+        ])->assertNotFound();
+    }
+
+    public function testWebhookFairnessSnapshotCountsOnlyTasksInScope(): void
+    {
+        $this->startIn('app-a');
+        $this->startIn('app-b');
+        $this->asApp('app-a');
+
+        $this->getJson('/webhooks/task-queues/' . self::QUEUE . '/priority-fairness')
+            ->assertOk()
+            ->assertJsonPath('workflow_task.ready_tasks', 1);
     }
 
     private function asApp(?string $namespace, mixed $namespaces = null): void

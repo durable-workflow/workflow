@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 2.45.1 - 2026-11-29
+
+- V2 webhook worker and control-plane routes now enforce the application's
+  configured namespace scope. Task polling, task and activity-attempt
+  operations, instance commands, starts, describes, and queue fairness no
+  longer expose or act on another embedded application's workflow state.
+  Explicit `all_namespaces` service roles retain their administrative scope.
+  (GHSA-v3j3-6669-26hg)
+
 ## 2.45.0 - 2026-11-29
 
 - Embedded V2 run listings support Server visibility queries over workflow
