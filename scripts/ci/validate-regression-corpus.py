@@ -661,7 +661,7 @@ def _consumer_payload(
                 payload,
                 f"{context}.{field}",
                 default_codec,
-                allow_protected=event_type == "SideEffectRecorded" and field == "result",
+                allow_protected=event_type in {"ActivityCompleted", "SideEffectRecorded"} and field == "result",
             )
         except CorpusError as error:
             malformed_service_response = (

@@ -703,6 +703,19 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 ];
             }
 
+            /** @var WorkflowRun $run */
+            $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
+                ->findOrFail($task->workflow_run_id);
+
+            if (RunPayloadProtection::version($run) !== null) {
+                return [
+                    'recorded' => false,
+                    'task_id' => $taskId,
+                    'reason' => 'payload_envelope_unsupported',
+                    'next_task_id' => null,
+                ];
+            }
+
             $errorMessage = self::failureMessage($failure);
 
             $task->forceFill([
@@ -710,10 +723,6 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'last_error' => $errorMessage,
                 'lease_expires_at' => null,
             ])->save();
-
-            /** @var WorkflowRun $run */
-            $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-                ->findOrFail($task->workflow_run_id);
 
             self::projectRun($run, self::PROJECTION_RUN_RELATIONS);
 
@@ -1802,6 +1811,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 if (($run->execution_deadline_at !== null && now()->gte($run->execution_deadline_at))
                     || ($run->run_deadline_at !== null && now()->gte($run->run_deadline_at))) {
                     return $refused('run_deadline_expired');
+                }
+                if (RunPayloadProtection::version($run) !== null) {
+                    return $refused('payload_envelope_unsupported');
                 }
                 $serviceError = $this->serviceOperationAuthorityError($run, $parsed['non_terminal'], $startSequence);
                 if ($serviceError !== null) {

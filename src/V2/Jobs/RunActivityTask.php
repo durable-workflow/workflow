@@ -134,7 +134,7 @@ final class RunActivityTask implements ShouldQueue
         $activityClass = TypeRegistry::resolveActivityClass($execution->activity_class, $execution->activity_type);
         $activity = RuntimeObjectFactory::activity($activityClass, $execution, $claim->run, $this->taskId, $claim);
         $entryMethod = EntryMethod::forActivity($activity);
-        $activityArguments = $execution->activityArguments();
+        $activityArguments = $claim->activityArguments();
 
         $result = null;
         $throwable = null;
@@ -198,6 +198,7 @@ final class RunActivityTask implements ShouldQueue
             $maxAttempts,
             $backoffSeconds,
             admissionDeadline: $claim->outcomeAdmissionDeadline(),
+            embeddedProtection: true,
         );
 
         $nextTask = $outcome['next_task'];
@@ -212,6 +213,11 @@ final class RunActivityTask implements ShouldQueue
      */
     private function claimTask(): array
     {
-        return ActivityTaskClaimer::claim($this->taskId, $this->taskId, releaseFutureTasks: true);
+        return ActivityTaskClaimer::claim(
+            $this->taskId,
+            $this->taskId,
+            releaseFutureTasks: true,
+            embeddedProtection: true,
+        );
     }
 }

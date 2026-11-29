@@ -27,6 +27,7 @@ use Workflow\V2\Support\ActivityTaskClaim;
 use Workflow\V2\Support\ActivityTimeoutEnforcer;
 use Workflow\V2\Support\HeartbeatProgress;
 use Workflow\V2\Support\LocalActivityRuntime;
+use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\SqliteTransaction;
 use Workflow\V2\Support\StructuralLimits;
 
@@ -217,6 +218,10 @@ abstract class Activity
                 : ActivityTimeoutEnforcer::hasExpiredDeadline($execution, now());
             if ($expired) {
                 return false;
+            }
+
+            if ($normalizedProgress !== null || $checkpoint !== null) {
+                RunPayloadProtection::refuseUnsupported($run);
             }
 
             $attempt = $checkpoint === null

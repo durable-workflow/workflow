@@ -1,0 +1,57 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "protected-activity-result-cold-replay",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestGreetingWorkflow",
+    "arguments": [
+      "Fixture"
+    ],
+    "payload_codec": "avro"
+  },
+  "protected_payload": {
+    "namespace": "protected-replay-fixture",
+    "version": 1
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "ActivityScheduled",
+      "payload": {
+        "sequence": 1,
+        "activity_class": "Tests\\Fixtures\\V2\\TestGreetingActivity"
+      }
+    },
+    {
+      "sequence": 3,
+      "event_type": "ActivityCompleted",
+      "payload": {
+        "sequence": 1,
+        "payload_codec": "avro",
+        "result": "wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zg5maXh0dXJlMD50I/RpqRgKY3R5al/kcNIZMDCerkDbM04cu9n9OX1Cs1qrZL49Lvy7c0beqfF/r8FxMGwjRCRK5wDY+puR8cM="
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": {
+      "greeting": "Bonjour ☃",
+      "workflow_id": "protected-replay-fixture",
+      "run_id": "protected-replay-fixture-run"
+    },
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}

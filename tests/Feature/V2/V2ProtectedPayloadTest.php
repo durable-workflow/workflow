@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\Avro;
@@ -16,11 +17,13 @@ use Workflow\Serializers\AvroBinaryValue;
 use Workflow\Serializers\PayloadProtection;
 use Workflow\Serializers\PayloadProtectionContext;
 use Workflow\Serializers\PayloadProtectionException;
+use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
+use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowCommand;
@@ -122,6 +125,157 @@ final class V2ProtectedPayloadTest extends TestCase
             ExternalPayloads::resolveStoredPayload($run->output, 'avro', self::TENANT),
             ExternalPayloads::payloadBlob($event->payload['output'], 'avro', self::TENANT),
         );
+    }
+
+    #[DataProvider('storageModes')]
+    public function testProtectedActivityAuthenticatesBeforeClaimAndReusesItsInputOnRetry(bool $offload): void
+    {
+        TestProtectedPayloadActivity::$invocations = 0;
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedPayloadWorkflow::class, 'protected-activity', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(self::INPUT, true);
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+        $execution = $run->activityExecutions()
+            ->sole();
+        $scheduled = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ActivityScheduled->value)->sole();
+        $storedInput = $execution->arguments;
+        $this->assertProtectedBytes($storedInput, $offload);
+        $sealedInput = ExternalPayloads::resolveStoredPayload($storedInput, 'avro', self::TENANT);
+        self::assertSame($sealedInput, ExternalPayloads::payloadBlob(
+            $scheduled->payload['activity']['arguments'],
+            'avro',
+            self::TENANT,
+        ));
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Activity->value)->sole();
+        self::assertSame(
+            'payload_envelope_unsupported',
+            $this->app->make(ActivityTaskBridge::class)->claimStatus($task->id)['reason'],
+        );
+
+        $this->app->forgetInstance(PayloadProtectionKeys::class);
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        $task->refresh();
+        self::assertSame(TaskStatus::Ready, $task->status);
+        self::assertSame('payload_key_unavailable', $task->last_claim_error);
+        self::assertSame(0, (int) $task->attempt_count);
+        self::assertSame(0, TestProtectedPayloadActivity::$invocations);
+
+        $this->installKeys('new');
+        $execution->forceFill([
+            'arguments' => Avro::serialize([self::INPUT]),
+        ])->save();
+        $this->travel(61)
+            ->seconds();
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        $task->refresh();
+        self::assertSame('payload_protection_required', $task->last_claim_error);
+        self::assertSame(0, (int) $task->attempt_count);
+        self::assertSame(0, TestProtectedPayloadActivity::$invocations);
+
+        $execution->forceFill([
+            'arguments' => $storedInput,
+        ])->save();
+        $this->travel(61)
+            ->seconds();
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        self::assertSame(1, TestProtectedPayloadActivity::$invocations);
+        self::assertSame($storedInput, $execution->fresh()->arguments);
+        $failure = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ActivityRetryScheduled->value)->sole();
+        self::assertStringNotContainsString(self::INPUT, json_encode($failure->payload, JSON_THROW_ON_ERROR));
+        $exception = Avro::unserialize($execution->fresh()->exception);
+        self::assertArrayNotHasKey('properties', $exception);
+        self::assertSame('Retry requested by fixture.', $exception['message']);
+
+        $this->travel(2)
+            ->seconds();
+        $retry = $run->tasks()
+            ->where('task_type', TaskType::Activity->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunActivityTask($retry->id), 'handle']);
+        $execution->refresh();
+        self::assertSame(2, (int) $execution->attempt_count);
+        self::assertSame($storedInput, $execution->arguments);
+        self::assertSame($scheduled->payload, $scheduled->fresh()->payload);
+        $this->assertProtectedBytes($execution->result, $offload);
+        $completed = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ActivityCompleted->value)->sole();
+        $resultBytes = ExternalPayloads::resolveStoredPayload($execution->result, 'avro', self::TENANT);
+        self::assertSame(
+            $resultBytes,
+            ExternalPayloads::payloadBlob($completed->payload['result'], 'avro', self::TENANT)
+        );
+        self::assertSame(
+            $resultBytes,
+            ExternalPayloads::payloadBlob($completed->payload['activity']['result'], 'avro', self::TENANT)
+        );
+
+        $expected = [self::INPUT, AvroBinaryValue::fromBytes("\x00\xff"), PHP_INT_MIN, null];
+        $newReader = new PayloadProtection([
+            'new' => str_repeat('n', 32),
+        ]);
+        self::assertEquals(
+            $expected,
+            $newReader->open($resultBytes, new PayloadProtectionContext(self::TENANT, 'activity_result'))
+        );
+        self::assertEquals($expected, $execution->activityResult());
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        self::assertEquals($expected, $stub->refresh()->output());
+        self::assertSame(2, TestProtectedPayloadActivity::$invocations);
+    }
+
+    public function testProtectedParallelActivitiesReuseTheAdmittedEnvelopes(): void
+    {
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedPayloadWorkflow::class, 'protected-parallel', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(self::INPUT, false, true);
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+        $scheduled = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ActivityScheduled->value)
+            ->orderBy('sequence')
+            ->get();
+        $inputs = $run->activityExecutions()
+            ->orderBy('sequence')
+            ->get()
+            ->pluck('arguments')
+            ->all();
+        self::assertCount(2, $inputs);
+        self::assertNotSame($inputs[0], $inputs[1]);
+        self::assertSame(
+            $inputs,
+            $scheduled->map(static fn ($event) => $event->payload['activity']['arguments'])->all()
+        );
+        foreach ($inputs as $input) {
+            $this->assertProtectedBytes($input, false);
+        }
+
+        foreach ($run->tasks()->where('task_type', TaskType::Activity->value)->get() as $task) {
+            $this->app->call([new RunActivityTask($task->id), 'handle']);
+        }
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        self::assertSame(['Hello, ' . self::INPUT . '!', 'Hello, other!'], $stub->refresh()->output());
     }
 
     public function testProtectedRunRefusesInjectedPlaintextEvenWithCompatibilityReader(): void

@@ -52,8 +52,10 @@ final class ParallelGroupAdmission
 
     /**
      * The checks scheduling an activity runs before its first write.
+     *
+     * @return array{0: list<int>, 1: string, 2: string}
      */
-    public function admitActivity(ActivityCall $call): void
+    public function admitActivity(ActivityCall $call): array
     {
         $limit = StructuralLimits::pendingActivityLimit();
         if ($limit > 0) {
@@ -65,8 +67,10 @@ final class ParallelGroupAdmission
         EntryMethod::describeActivity($call->activity);
         ActivityOptions::assertMaxAttempts($call->options?->maxAttempts);
 
-        [, , $serialized] = self::activityArguments($this->run, $call);
-        $this->admitPayload($serialized);
+        $prepared = self::activityArguments($this->run, $call);
+        $this->admitPayload($prepared[2]);
+
+        return $prepared;
     }
 
     /**
@@ -126,7 +130,13 @@ final class ParallelGroupAdmission
         [$arguments, $referencePositions] = EntityReferenceArguments::encode($call->arguments);
         $codec = Serializer::chooseCodecForData($run->payload_codec, $arguments);
 
-        return [$referencePositions, $codec, Serializer::serializeWithCodec($codec, $arguments)];
+        return [$referencePositions, $codec, RunPayloadProtection::seal(
+            RunPayloadProtection::version($run),
+            is_string($run->namespace) ? $run->namespace : null,
+            $codec,
+            'activity_input',
+            $arguments,
+        )];
     }
 
     /**

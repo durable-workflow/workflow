@@ -41,10 +41,12 @@ final class ActivityOutcomeRecorder
         int $backoffSeconds,
         ?string $codec = null,
         ?int $admissionDeadline = null,
+        bool $embeddedProtection = false,
     ): array {
         $sqlite = (new ActivityAttempt())->getConnection()
             ->getDriverName() === 'sqlite';
         $attemptedOutcome = $throwable === null ? 'completed' : 'failed';
+        $preparedProtectedResult = null;
         if (! $sqlite) {
             $refused = self::refusedExpiredAttempt(
                 $taskId,
@@ -70,6 +72,8 @@ final class ActivityOutcomeRecorder
             $sqlite,
             $attemptedOutcome,
             $admissionDeadline,
+            $embeddedProtection,
+            &$preparedProtectedResult,
         ): array {
             // Even an unlocked SQLite read can wait behind an exclusive writer.
             // Keep the refusal metadata behind the original bounded admission.
@@ -123,6 +127,11 @@ final class ActivityOutcomeRecorder
             $run = WorkflowRun::query()
                 ->lockForUpdate()
                 ->findOrFail($lockedExecution->workflow_run_id);
+
+            $protectionVersion = RunPayloadProtection::version($run);
+            if ($protectionVersion !== null && ! $embeddedProtection) {
+                return self::ignored('payload_envelope_unsupported');
+            }
 
             $abandoned = ActivityAbandonment::allows($run, $lockedExecution);
             if (in_array($run->status, [RunStatus::Completed, RunStatus::Failed], true) && ! $abandoned) {
@@ -229,16 +238,39 @@ final class ActivityOutcomeRecorder
             $encodedSuccessfulResult = null;
 
             if ($throwable === null) {
-                $encodedSuccessfulResult = self::serializeWithCodec(
-                    $result,
-                    $codec,
-                    self::preferredPayloadCodec($lockedExecution, $runCodec),
-                );
-                $encodedSuccessfulResult['blob'] = ExternalPayloads::externalizeForNamespace(
-                    $encodedSuccessfulResult['blob'],
-                    $encodedSuccessfulResult['codec'],
-                    is_string($run->namespace) ? $run->namespace : null,
-                );
+                $namespace = is_string($run->namespace) ? $run->namespace : null;
+                if ($protectionVersion === null) {
+                    $encodedSuccessfulResult = self::serializeWithCodec(
+                        $result,
+                        $codec,
+                        self::preferredPayloadCodec($lockedExecution, $runCodec),
+                    );
+                    $encodedSuccessfulResult['blob'] = ExternalPayloads::externalizeForNamespace(
+                        $encodedSuccessfulResult['blob'],
+                        $encodedSuccessfulResult['codec'],
+                        $namespace,
+                    );
+                } else {
+                    // A storage transaction retry republishes the same encrypted
+                    // result and external reference for this attempt.
+                    $payloadCodec = self::preferredPayloadCodec($lockedExecution, $runCodec)
+                        ?? CodecRegistry::defaultCodec();
+                    $preparedProtectedResult ??= ExternalPayloads::externalizeForNamespace(
+                        RunPayloadProtection::seal(
+                            $protectionVersion,
+                            $namespace,
+                            $payloadCodec,
+                            'activity_result',
+                            $result
+                        ),
+                        $payloadCodec,
+                        $namespace,
+                    );
+                    $encodedSuccessfulResult = [
+                        'codec' => $payloadCodec,
+                        'blob' => $preparedProtectedResult,
+                    ];
+                }
 
                 StructuralLimits::logWarning(
                     StructuralLimits::warnApproachingPayloadSize($encodedSuccessfulResult['blob']),
@@ -263,7 +295,7 @@ final class ActivityOutcomeRecorder
             $exceptionPayload = null;
             $encodedException = null;
             if ($throwable !== null) {
-                $exceptionPayload = self::failurePayload($throwable, $codec);
+                $exceptionPayload = self::failurePayload($throwable, $codec, $protectionVersion === null);
                 $encodedException = self::serializeWithCodec($exceptionPayload, null, $runCodec);
             }
 
@@ -457,7 +489,7 @@ final class ActivityOutcomeRecorder
 
                 /** @var WorkflowFailure $failure */
                 $failure = WorkflowFailure::query()->create(array_merge(
-                    FailureFactory::make($throwable),
+                    FailureFactory::make($throwable, includeDetails: $protectionVersion === null),
                     [
                         'workflow_run_id' => $run->id,
                         'source_kind' => 'activity_execution',
@@ -969,9 +1001,12 @@ final class ActivityOutcomeRecorder
     /**
      * @return array<string, mixed>
      */
-    private static function failurePayload(Throwable $throwable, ?string $workerCodec): array
-    {
-        $payload = FailureFactory::payload($throwable);
+    private static function failurePayload(
+        Throwable $throwable,
+        ?string $workerCodec,
+        bool $includeDetails,
+    ): array {
+        $payload = FailureFactory::payload($throwable, $includeDetails);
 
         if (
             is_string($workerCodec)
