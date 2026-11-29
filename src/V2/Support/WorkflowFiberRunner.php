@@ -1698,7 +1698,7 @@ final class WorkflowFiberRunner
     {
         $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
         $sequence = self::eventSequence($event, $payload);
-        if (($payload['parallel_group_policy'] ?? null) === AllCall::PROPAGATE) {
+        if (AllCall::supportsFailurePolicy($payload['parallel_group_policy'] ?? null)) {
             // Explicit groups compare the history ordinal. The payload sequence
             // still identifies the authored operation.
             $ordinal = self::intValue($event['sequence'] ?? null);

@@ -706,17 +706,17 @@ abstract class Workflow
      *
      * @see all()
      */
-    public static function all(iterable $calls): mixed
+    public static function all(iterable $calls, ?string $failurePolicy = null): mixed
     {
-        return all($calls);
+        return all($calls, $failurePolicy);
     }
 
     /**
      * Alias for {@see all()} matching the "run these in parallel" intent.
      */
-    public static function parallel(iterable $calls): mixed
+    public static function parallel(iterable $calls, ?string $failurePolicy = null): mixed
     {
-        return parallel($calls);
+        return parallel($calls, $failurePolicy);
     }
 
     /**

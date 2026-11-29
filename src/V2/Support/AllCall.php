@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use LogicException;
+use Throwable;
 use Workflow\V2\Contracts\YieldedCommand;
 
 class AllCall implements YieldedCommand
 {
     public const PROPAGATE = 'propagate';
+
+    public const SETTLE = 'settle';
 
     /**
      * @var list<ActivityCall|ChildWorkflowCall|TimerCall|SignalCall|AwaitCall|AwaitWithTimeoutCall|AllCall>
@@ -36,8 +39,8 @@ class AllCall implements YieldedCommand
         if (! in_array($mode, ['all', 'select'], true)) {
             throw new LogicException(sprintf('Unsupported durable group mode [%s].', $mode));
         }
-        if ($failurePolicy !== null && ($mode !== 'all' || $failurePolicy !== self::PROPAGATE)) {
-            throw new LogicException('The embedded all() failure policy must be propagate.');
+        if ($failurePolicy !== null && ($mode !== 'all' || ! self::supportsFailurePolicy($failurePolicy))) {
+            throw new LogicException('Unsupported embedded parallel group failure policy.');
         }
 
         $normalized = [];
@@ -101,6 +104,31 @@ class AllCall implements YieldedCommand
     public function leafCount(): int
     {
         return count($this->leafDescriptors());
+    }
+
+    public static function supportsFailurePolicy(mixed $policy): bool
+    {
+        return in_array($policy, [self::PROPAGATE, self::SETTLE], true);
+    }
+
+    /**
+     * @param array<int, mixed> $results
+     * @param array<int, Throwable> $failures
+     * @return list<mixed>
+     */
+    public function resolvedResults(array $results, array $failures): array
+    {
+        if ($this->failurePolicy === self::SETTLE) {
+            $results = array_map(static fn (mixed $value): ParallelOutcome => new ParallelOutcome($value), $results);
+
+            foreach ($failures as $index => $failure) {
+                $results[$index] = new ParallelOutcome(null, $failure);
+            }
+        }
+
+        ksort($results);
+
+        return $this->nestedResults(array_values($results));
     }
 
     /**

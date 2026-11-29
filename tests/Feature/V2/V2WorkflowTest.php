@@ -41,6 +41,7 @@ use Tests\Fixtures\V2\TestParallelChildFailureWorkflow;
 use Tests\Fixtures\V2\TestParallelChildTerminalOutcomeWorkflow;
 use Tests\Fixtures\V2\TestParallelChildWorkflow;
 use Tests\Fixtures\V2\TestParallelMultipleActivityFailureWorkflow;
+use Tests\Fixtures\V2\TestParallelSettlementWorkflow;
 use Tests\Fixtures\V2\TestParentChildWorkflow;
 use Tests\Fixtures\V2\TestParentFailingChildWorkflow;
 use Tests\Fixtures\V2\TestParentWaitingOnChildWorkflow;
@@ -3992,6 +3993,116 @@ final class V2WorkflowTest extends TestCase
             $this->runReadyTaskForRun($parentRunId, TaskType::Workflow);
             $this->assertTrue($workflow->refresh()->completed());
             $this->assertSame($expected, $workflow->output());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testExplicitParallelSettleWaitsForEveryOutcomeAndReplaysInMemberOrder(): void
+    {
+        Queue::fake();
+
+        foreach ([[2, 3, 1], [3, 1, 2]] as $order) {
+            $workflow = WorkflowStub::make(
+                TestParallelSettlementWorkflow::class,
+                'parallel-settlement-' . implode('-', $order),
+            );
+            $workflow->start();
+            $runId = $workflow->runId();
+            $this->assertNotNull($runId);
+
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            foreach ($order as $index => $sequence) {
+                $this->runReadyActivityTaskForSequence($runId, $sequence);
+
+                $ready = WorkflowTask::query()
+                    ->where('workflow_run_id', $runId)
+                    ->where('task_type', TaskType::Workflow->value)
+                    ->where('status', TaskStatus::Ready->value)
+                    ->count();
+                $this->assertSame($index === 2 ? 1 : 0, $ready);
+                if ($index !== 2) {
+                    $this->assertSame([], $workflow->outcomes());
+                }
+            }
+
+            $expected = [
+                [
+                    'succeeded' => true,
+                    'value' => null,
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => false,
+                    'value' => null,
+                    'failure' => 'parallel failure',
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => 'Hello, Taylor!',
+                    'failure' => null,
+                ],
+            ];
+            $this->assertSame($expected, $workflow->outcomes());
+
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            $this->assertTrue($workflow->refresh()->completed());
+            $this->assertSame($expected, $workflow->output());
+        }
+    }
+
+    public function testParallelSettleResumesAfterItsLastConditionTimeout(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2026-04-09 12:00:00'));
+
+        try {
+            $workflow = WorkflowStub::make(TestParallelSettlementWorkflow::class, 'parallel-settlement-condition');
+            $workflow->start(true);
+            $runId = $workflow->runId();
+            $this->assertNotNull($runId);
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            foreach ([2, 3, 1] as $sequence) {
+                $this->runReadyActivityTaskForSequence($runId, $sequence);
+            }
+
+            $this->assertSame([], $workflow->outcomes());
+            $this->assertFalse(WorkflowTask::query()
+                ->where('workflow_run_id', $runId)
+                ->where('task_type', TaskType::Workflow->value)
+                ->where('status', TaskStatus::Ready->value)
+                ->exists());
+
+            Carbon::setTestNow(Carbon::parse('2026-04-09 12:00:06'));
+            $this->runReadyTaskForRun($runId, TaskType::Timer);
+            $this->assertSame([], $workflow->outcomes());
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+
+            $expected = [
+                [
+                    'succeeded' => true,
+                    'value' => null,
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => false,
+                    'value' => null,
+                    'failure' => 'parallel failure',
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => 'Hello, Taylor!',
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => false,
+                    'failure' => null,
+                ],
+            ];
+            $this->assertTrue($workflow->refresh()->completed());
+            $this->assertSame($expected, $workflow->output());
+            $this->assertSame($expected, $workflow->outcomes());
         } finally {
             Carbon::setTestNow();
         }
