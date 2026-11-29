@@ -96,12 +96,25 @@ final class RunPayloadProtection
         string $codec,
         mixed $payload,
     ): array {
+        return self::inputArguments($version, $namespace, $codec, 'signal_input', $payload);
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    public static function inputArguments(
+        int $version,
+        ?string $namespace,
+        string $codec,
+        string $boundary,
+        mixed $payload,
+    ): array {
         $bytes = ExternalPayloads::payloadBlob($payload, $codec, $namespace);
         $arguments = self::open(
             $version,
             $namespace,
             $codec,
-            'signal_input',
+            $boundary,
             $bytes ?? throw new PayloadProtectionException('payload_protection_required'),
         );
         if (! is_array($arguments) || ! array_is_list($arguments)) {

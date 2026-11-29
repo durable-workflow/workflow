@@ -1333,7 +1333,16 @@ final class WorkflowFiberRunner
         }
 
         $sequence = $this->updateHandlerSequence($event, $payload);
-        $arguments = self::updateArgumentsFromPayload($payload, $this->payloadCodec, $this->namespace);
+        $version = RunPayloadProtection::version($this->workflow->run);
+        $arguments = $version === null
+            ? self::updateArgumentsFromPayload($payload, $this->payloadCodec, $this->namespace)
+            : RunPayloadProtection::inputArguments(
+                $version,
+                $this->namespace,
+                self::stringValue($payload['payload_codec'] ?? null) ?? $this->payloadCodec,
+                'update_input',
+                $payload['arguments'] ?? null,
+            );
         $method = new ReflectionMethod($this->workflow, $resolved['method']);
         $parameters = $this->workflow->resolveMethodDependencies($arguments, $method);
 

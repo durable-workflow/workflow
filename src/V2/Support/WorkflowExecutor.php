@@ -7589,22 +7589,33 @@ final class WorkflowExecutor
                 $method = WorkflowDefinition::resolveUpdateTarget($workflow::class, $target)['method'] ?? $target;
 
                 $serializedArguments = $event->payload['arguments'] ?? null;
-                $arguments = is_string($serializedArguments)
-                    ? WorkflowPayloadDecoder::unserializeWithRun($serializedArguments, $run, [
-                        'workflow_id' => $run->workflow_instance_id,
-                        'run_id' => $run->id,
-                        'event_id' => $event->id,
-                        'update_name' => $target,
-                        'workflow_command_id' => $command?->id,
-                    ])
-                    : ($command === null
-                        ? null
-                        : WorkflowPayloadDecoder::commandArguments($command, [
+                $version = RunPayloadProtection::version($run);
+                if ($version !== null) {
+                    $arguments = RunPayloadProtection::inputArguments(
+                        $version,
+                        $run->namespace,
+                        $run->payload_codec ?? CodecRegistry::defaultCodec(),
+                        'update_input',
+                        $serializedArguments,
+                    );
+                } else {
+                    $arguments = is_string($serializedArguments)
+                        ? WorkflowPayloadDecoder::unserializeWithRun($serializedArguments, $run, [
                             'workflow_id' => $run->workflow_instance_id,
                             'run_id' => $run->id,
                             'event_id' => $event->id,
                             'update_name' => $target,
-                        ]));
+                            'workflow_command_id' => $command?->id,
+                        ])
+                        : ($command === null
+                            ? null
+                            : WorkflowPayloadDecoder::commandArguments($command, [
+                                'workflow_id' => $run->workflow_instance_id,
+                                'run_id' => $run->id,
+                                'event_id' => $event->id,
+                                'update_name' => $target,
+                            ]));
+                }
 
                 $parameters = $workflow->resolveMethodDependencies(
                     is_array($arguments) ? array_values($arguments) : [],
@@ -7673,6 +7684,7 @@ final class WorkflowExecutor
                 return $left->id <=> $right->id;
             });
 
+        $version = RunPayloadProtection::version($run);
         foreach ($updates as $update) {
             if (! $update instanceof WorkflowUpdate) {
                 continue;
@@ -7687,6 +7699,17 @@ final class WorkflowExecutor
                 ? null
                 : $run->commands->firstWhere('id', $update->workflow_command_id);
 
+            $updateCodec = self::payloadCodecForUpdate($update, $run);
+            $namespace = is_string($run->namespace) ? $run->namespace : null;
+            // A protected receipt must authenticate before application code can run.
+            $protectedArguments = $version === null ? null : RunPayloadProtection::inputArguments(
+                $version,
+                $namespace,
+                $updateCodec,
+                'update_input',
+                $update->arguments,
+            );
+
             try {
                 $target = $update->update_name;
                 $resolvedTarget = WorkflowDefinition::resolveUpdateTarget($workflow::class, $target);
@@ -7700,7 +7723,7 @@ final class WorkflowExecutor
                 }
 
                 $parameters = $workflow->resolveMethodDependencies(
-                    WorkflowPayloadDecoder::updateArguments($update, [
+                    $protectedArguments ?? WorkflowPayloadDecoder::updateArguments($update, [
                         'workflow_id' => $run->workflow_instance_id,
                         'run_id' => $run->id,
                         'update_name' => $target,
@@ -7718,13 +7741,22 @@ final class WorkflowExecutor
                     ),
                 );
 
+                // Encode and size protected results before recording application.
+                // A refused result must never leave a successful replay event.
+                $storedResult = $version === null ? null : $this->storeUpdateResult(
+                    $version,
+                    $namespace,
+                    $updateCodec,
+                    $result,
+                );
+
                 $appliedPayload = [
                     'workflow_command_id' => $command?->id,
                     'update_id' => $update->id,
                     'workflow_instance_id' => $run->workflow_instance_id,
                     'workflow_run_id' => $run->id,
                     'update_name' => $target,
-                    'arguments' => $update->arguments,
+                    'arguments' => ExternalPayloads::historyValue($update->arguments, $updateCodec, $namespace),
                     'sequence' => $sequence,
                 ];
 
@@ -7741,14 +7773,7 @@ final class WorkflowExecutor
                 );
                 $run->historyEvents->push($appliedEvent);
 
-                $updateCodec = self::payloadCodecForUpdate($update, $run);
-                $namespace = is_string($run->namespace) ? $run->namespace : null;
-                $serializedResult = Serializer::serializeWithCodec($updateCodec, $result);
-                $storedResult = ExternalPayloads::externalizeForNamespace(
-                    $serializedResult,
-                    $updateCodec,
-                    $namespace,
-                );
+                $storedResult ??= $this->storeUpdateResult(null, $namespace, $updateCodec, $result);
                 $completedEvent = WorkflowHistoryEvent::record($run, HistoryEventType::UpdateCompleted, [
                     'workflow_command_id' => $command?->id,
                     'update_id' => $update->id,
@@ -7786,13 +7811,16 @@ final class WorkflowExecutor
                     }
                 }
             } catch (Throwable $throwable) {
-                $exceptionPayload = FailureFactory::payload($throwable);
+                if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                    throw $throwable;
+                }
+                $exceptionPayload = FailureFactory::payload($throwable, includeDetails: $version === null);
                 $updateFailureCategory = FailureFactory::classify('update', 'workflow_command', $throwable);
                 $updateNonRetryable = FailureFactory::isNonRetryable($throwable);
 
                 /** @var WorkflowFailure $failure */
                 $failure = WorkflowFailure::query()->create(array_merge(
-                    FailureFactory::make($throwable),
+                    FailureFactory::make($throwable, includeDetails: $version === null),
                     [
                         'workflow_run_id' => $run->id,
                         'source_kind' => 'workflow_command',
@@ -7848,6 +7876,20 @@ final class WorkflowExecutor
         }
 
         return true;
+    }
+
+    private function storeUpdateResult(?int $version, ?string $namespace, string $codec, mixed $result): string
+    {
+        $stored = ExternalPayloads::externalizeForNamespace(
+            RunPayloadProtection::seal($version, $namespace, $codec, 'update_result', $result),
+            $codec,
+            $namespace,
+        );
+        if ($version !== null) {
+            StructuralLimits::guardPayloadSize($stored);
+        }
+
+        return $stored;
     }
 
     private function restartAfterPendingUpdateFailure(WorkflowRun $run, WorkflowTask $task): WorkflowTask

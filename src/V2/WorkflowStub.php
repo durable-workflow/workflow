@@ -2974,6 +2974,7 @@ final class WorkflowStub
         $resumeTask = null;
         /** @var array{verified: bool}|null $retained */
         $retained = null;
+        $preparedProtectedUpdate = null;
 
         ConfiguredV2Models::connection()->transaction(function () use (
             $method,
@@ -2982,6 +2983,7 @@ final class WorkflowStub
             &$update,
             &$resumeTask,
             &$retained,
+            &$preparedProtectedUpdate,
             $incomingContext
         ): void {
             $retained = null;
@@ -2998,12 +3000,18 @@ final class WorkflowStub
                 return;
             }
 
+            $supportsProtection = ! $this->usesInternalCommandIdentity(
+                $this->resolvedCommandContext()
+                    ->attributes()['context'],
+            );
+
             // A keyed retry is answered from its retained receipt before any run
             // resolution, so closure or continuation never admits it again.
             $retainedReceipt = $this->retainedCommandForRequest(
                 $instance,
                 CommandType::Update,
                 fn (?WorkflowRun $retainedRun): string => $this->updateIntentDigest($retainedRun, $method, $arguments),
+                $supportsProtection,
             );
 
             if ($retainedReceipt !== null) {
@@ -3023,9 +3031,9 @@ final class WorkflowStub
             }
 
             $currentRun = $this->currentRunForInstance($instance, true);
-            RunPayloadProtection::refuseUnsupported($currentRun);
 
             if (! $currentRun instanceof WorkflowRun) {
+                $this->assertCommandProtectionMode(null, $supportsProtection);
                 $command = $this->rejectCommand(
                     $instance,
                     null,
@@ -3047,10 +3055,14 @@ final class WorkflowStub
                 $run = self::runQuery()
                     ->lockForUpdate()
                     ->findOrFail($this->selectedRunId);
-                RunPayloadProtection::refuseUnsupported($run);
+                $this->assertCommandProtectionMode($run, $supportsProtection);
                 $updateName = $method;
-                $updateCommandAttributes = $this->updateCommandPayloadAttributes($updateName, $arguments);
-                $updateCommandAttributes['intent_digest'] = $this->updateIntentDigest($run, $updateName, $arguments);
+                $updateCommandAttributes = $this->updateCommandPayloadAttributes(
+                    $updateName,
+                    $arguments,
+                    protectedRun: $run,
+                    intent: $this->updateIntentDigest($run, $updateName, $arguments),
+                );
 
                 if ($run->id !== $currentRun->id) {
                     [$command, $update] = $this->rejectUpdateCommand(
@@ -3069,9 +3081,14 @@ final class WorkflowStub
                 }
             } else {
                 $run = $currentRun;
+                $this->assertCommandProtectionMode($run, $supportsProtection);
                 $updateName = $method;
-                $updateCommandAttributes = $this->updateCommandPayloadAttributes($updateName, $arguments);
-                $updateCommandAttributes['intent_digest'] = $this->updateIntentDigest($run, $updateName, $arguments);
+                $updateCommandAttributes = $this->updateCommandPayloadAttributes(
+                    $updateName,
+                    $arguments,
+                    protectedRun: $run,
+                    intent: $this->updateIntentDigest($run, $updateName, $arguments),
+                );
             }
 
             if (in_array($run->status, [
@@ -3116,10 +3133,8 @@ final class WorkflowStub
                     $updateName,
                     $arguments,
                     $validatedArguments['validation_errors'],
-                );
-                $updateCommandAttributes['intent_digest'] = $this->updateIntentDigestFromArguments(
-                    $updateName,
-                    $arguments
+                    protectedRun: $run,
+                    intent: $this->updateIntentDigestFromArguments($updateName, $arguments),
                 );
 
                 [$command, $update] = $this->rejectUpdateCommand(
@@ -3137,6 +3152,8 @@ final class WorkflowStub
             }
 
             $arguments = $validatedArguments['arguments'];
+            $protectionVersion = RunPayloadProtection::version($run);
+            $updateCodec = $run->payload_codec ?? CodecRegistry::defaultCodec();
             try {
                 StructuralLimits::guardPendingUpdates($run);
             } catch (StructuralLimitExceededException $e) {
@@ -3147,16 +3164,7 @@ final class WorkflowStub
                     [],
                     'structural_limit_exceeded',
                     $this->commandTargetScope(),
-                    array_merge(
-                        $this->structuralLimitExceededCommandPayloadAttributes(
-                            $updateName,
-                            $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                            $e,
-                        ),
-                        [
-                            'intent_digest' => $updateCommandAttributes['intent_digest'] ?? null,
-                        ],
-                    ),
+                    $this->updateLimitAttributes($updateName, $updateCodec, $e, $updateCommandAttributes),
                     [
                         'arguments' => [$e->getMessage()],
                     ],
@@ -3165,8 +3173,30 @@ final class WorkflowStub
                 return;
             }
 
-            $updateCodec = $run->payload_codec ?? CodecRegistry::defaultCodec();
-            $serializedUpdateArguments = Serializer::serializeWithCodec($updateCodec, $arguments);
+            if ($protectionVersion === null) {
+                $serializedUpdateArguments = Serializer::serializeWithCodec($updateCodec, $arguments);
+            } else {
+                $intent = $this->updateIntentDigestFromArguments($updateName, $arguments);
+                if (($preparedProtectedUpdate['run_id'] ?? null) !== $run->id
+                    || ($preparedProtectedUpdate['intent'] ?? null) !== $intent) {
+                    $preparedProtectedUpdate = [
+                        'run_id' => $run->id,
+                        'intent' => $intent,
+                        'payload' => ExternalPayloads::externalizeForNamespace(
+                            RunPayloadProtection::seal(
+                                $protectionVersion,
+                                $run->namespace,
+                                $updateCodec,
+                                'update_input',
+                                array_values($arguments),
+                            ),
+                            $updateCodec,
+                            $run->namespace,
+                        ),
+                    ];
+                }
+                $serializedUpdateArguments = $preparedProtectedUpdate['payload'];
+            }
 
             StructuralLimits::logWarning(
                 StructuralLimits::warnApproachingPayloadSize($serializedUpdateArguments),
@@ -3188,9 +3218,7 @@ final class WorkflowStub
                     [],
                     'structural_limit_exceeded',
                     $this->commandTargetScope(),
-                    array_merge($this->structuralLimitExceededCommandPayloadAttributes($updateName, $updateCodec, $e), [
-                        'intent_digest' => $updateCommandAttributes['intent_digest'] ?? null,
-                    ]),
+                    $this->updateLimitAttributes($updateName, $updateCodec, $e, $updateCommandAttributes),
                     [
                         'arguments' => [$e->getMessage()],
                     ],
@@ -3223,20 +3251,27 @@ final class WorkflowStub
             );
 
             if ($validatorRejection !== null) {
-                $updateCommandAttributes = array_merge(
-                    $this->updateCommandPayloadAttributes(
-                        $updateName,
-                        $arguments,
-                        $validatorRejection['validation_errors'],
+                if ($protectionVersion !== null) {
+                    $updateCommandAttributes['context']['protected_update']['validation_errors'] = [
+                        'arguments' => ['Protected update validation rejected.'],
+                    ];
+                    $validatorRejection['message'] = 'Protected update validation rejected.';
+                } else {
+                    $updateCommandAttributes = array_merge(
+                        $this->updateCommandPayloadAttributes(
+                            $updateName,
+                            $arguments,
+                            $validatorRejection['validation_errors'],
+                            [
+                                'rejection_message' => $validatorRejection['message'],
+                                'rejection_exception_type' => $validatorRejection['exception_type'],
+                            ],
+                        ),
                         [
-                            'rejection_message' => $validatorRejection['message'],
-                            'rejection_exception_type' => $validatorRejection['exception_type'],
+                            'intent_digest' => $updateCommandAttributes['intent_digest'] ?? null,
                         ],
-                    ),
-                    [
-                        'intent_digest' => $updateCommandAttributes['intent_digest'] ?? null,
-                    ],
-                );
+                    );
+                }
 
                 [$command, $update] = $this->rejectUpdateCommand(
                     $instance,
@@ -3251,6 +3286,10 @@ final class WorkflowStub
                 );
 
                 return;
+            }
+
+            if ($protectionVersion !== null) {
+                $updateCommandAttributes['payload'] = $serializedUpdateArguments;
             }
 
             /** @var WorkflowCommand $command */
@@ -3286,7 +3325,11 @@ final class WorkflowStub
                 'workflow_instance_id' => $instance->id,
                 'workflow_run_id' => $run->id,
                 'update_name' => $updateName,
-                'arguments' => $serializedUpdateArguments,
+                'arguments' => ExternalPayloads::historyValue(
+                    $serializedUpdateArguments,
+                    $updateCodec,
+                    $run->namespace
+                ),
                 'ordering_state' => $predecessor instanceof WorkflowCommand ? 'queued' : 'ready',
                 'queued_behind_command_id' => $predecessor?->id,
                 'queued_behind_command_sequence' => $predecessor?->command_sequence,
@@ -3769,7 +3812,7 @@ final class WorkflowStub
     ): WorkflowRun|WorkflowCommand {
         $currentRun = $this->currentRunForInstance($instance, true);
         if (! $currentRun instanceof WorkflowRun) {
-            $this->assertSignalProtectionMode(null, $supportsProtection);
+            $this->assertCommandProtectionMode(null, $supportsProtection);
             $command = $this->rejectCommand(
                 $instance,
                 null,
@@ -3788,7 +3831,7 @@ final class WorkflowStub
             $run = self::runQuery()
                 ->lockForUpdate()
                 ->findOrFail($this->selectedRunId);
-            $this->assertSignalProtectionMode($run, $supportsProtection);
+            $this->assertCommandProtectionMode($run, $supportsProtection);
 
             if ($run->id !== $currentRun->id) {
                 $command = $this->rejectCommand(
@@ -3810,7 +3853,7 @@ final class WorkflowStub
             }
         } else {
             $run = $currentRun;
-            $this->assertSignalProtectionMode($run, $supportsProtection);
+            $this->assertCommandProtectionMode($run, $supportsProtection);
         }
 
         if (in_array($run->status, [
@@ -3835,7 +3878,7 @@ final class WorkflowStub
         return $run;
     }
 
-    private function assertSignalProtectionMode(?WorkflowRun $run, bool $supportsProtection): void
+    private function assertCommandProtectionMode(?WorkflowRun $run, bool $supportsProtection): void
     {
         if (! $supportsProtection) {
             RunPayloadProtection::refuseUnsupported($run);
@@ -4139,7 +4182,7 @@ final class WorkflowStub
             }
 
             if ($existingActive) {
-                $this->assertSignalProtectionMode($currentRun, $supportsProtection);
+                $this->assertCommandProtectionMode($currentRun, $supportsProtection);
                 [$startCommand, $signalCommand, $task] = $this->admitSignalWithExistingStart(
                     $instance,
                     $currentRun,
@@ -5037,6 +5080,17 @@ final class WorkflowStub
         return $command;
     }
 
+    private static function updateArgumentsForValidation(
+        WorkflowRun $run,
+        string $codec,
+        string $payload,
+    ): mixed {
+        $version = RunPayloadProtection::version($run);
+        return $version === null
+            ? Serializer::unserializeWithCodec($codec, $payload)
+            : RunPayloadProtection::inputArguments($version, $run->namespace, $codec, 'update_input', $payload);
+    }
+
     /**
      * Run the update's pre-acceptance validator against replayed state.
      *
@@ -5074,7 +5128,7 @@ final class WorkflowStub
                 $codec,
                 $serializedArguments
             ): UpdateValidationInterceptorContext {
-                $arguments = Serializer::unserializeWithCodec($codec, $serializedArguments);
+                $arguments = self::updateArgumentsForValidation($run, $codec, $serializedArguments);
 
                 return UpdateValidationInterceptorContext::forRun(
                     $run,
@@ -5089,15 +5143,16 @@ final class WorkflowStub
                 $codec,
                 $serializedArguments
             ),
-            static fn (string $reason, ?Throwable $previous): Throwable => new UpdateValidationFailedException(
-                $run->workflow_instance_id,
-                $run->id,
-                $updateName,
-                $previous instanceof Throwable && $previous->getMessage() !== ''
-                    ? sprintf('%s: %s', $reason, $previous->getMessage())
-                    : $reason,
-                $previous,
-            ),
+            static fn (string $reason, ?Throwable $previous): Throwable => $previous instanceof PayloadProtectionException
+                ? $previous : new UpdateValidationFailedException(
+                    $run->workflow_instance_id,
+                    $run->id,
+                    $updateName,
+                    $previous instanceof Throwable && $previous->getMessage() !== ''
+                        ? sprintf('%s: %s', $reason, $previous->getMessage())
+                        : $reason,
+                    $previous,
+                ),
         );
     }
 
@@ -5116,11 +5171,13 @@ final class WorkflowStub
         try {
             $workflow = (new QueryStateReplayer())->replay($run);
             $workflow->setCommandDispatchEnabled(false);
-            $arguments = Serializer::unserializeWithCodec($codec, $serializedArguments);
+            $arguments = self::updateArgumentsForValidation($run, $codec, $serializedArguments);
             $parameters = $workflow->resolveMethodDependencies(
                 is_array($arguments) ? array_values($arguments) : [],
                 new \ReflectionMethod($workflow, $validatorMethod),
             );
+        } catch (PayloadProtectionException $exception) {
+            throw $exception;
         } catch (Throwable $exception) {
             throw new UpdateValidationFailedException(
                 $run->workflow_instance_id,
@@ -5233,6 +5290,13 @@ final class WorkflowStub
             'rejected_at' => now(),
         ], $commandAttributes)));
 
+        $protected = $command->protectedInput() !== null;
+        if ($protected) {
+            $validationErrors = $command->validationErrors();
+        }
+        $storedArguments = $protected
+            ? null : Serializer::serializeWithCodec($run?->payload_codec ?? CodecRegistry::defaultCodec(), $arguments);
+
         /** @var WorkflowUpdate $update */
         $update = WorkflowUpdate::query()->create([
             'workflow_command_id' => $command->id,
@@ -5246,10 +5310,7 @@ final class WorkflowStub
             'outcome' => $command->outcome?->value,
             'command_sequence' => $command->command_sequence,
             'payload_codec' => $run?->payload_codec ?? CodecRegistry::defaultCodec(),
-            'arguments' => Serializer::serializeWithCodec(
-                $run?->payload_codec ?? CodecRegistry::defaultCodec(),
-                $arguments
-            ),
+            'arguments' => $storedArguments,
             'validation_errors' => $validationErrors,
             'rejection_reason' => $reason,
             'failure_message' => $rejectionMessage,
@@ -5267,10 +5328,7 @@ final class WorkflowStub
                     'workflow_instance_id' => $instance->id,
                     'workflow_run_id' => $run->id,
                     'update_name' => $updateName,
-                    'arguments' => Serializer::serializeWithCodec(
-                        $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                        $arguments
-                    ),
+                    'arguments' => $storedArguments,
                     'validation_errors' => $validationErrors,
                 ], static fn (mixed $value): bool => $value !== null && $value !== []),
                 null,
@@ -5511,7 +5569,7 @@ final class WorkflowStub
         WorkflowInstance $instance,
         CommandType $type,
         callable $digestForRun,
-        bool $supportsProtectedSignal = false,
+        bool $supportsProtectedInput = false,
         ?callable $protectedDigest = null,
     ): ?array {
         $context = $this->resolvedCommandContext()
@@ -5529,26 +5587,26 @@ final class WorkflowStub
             ? self::runQuery()->find($retained->workflow_run_id)
             : null;
         $run = $run instanceof WorkflowRun ? $run : null;
-        $protectedSignal = $retained->protectedSignal();
-        if ($protectedSignal === null && $type === CommandType::Signal && $this->protectPayloads) {
+        $protectedInput = $retained->protectedInput();
+        if ($protectedInput === null && $this->protectPayloads) {
             throw new PayloadProtectionException('payload_protection_required');
         }
-        $digest = $protectedSignal !== null && $protectedDigest !== null
+        $digest = $protectedInput !== null && $protectedDigest !== null
             ? $protectedDigest() : $digestForRun($run);
-        if ($protectedSignal !== null) {
-            if (! $supportsProtectedSignal) {
+        if ($protectedInput !== null) {
+            if (! $supportsProtectedInput) {
                 throw new PayloadProtectionException('payload_envelope_unsupported');
             }
             if (! CommandIntent::isDigest($retained->intentDigest())) {
                 throw new PayloadProtectionException('payload_protection_required');
             }
             $digest = RunPayloadProtection::commandIntent(
-                $protectedSignal['version'],
+                $protectedInput['version'],
                 $run?->namespace ?? $instance->namespace,
                 $retained->payload_codec ?? 'avro',
-                'signal_input',
+                $type === CommandType::Update ? 'update_input' : 'signal_input',
                 $digest,
-                $protectedSignal['intent_key_id'],
+                $protectedInput['intent_key_id'],
             )['digest'];
         }
 
@@ -5812,8 +5870,41 @@ final class WorkflowStub
         array $arguments,
         array $validationErrors = [],
         array $extraPayload = [],
+        ?WorkflowRun $protectedRun = null,
+        ?string $intent = null,
     ): array {
+        $version = RunPayloadProtection::version($protectedRun);
+        if ($version !== null) {
+            $codec = $protectedRun->payload_codec ?? CodecRegistry::defaultCodec();
+            $authenticated = RunPayloadProtection::commandIntent(
+                $version,
+                $protectedRun->namespace,
+                $codec,
+                'update_input',
+                $intent ?? $this->updateIntentDigestFromArguments($method, $arguments),
+            );
+
+            return [
+                'payload_codec' => $codec,
+                'payload' => null,
+                'intent_digest' => $authenticated['digest'],
+                'context' => array_replace($this->resolvedCommandContext()->attributes()['context'], [
+                    'protected_update' => [
+                        'version' => $version,
+                        'name' => $method,
+                        'intent_key_id' => $authenticated['key_id'],
+                        'validation_errors' => $validationErrors === [] ? [] : [
+                            'arguments' => ['Invalid protected update arguments.'],
+                        ],
+                    ],
+                ]),
+            ];
+        }
+
         return [
+            ...($intent === null ? [] : [
+                'intent_digest' => $intent,
+            ]),
             'payload_codec' => CodecRegistry::defaultCodec(),
             'payload' => Serializer::serializeWithCodec(CodecRegistry::defaultCodec(), array_merge([
                 'name' => $method,
@@ -5821,6 +5912,30 @@ final class WorkflowStub
                 'validation_errors' => $validationErrors,
             ], $extraPayload)),
         ];
+    }
+
+    private function updateLimitAttributes(
+        string $name,
+        string $codec,
+        StructuralLimitExceededException $error,
+        array $attributes,
+    ): array {
+        if (isset($attributes['context']['protected_update'])) {
+            $attributes['context']['protected_update']['diagnostics'] = [
+                'structural_limit_kind' => $error->limitKind->value,
+                'structural_limit_value' => $error->currentValue,
+                'structural_limit_configured' => $error->configuredLimit,
+            ];
+            $attributes['context']['protected_update']['validation_errors'] = [
+                'arguments' => [$error->getMessage()],
+            ];
+
+            return $attributes;
+        }
+
+        return array_merge($this->structuralLimitExceededCommandPayloadAttributes($name, $codec, $error), [
+            'intent_digest' => $attributes['intent_digest'] ?? null,
+        ]);
     }
 
     /**

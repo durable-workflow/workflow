@@ -10,6 +10,7 @@ use ReflectionMethod;
 use RuntimeException;
 use Throwable;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CancellationContext;
 use Workflow\V2\Enums\ActivityStatus;
@@ -1827,6 +1828,17 @@ final class QueryStateReplayer
             is_string($run?->namespace) ? $run->namespace : null,
         );
 
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'activity_result',
+                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
+
         if ($serialized === null) {
             return null;
         }
@@ -1847,6 +1859,17 @@ final class QueryStateReplayer
             ),
             is_string($run?->namespace) ? $run->namespace : null,
         );
+
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::open(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                'side_effect_result',
+                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
 
         if ($serialized === null) {
             return null;
@@ -2502,6 +2525,16 @@ final class QueryStateReplayer
         ?WorkflowRun $run,
     ): array {
         $serialized = $event->payload['arguments'] ?? null;
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::inputArguments(
+                $version,
+                $run->namespace,
+                $run->payload_codec ?? 'avro',
+                'update_input',
+                $serialized,
+            );
+        }
 
         if (is_string($serialized)) {
             $arguments = WorkflowPayloadDecoder::unserializeWithRun($serialized, $run, [

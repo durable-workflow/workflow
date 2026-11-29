@@ -162,6 +162,7 @@ OFFICIAL_BINDING_CONSUMER_SUPPORT = {
         "tests/Unit/V2/ReplayRegressionCorpusTest.php",
         "tests/Support/ProtectedReplayFixture.php",
         "tests/Fixtures/V2/TestProtectedSignalWorkflow.php",
+        "tests/Fixtures/V2/TestProtectedUpdateWorkflow.php",
         "tests/Fixtures/V2/EntityReferences/Order.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceAdapter.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceResolver.php",
@@ -664,7 +665,7 @@ def _consumer_payload(
                 default_codec,
                 allow_protected=(
                     event_type in {"ActivityCompleted", "SideEffectRecorded"} and field == "result"
-                    or event_type in {"SignalReceived", "SignalApplied"} and field == "arguments"
+                    or event_type in {"SignalReceived", "SignalApplied", "UpdateAccepted", "UpdateApplied"} and field == "arguments"
                 ),
             )
         except CorpusError as error:

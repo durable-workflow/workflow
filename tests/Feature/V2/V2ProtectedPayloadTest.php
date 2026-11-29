@@ -13,6 +13,7 @@ use RuntimeException;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
 use Tests\Fixtures\V2\TestProtectedSignalWorkflow;
+use Tests\Fixtures\V2\TestProtectedUpdateWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\Avro;
 use Workflow\Serializers\AvroBinaryValue;
@@ -628,6 +629,162 @@ final class V2ProtectedPayloadTest extends TestCase
         self::assertSame(1, WorkflowTask::query()->count());
     }
 
+    #[DataProvider('storageModes')]
+    public function testProtectedUpdateValidatesReplayedStateAndRetainsItsOutcome(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedUpdateWorkflow::class, 'protected-update', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start();
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+
+        $this->app->forgetInstance(PayloadProtectionKeys::class);
+        try {
+            $stub->submitUpdateWithArguments('record', [
+                'message' => self::INPUT,
+                'quantity' => PHP_INT_MIN,
+            ]);
+            self::fail('A keyless caller unexpectedly admitted a protected update.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_key_unavailable', $exception->getMessage());
+        }
+        self::assertSame(0, $run->updates()->count());
+        $this->installKeys('old');
+
+        $sender = $stub->withRequestId('protected-record');
+        $arguments = [
+            'message' => self::INPUT,
+            'quantity' => PHP_INT_MIN,
+        ];
+        $receipt = $sender->submitUpdateWithArguments('record', $arguments);
+        self::assertTrue($receipt->accepted());
+        $command = $run->commands()
+            ->findOrFail($receipt->commandId());
+        $update = $run->updates()
+            ->findOrFail($receipt->updateId());
+        $input = $update->arguments;
+        self::assertSame($input, $command->payload);
+        self::assertSame([self::INPUT, PHP_INT_MIN], $command->payloadArguments());
+        self::assertSame([self::INPUT, PHP_INT_MIN], $update->updateArguments());
+        $this->assertProtectedBytes($input, $offload);
+        self::assertNotSame(
+            CommandIntent::digest(CommandType::Update, 'record', [self::INPUT, PHP_INT_MIN]),
+            $command->intent_digest
+        );
+
+        $this->installKeys('new');
+        $again = $sender->submitUpdateWithArguments('record', array_reverse($arguments, true));
+        self::assertTrue($again->retained() && $again->intentVerified());
+        self::assertSame($receipt->updateId(), $again->updateId());
+        self::assertTrue($sender->submitUpdateWithArguments('record', [
+            'message' => self::INPUT,
+            'quantity' => 0,
+        ])->requestIdConflict());
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        $expected = [self::INPUT, PHP_INT_MIN, AvroBinaryValue::fromBytes("\x00\xff"), null];
+        $outcome = $stub->inspectUpdate($update->id);
+        self::assertTrue($outcome->completed());
+        self::assertEquals($expected, $outcome->result());
+        $update->refresh();
+        self::assertSame($input, $update->arguments);
+        $this->assertProtectedBytes($update->result, $offload);
+        $receipt = $sender->attemptUpdateWithArguments('record', $arguments);
+        self::assertTrue($receipt->retained() && $receipt->completed());
+        self::assertEquals($expected, $receipt->result());
+        self::assertSame($outcome->resultEnvelope(), $receipt->resultEnvelope());
+
+        $accepted = $run->historyEvents()
+            ->where('event_type', HistoryEventType::UpdateAccepted->value)->sole();
+        $applied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::UpdateApplied->value)->sole();
+        $completed = $run->historyEvents()
+            ->where('event_type', HistoryEventType::UpdateCompleted->value)->sole();
+        self::assertSame($accepted->payload['arguments'], $applied->payload['arguments']);
+        $resultFrame = ExternalPayloads::resolveStoredPayload($update->result, 'avro', self::TENANT);
+        self::assertSame(
+            $resultFrame,
+            ExternalPayloads::payloadBlob($completed->payload['result'], 'avro', self::TENANT)
+        );
+        $reader = new PayloadProtection([
+            'new' => str_repeat('n', 32),
+        ]);
+        self::assertEquals(
+            $expected,
+            $reader->open($resultFrame, new PayloadProtectionContext(self::TENANT, 'update_result'))
+        );
+
+        // The validator must replay the previous protected application and its side effect.
+        $rejected = $stub->withRequestId('duplicate-business-value')
+            ->submitUpdateWithArguments('record', $arguments);
+        self::assertTrue($rejected->rejectedByValidator());
+        self::assertSame('Protected update validation rejected.', $rejected->rejectionMessage());
+        $rejectedRow = $run->updates()
+            ->findOrFail($rejected->updateId());
+        self::assertNull($rejectedRow->arguments);
+        self::assertNull($rejectedRow->command->payload);
+        $refusedEvent = $run->historyEvents()
+            ->where('event_type', HistoryEventType::UpdateRejected->value)->sole();
+        self::assertStringNotContainsString(self::INPUT, json_encode($refusedEvent->payload, JSON_THROW_ON_ERROR));
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $stub->signal('finish');
+        $finish = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($finish->id), 'handle']);
+        self::assertSame([self::INPUT], $stub->refresh()->output());
+    }
+
+    public function testOversizedProtectedUpdateResultLeavesNoAppliedEvent(): void
+    {
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedUpdateWorkflow::class, 'protected-update-result-limit', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start();
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+        config([
+            'workflows.v2.structural_limits.payload_size_bytes' => 256,
+        ]);
+
+        $receipt = $stub->submitUpdateWithArguments('large-result', [
+            'message' => self::INPUT,
+        ]);
+        self::assertTrue($receipt->accepted());
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+
+        $outcome = $stub->inspectUpdate($receipt->updateId());
+        self::assertTrue($outcome->failed());
+        self::assertNull($outcome->resultEnvelope());
+        self::assertSame(
+            0,
+            $run->historyEvents()->where('event_type', HistoryEventType::UpdateApplied->value)->count()
+        );
+
+        $stub->signal('finish');
+        $finish = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($finish->id), 'handle']);
+        self::assertSame([], $stub->refresh()->output());
+    }
+
     public function testUnsupportedIntakeCannotRecordArgumentsOnAProtectedRun(): void
     {
         $this->installKeys('old');
@@ -635,19 +792,11 @@ final class V2ProtectedPayloadTest extends TestCase
             ->withPayloadProtection();
         $stub->start(self::INPUT);
 
-        foreach ([
-            static fn () => $stub->attemptRuntimeSignalWithArguments(
-                WorkflowStub::MESSAGE_STREAM_RUNTIME_SIGNAL,
-                [self::INPUT],
-            ),
-            static fn () => $stub->attemptUpdate('change', self::INPUT),
-        ] as $operation) {
-            try {
-                $operation();
-                self::fail('The unsupported operation unexpectedly admitted business arguments.');
-            } catch (PayloadProtectionException $exception) {
-                self::assertSame('payload_envelope_unsupported', $exception->getMessage());
-            }
+        try {
+            $stub->attemptRuntimeSignalWithArguments(WorkflowStub::MESSAGE_STREAM_RUNTIME_SIGNAL, [self::INPUT]);
+            self::fail('The unsupported operation unexpectedly admitted business arguments.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_envelope_unsupported', $exception->getMessage());
         }
 
         $run = $stub->refresh()

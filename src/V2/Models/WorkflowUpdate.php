@@ -9,12 +9,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Workflow\Serializers\CodecRegistry;
-use Workflow\Serializers\Serializer;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Enums\UpdateStatus;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
+use Workflow\V2\Support\RunPayloadProtection;
 
 class WorkflowUpdate extends Model
 {
@@ -89,46 +90,48 @@ class WorkflowUpdate extends Model
      */
     public function updateArguments(): array
     {
+        $run = $this->run;
+        $version = RunPayloadProtection::version($run);
         if (! is_string($this->arguments) || $this->arguments === '') {
+            if ($version !== null && $this->status !== UpdateStatus::Rejected) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
             return [];
         }
 
-        $namespace = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-            ->whereKey($this->workflow_run_id)
-            ->value('namespace');
-        $blob = ExternalPayloads::resolveStoredPayload(
-            $this->arguments,
-            is_string($this->payload_codec) ? $this->payload_codec : null,
-            is_string($namespace) ? $namespace : null,
-        );
+        $codec = is_string($this->payload_codec) && $this->payload_codec !== '' ? $this->payload_codec : 'avro';
+        $namespace = is_string($run?->namespace) ? $run->namespace : null;
+        if ($version !== null) {
+            return RunPayloadProtection::inputArguments($version, $namespace, $codec, 'update_input', $this->arguments);
+        }
 
-        $arguments = is_string($this->payload_codec) && $this->payload_codec !== ''
-            ? Serializer::unserializeWithCodec($this->payload_codec, $blob)
-            : Serializer::unserializeWithCodec('avro', $blob);
+        $blob = ExternalPayloads::resolveStoredPayload($this->arguments, $codec, $namespace);
+        $arguments = RunPayloadProtection::open(null, $namespace, $codec, 'update_input', $blob);
 
-        return is_array($arguments)
-            ? array_values($arguments)
-            : [];
+        return is_array($arguments) ? array_values($arguments) : [];
     }
 
     public function updateResult(): mixed
     {
-        if (! is_string($this->result) || $this->result === '') {
+        if ((! is_string($this->result) || $this->result === '') && $this->status !== UpdateStatus::Completed) {
             return null;
         }
 
-        $namespace = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-            ->whereKey($this->workflow_run_id)
-            ->value('namespace');
-        $blob = ExternalPayloads::resolveStoredPayload(
-            $this->result,
-            is_string($this->payload_codec) ? $this->payload_codec : null,
-            is_string($namespace) ? $namespace : null,
-        );
+        $run = $this->run;
+        $version = RunPayloadProtection::version($run);
+        if (! is_string($this->result) || $this->result === '') {
+            if ($version !== null) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
 
-        return is_string($this->payload_codec) && $this->payload_codec !== ''
-            ? Serializer::unserializeWithCodec($this->payload_codec, $blob)
-            : Serializer::unserializeWithCodec('avro', $blob);
+            return null;
+        }
+        $codec = is_string($this->payload_codec) && $this->payload_codec !== '' ? $this->payload_codec : 'avro';
+        $namespace = is_string($run?->namespace) ? $run->namespace : null;
+        $blob = ExternalPayloads::resolveStoredPayload($this->result, $codec, $namespace);
+
+        return RunPayloadProtection::open($version, $namespace, $codec, 'update_result', $blob);
     }
 
     /**

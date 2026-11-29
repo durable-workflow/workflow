@@ -81,6 +81,9 @@ class WorkflowCommand extends Model
                 unset($attributes['context']['protected_signal']);
             }
         }
+        if (isset($attributes['context']['protected_update']) && RunPayloadProtection::version($run) === null) {
+            unset($attributes['context']['protected_update']);
+        }
         $attributes = self::withRequestIdentity($instance, $attributes);
 
         if ($run !== null) {
@@ -179,9 +182,9 @@ class WorkflowCommand extends Model
 
     public function targetName(): ?string
     {
-        $protectedSignal = $this->protectedSignal();
-        if ($protectedSignal !== null) {
-            return $protectedSignal['name'];
+        $protectedInput = $this->protectedInput();
+        if ($protectedInput !== null) {
+            return $protectedInput['name'];
         }
 
         if ($this->startPayloadProtectionVersion() !== null) {
@@ -212,9 +215,9 @@ class WorkflowCommand extends Model
      */
     public function validationErrors(): array
     {
-        $protectedSignal = $this->protectedSignal();
-        if ($protectedSignal !== null) {
-            return $protectedSignal['validation_errors'];
+        $protectedInput = $this->protectedInput();
+        if ($protectedInput !== null) {
+            return $protectedInput['validation_errors'];
         }
 
         $payload = $this->payloadData();
@@ -551,11 +554,22 @@ class WorkflowCommand extends Model
      */
     public function protectedSignal(): ?array
     {
-        if ($this->command_type !== CommandType::Signal) {
-            return null;
-        }
+        return $this->command_type === CommandType::Signal ? $this->protectedInput() : null;
+    }
 
-        $metadata = $this->commandContext()['protected_signal'] ?? null;
+    /**
+     * @internal
+     * @return array{version: int, name: string, intent_key_id: string,
+     *     validation_errors: array<string, list<string>>, diagnostics?: array<string, int|string>}|null
+     */
+    public function protectedInput(): ?array
+    {
+        $key = match ($this->command_type) {
+            CommandType::Signal => 'protected_signal',
+            CommandType::Update => 'protected_update',
+            default => null,
+        };
+        $metadata = $key === null ? null : ($this->commandContext()[$key] ?? null);
         if ($metadata === null) {
             return null;
         }
@@ -633,18 +647,19 @@ class WorkflowCommand extends Model
      */
     private function payloadData(): ?array
     {
-        $protectedSignal = $this->protectedSignal();
-        if ($protectedSignal !== null) {
+        $protectedInput = $this->protectedInput();
+        if ($protectedInput !== null) {
             $arguments = [];
             if ($this->payload !== null) {
                 $namespace = $this->run()
                     ->value('namespace');
                 $namespace = is_string($namespace) ? $namespace : null;
                 $codec = $this->payload_codec ?? 'avro';
-                $arguments = RunPayloadProtection::signalArguments(
-                    $protectedSignal['version'],
+                $arguments = RunPayloadProtection::inputArguments(
+                    $protectedInput['version'],
                     $namespace,
                     $codec,
+                    $this->command_type === CommandType::Update ? 'update_input' : 'signal_input',
                     $this->payload,
                 );
             } elseif ($this->status !== CommandStatus::Rejected) {
@@ -652,10 +667,10 @@ class WorkflowCommand extends Model
             }
 
             return [
-                'name' => $protectedSignal['name'],
+                'name' => $protectedInput['name'],
                 'arguments' => $arguments,
-                'validation_errors' => $protectedSignal['validation_errors'],
-                ...($protectedSignal['diagnostics'] ?? []),
+                'validation_errors' => $protectedInput['validation_errors'],
+                ...($protectedInput['diagnostics'] ?? []),
             ];
         }
 
