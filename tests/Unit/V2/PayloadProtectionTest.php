@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit\V2;
 
+use Apache\Avro\Datum\AvroIOBinaryEncoder;
+use Apache\Avro\IO\AvroStringIO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
@@ -113,11 +115,50 @@ final class PayloadProtectionTest extends TestCase
         $transform->open($blob, new PayloadProtectionContext('tenant-a', 'workflow_input'));
     }
 
+    public function testRejectsAuthenticatedBytesThatAreNotOnePlainValue(): void
+    {
+        $context = new PayloadProtectionContext('tenant-a', 'workflow_input');
+        $algorithm = 'xchacha20poly1305-ietf';
+        $keyId = 'vector-key-1';
+        $nonce = str_repeat("\x01", SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
+        $plain = (string) base64_decode(Avro::serialize('business value'), true);
+        $ciphertext = sodium_crypto_aead_xchacha20poly1305_ietf_encrypt(
+            $plain . "\x00",
+            $context->authenticatedData($algorithm, $keyId),
+            $nonce,
+            self::KEY,
+        );
+
+        $io = new AvroStringIO(Avro::SINGLE_OBJECT_MAGIC . Avro::PROTECTED_VALUE_SCHEMA_FINGERPRINT);
+        $io->seek(strlen($io->string()));
+        $encoder = new AvroIOBinaryEncoder($io);
+        $encoder->writeInt(1);
+        $encoder->writeString($algorithm);
+        $encoder->writeString($keyId);
+        $encoder->writeBytes($nonce);
+        $encoder->writeBytes($ciphertext);
+
+        $this->expectException(PayloadProtectionException::class);
+        $this->expectExceptionMessage('payload_plaintext_invalid');
+
+        (new PayloadProtection([
+            $keyId => self::KEY,
+        ], allowPlaintext: true))->open(base64_encode($io->string()), $context);
+    }
+
     public static function invalidFrames(): iterable
     {
         $frame = (string) base64_decode(self::vector(), true);
         $tampered = substr($frame, 0, -1) . (substr($frame, -1) ^ "\x01");
 
+        yield 'unknown version' => [
+            base64_encode(substr_replace($frame, "\x04", 10, 1)),
+            'payload_envelope_unsupported',
+        ];
+        yield 'unknown algorithm' => [
+            base64_encode(str_replace('xchacha20', 'ychacha20', $frame)),
+            'payload_envelope_unsupported',
+        ];
         yield 'tampered ciphertext' => [base64_encode($tampered), 'payload_authentication_failed'];
         yield 'truncated ciphertext' => [base64_encode(substr($frame, 0, -1)), 'payload_envelope_unsupported'];
         yield 'trailing byte' => [base64_encode($frame . "\x00"), 'payload_envelope_unsupported'];
