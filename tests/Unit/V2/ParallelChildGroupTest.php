@@ -23,6 +23,7 @@ use Workflow\V2\Support\AwaitCall;
 use Workflow\V2\Support\ChildWorkflowCall;
 use Workflow\V2\Support\DurableOperationHandle;
 use Workflow\V2\Support\ParallelChildGroup;
+use Workflow\V2\Support\ParallelGroupCancellation;
 use Workflow\V2\Support\SelectCall;
 use Workflow\V2\Support\SignalCall;
 use Workflow\V2\Support\TimerCall;
@@ -38,6 +39,93 @@ final class ParallelChildGroupTest extends TestCase
         $this->expectExceptionMessage('Explicit all() failure policy requires embedded execution.');
 
         WorkflowStep::group($group, 1);
+    }
+
+    public function testCancelRemainingPlansOnlyOpenSiblingsAtTheFirstFailureInMemberOrder(): void
+    {
+        $member = function (
+            HistoryEventType $type,
+            int $ordinal,
+            int $index,
+            array $payload = [],
+        ): WorkflowHistoryEvent {
+            return $this->historyEvent($type, $ordinal, [
+                'sequence' => $index + 1,
+                ...$payload,
+                ...ParallelChildGroup::payloadForPath([
+                    ParallelChildGroup::groupEntry(1, 7, $index, 'mixed', failurePolicy: AllCall::CANCEL_REMAINING),
+                ]),
+            ])->forceFill([
+                'workflow_run_id' => 'parent',
+            ]);
+        };
+
+        $activity = $member(HistoryEventType::ActivityScheduled, 3, 2, [
+            'activity_execution_id' => 'retrying',
+        ]);
+        $timer = $member(HistoryEventType::TimerScheduled, 4, 3, [
+            'timer_id' => 'open-timer',
+        ]);
+        $condition = $member(HistoryEventType::ConditionWaitOpened, 5, 4, [
+            'condition_wait_id' => 'wait',
+        ]);
+        $child = $member(HistoryEventType::ChildWorkflowScheduled, 7, 5, [
+            'cancellation_policy' => 'try_cancel',
+        ]);
+        $failure = $member(HistoryEventType::ActivityFailed, 11, 6, [
+            'activity_execution_id' => 'failed',
+        ]);
+        $laterFailure = $member(HistoryEventType::ChildRunFailed, 13, 1);
+        $run = $this->runWithHistoryEvents([
+            $laterFailure,
+            $member(HistoryEventType::ActivityScheduled, 1, 0),
+            $member(HistoryEventType::ChildWorkflowScheduled, 2, 1),
+            $child,
+            $activity,
+            $timer,
+            $condition,
+            $member(HistoryEventType::TimerScheduled, 6, 4, [
+                'timer_kind' => 'condition_timeout',
+            ]),
+            $member(HistoryEventType::ActivityScheduled, 8, 6, [
+                'activity_execution_id' => 'failed',
+            ]),
+            $member(HistoryEventType::ActivityCompleted, 9, 0),
+            $member(HistoryEventType::ActivityRetryScheduled, 10, 2),
+            $failure,
+            $member(HistoryEventType::TimerFired, 12, 3),
+        ])->forceFill([
+            'id' => 'parent',
+        ]);
+
+        $this->assertSame([
+            'cause' => [
+                'schema' => 'durable-workflow.parallel-group-cancellation/v1',
+                'policy' => 'cancel_remaining',
+                'failure_event_sequence' => 11,
+                'failed_member_index' => 6,
+            ],
+            'siblings' => [$activity, $timer, $condition, $child],
+        ], ParallelGroupCancellation::plan($run, $failure));
+        $this->assertNull(ParallelGroupCancellation::plan($run, $laterFailure));
+    }
+
+    public function testCancelRemainingRequiresTheRecordedOpeningOfEveryMember(): void
+    {
+        $payload = [
+            'sequence' => 1,
+            ...ParallelChildGroup::payloadForPath([
+                ParallelChildGroup::groupEntry(1, 2, 0, 'activity', failurePolicy: AllCall::CANCEL_REMAINING),
+            ]),
+        ];
+        $failure = $this->historyEvent(HistoryEventType::ActivityFailed, 2, $payload);
+        $run = $this->runWithHistoryEvents([
+            $this->historyEvent(HistoryEventType::ActivityScheduled, 1, $payload),
+            $failure,
+        ]);
+
+        $this->expectExceptionMessage('parallel_group_cancellation_history_incomplete');
+        ParallelGroupCancellation::plan($run, $failure);
     }
 
     public function testMetadataRoundTripsNestedSelectionPathsAndFindsDurableIdentities(): void

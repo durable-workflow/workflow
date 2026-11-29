@@ -209,7 +209,7 @@ final class ActivityTimeoutEnforcer
                     $now,
                     $revocation
                 );
-            });
+            }, $expiredTaskId === null ? 3 : 1);
         } catch (Throwable $throwable) {
             if ($expiredTaskId !== null) {
                 // The repair caller records its own candidate failure. Preserve
@@ -683,12 +683,13 @@ final class ActivityTimeoutEnforcer
             $payload = LocalActivityRuntime::eventPayload($payload);
         }
 
-        WorkflowHistoryEvent::record(
+        $resolutionEvent = WorkflowHistoryEvent::record(
             $run,
             $timeoutKind === 'lease' ? HistoryEventType::ActivityFailed : HistoryEventType::ActivityTimedOut,
             array_merge($payload, $parallelMetadata ?? []),
             $existingTask
         );
+        ParallelGroupCancellation::recordBeforeWake($run, $resolutionEvent);
 
         LifecycleEventDispatcher::activityFailed(
             $run,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Embedded V2 `all()` and `parallel()` can cancel open work after the first
+  failure or wait for every member's value or failure. Both policies are
+  opt-in. When omitted, sibling work continues under its existing
+  cancellation and run-close policies. (durable-workflow/.github#232)
+
 ## 2.43.0 - 2026-11-28
 
 2.43.0 adds acknowledged heartbeat checkpoints to queued embedded V2
