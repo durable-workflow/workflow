@@ -19,6 +19,7 @@ use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
+use Workflow\V2\Support\AllCall;
 use Workflow\V2\Support\ExecutionTracing;
 use Workflow\V2\Support\NamespaceScope;
 use Workflow\V2\Support\ParallelChildGroup;
@@ -111,8 +112,10 @@ final class RunTimerTask implements ShouldQueue
 
         /** @var WorkflowTimer $timer */
         $timer = $claimedTask->getRelation('timer');
+        $retry = ($claimedTask->payload['parallel_group_path'][0]['parallel_group_policy'] ?? null)
+            === AllCall::CANCEL_REMAINING && $claimedTask->getConnection()->getDriverName() !== 'sqlite';
         if (! ExecutionTracing::enabled()) {
-            $this->executeClaim($timer->id);
+            $this->executeClaim($timer->id, $retry);
 
             return;
         }
@@ -132,14 +135,14 @@ final class RunTimerTask implements ShouldQueue
                 ...TaskTraceTimings::forTask($claimedTask, $timer),
             ],
             $storedContext,
-            fn () => $this->executeClaim($timer->id),
+            fn () => $this->executeClaim($timer->id, $retry),
             $allowlist,
             true,
             $this->dispatchObservabilityContext,
         );
     }
 
-    private function executeClaim(string $timerId): void
+    private function executeClaim(string $timerId, bool $retry): void
     {
         $resumeTask = SqliteTransaction::forTask($this->taskId, function () use ($timerId): ?WorkflowTask {
             /** @var WorkflowTask $task */
@@ -235,7 +238,7 @@ final class RunTimerTask implements ShouldQueue
             $this->projectRun($run, self::PROJECTION_RUN_RELATIONS);
 
             return $resumeTask;
-        });
+        }, attempts: $retry ? 3 : null);
 
         if ($resumeTask instanceof WorkflowTask) {
             TaskDispatcher::dispatch($resumeTask);

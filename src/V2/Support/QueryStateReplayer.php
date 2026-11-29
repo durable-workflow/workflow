@@ -784,7 +784,7 @@ final class QueryStateReplayer
                     $results = [];
                     $failure = null;
                     $failures = [];
-                    $propagate = $current->failurePolicy === AllCall::PROPAGATE;
+                    $usesRecordedOutcomes = $current->failurePolicy !== null;
 
                     WorkflowStepHistory::assertParallelGroupCompatible($run, $historySequence, $leafDescriptors);
 
@@ -826,7 +826,7 @@ final class QueryStateReplayer
                                     continue;
                                 }
 
-                                if ($propagate && ClosingRunOpenWork::settledAtClose($activityCompletion)) {
+                                if ($usesRecordedOutcomes && ClosingRunOpenWork::settledAtClose($activityCompletion)) {
                                     $pending = true;
 
                                     continue;
@@ -837,7 +837,7 @@ final class QueryStateReplayer
                                     $offset,
                                     $this->activityException($activityCompletion, null, $run),
                                     $activityCompletion,
-                                    $propagate,
+                                    $usesRecordedOutcomes,
                                 );
                                 $failures[$offset] = $this->activityException($activityCompletion, null, $run);
 
@@ -885,7 +885,7 @@ final class QueryStateReplayer
 
                                 continue;
                             }
-                            if ($propagate) {
+                            if ($usesRecordedOutcomes) {
                                 $pending = true;
 
                                 continue;
@@ -964,7 +964,7 @@ final class QueryStateReplayer
                                 continue;
                             }
 
-                            if ($propagate && ClosingRunOpenWork::settledAtClose($resolutionEvent)) {
+                            if ($usesRecordedOutcomes && ClosingRunOpenWork::settledAtClose($resolutionEvent)) {
                                 $pending = true;
 
                                 continue;
@@ -975,7 +975,7 @@ final class QueryStateReplayer
                                 $offset,
                                 ChildRunHistory::exceptionForResolution($resolutionEvent, $childRun),
                                 $resolutionEvent,
-                                $propagate,
+                                $usesRecordedOutcomes,
                             );
                             $failures[$offset] = ChildRunHistory::exceptionForResolution($resolutionEvent, $childRun);
 
@@ -1008,7 +1008,7 @@ final class QueryStateReplayer
 
                                 continue;
                             }
-                            if ($propagate) {
+                            if ($usesRecordedOutcomes) {
                                 $pending = true;
 
                                 continue;
@@ -1062,7 +1062,7 @@ final class QueryStateReplayer
 
                             continue;
                         }
-                    } elseif ($failure !== null) {
+                    } elseif ($failure !== null && $current->failurePolicy !== AllCall::SETTLE) {
                         $this->syncWorkflowCursor($workflow, $sequence + $groupSize);
                         if ($pending && ParallelChildGroup::schedulingContinues(
                             $run,
@@ -1089,9 +1089,22 @@ final class QueryStateReplayer
                         return new ReplayState($workflow, $sequence, $current);
                     }
 
-                    ksort($results);
+                    $settlement = $current->failurePolicy === AllCall::SETTLE
+                        ? ParallelChildGroup::settlementEvent($run, $historySequence, $groupSize)
+                        : null;
+                    if ($current->failurePolicy === AllCall::SETTLE && ! $settlement instanceof WorkflowHistoryEvent) {
+                        throw new HistoryEventShapeMismatchException(
+                            $historySequence,
+                            'a committed parallel group settlement',
+                            []
+                        );
+                    }
+
                     $this->syncWorkflowCursor($workflow, $sequence + $groupSize);
-                    $current = $workflowExecution->send($current->nestedResults(array_values($results)));
+                    $current = $workflowExecution->send(
+                        $current->resolvedResults($results, $failures),
+                        $settlement?->recorded_at,
+                    );
                     $sequence += $groupSize;
 
                     continue;

@@ -9,6 +9,11 @@ use Workflow\V2\Enums\HistoryEventType;
 
 final class HistoryEventPayloadContract
 {
+    private const PARALLEL_GROUP_MEMBER_KEYS = [
+        'parallel_group_id', 'parallel_group_kind', 'parallel_group_base_sequence',
+        'parallel_group_size', 'parallel_group_index', 'parallel_group_path',
+    ];
+
     /**
      * @var list<string>
      */
@@ -41,10 +46,12 @@ final class HistoryEventPayloadContract
         ],
         'SignalWaitCancelled' => [
             'signal_name', 'signal_wait_id', 'sequence', 'timeout_seconds', 'timer_id', 'cancelled_at', 'cancellation_scope',
+            ...self::PARALLEL_GROUP_MEMBER_KEYS, 'parallel_group_cancellation',
         ],
         'ConditionWaitCancelled' => [
             'condition_wait_id', 'condition_wait_occurrence_id', 'condition_key', 'condition_definition_fingerprint',
             'sequence', 'timeout_seconds', 'timer_id', 'cancelled_at', 'cancellation_scope',
+            ...self::PARALLEL_GROUP_MEMBER_KEYS, 'parallel_group_cancellation',
         ],
         'CancellationScopeDelivered' => [
             'schema', 'workflow_run_id', 'scope_id', 'request_id', 'cancellation',
@@ -312,6 +319,7 @@ final class HistoryEventPayloadContract
         ],
         'ActivityCancelled' => [
             'cancellation_scope',
+            'parallel_group_cancellation',
             'workflow_command_id',
             'activity_execution_id',
             'activity_attempt_id',
@@ -458,6 +466,7 @@ final class HistoryEventPayloadContract
         'TimerCancelled' => [
             'timer_id',
             'cancellation_scope',
+            'parallel_group_cancellation',
             'sequence',
             'delay_seconds',
             'fire_at',
@@ -1106,7 +1115,8 @@ final class HistoryEventPayloadContract
             'sequence', 'policy', 'parent_request_id', 'root_request_id', 'cleanup_deadline_at',
             'child_workflow_instance_id', 'child_workflow_run_id', 'child_request_id',
             'child_root_request_id', 'child_cleanup_deadline_at', 'request_outcome', 'rejection_reason',
-            'cancellation_scope', 'child_cancellation',
+            'cancellation_scope', 'child_cancellation', 'child_call_id',
+            ...self::PARALLEL_GROUP_MEMBER_KEYS, 'parallel_group_cancellation',
         ],
         'ChildCancellationResolved' => [
             'sequence', 'policy', 'parent_request_id', 'root_request_id', 'cleanup_deadline_at',
@@ -1193,6 +1203,27 @@ final class HistoryEventPayloadContract
                 $eventType->value,
                 implode(', ', $unknown),
             ));
+        }
+
+        if (array_key_exists('parallel_group_cancellation', $payload)) {
+            $cause = $payload['parallel_group_cancellation'];
+            $frame = $payload['parallel_group_path'][0] ?? null;
+            $failedIndex = is_array($cause) ? ($cause['failed_member_index'] ?? null) : null;
+            $failureSequence = is_array($cause) ? ($cause['failure_event_sequence'] ?? null) : null;
+            $memberIndex = is_array($frame) ? ($frame['parallel_group_index'] ?? null) : null;
+            if (! is_array($cause) || count($cause) !== 4
+                || ($cause['schema'] ?? null) !== ParallelGroupCancellation::SCHEMA
+                || ($cause['policy'] ?? null) !== AllCall::CANCEL_REMAINING
+                || ($payload['parallel_group_policy'] ?? null) !== AllCall::CANCEL_REMAINING
+                || ! is_array($frame) || ($frame['parallel_group_policy'] ?? null) !== AllCall::CANCEL_REMAINING
+                || ! is_int($failureSequence) || $failureSequence < 1 || ! is_int($failedIndex) || $failedIndex < 0
+                || ! is_int($frame['parallel_group_size'] ?? null) || $failedIndex >= $frame['parallel_group_size']
+                || ! is_int($memberIndex) || $memberIndex < 0 || $memberIndex >= $frame['parallel_group_size']
+                || $failedIndex === $memberIndex) {
+                throw new InvalidArgumentException(
+                    'Parallel group cancellation must identify a different failed member.'
+                );
+            }
         }
 
         if (array_key_exists('child_reservation', $payload)) {

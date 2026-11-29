@@ -29,6 +29,7 @@ use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\Fixtures\V2\TestLocalActivityWorkflow;
 use Tests\Fixtures\V2\TestParallelGreetingChildrenWorkflow;
 use Tests\Fixtures\V2\TestParallelMultipleActivityFailureWorkflow;
+use Tests\Fixtures\V2\TestParallelSettlementWorkflow;
 use Tests\Fixtures\V2\TestQueryReplayGuardActivity;
 use Tests\Fixtures\V2\TestRedriveFractionalClockWorkflow;
 use Tests\Fixtures\V2\TestReorderedReplayWorkflow;
@@ -3316,8 +3317,13 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 continue;
             }
 
-            if ($fixture['id'] === 'embedded-parallel-propagate-same-millisecond') {
-                $this->assertEmbeddedParallelPropagateReplay($fixture);
+            if (in_array($fixture['id'], [
+                'embedded-parallel-propagate-same-millisecond',
+                'embedded-parallel-explicit-failure-clock',
+                'embedded-parallel-cancel-sibling',
+                'embedded-parallel-settle-last-member',
+            ], true)) {
+                $this->assertEmbeddedParallelFailurePolicyReplay($fixture);
                 continue;
             }
 
@@ -7512,16 +7518,38 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
     /**
      * @param array<string, mixed> $fixture
      */
-    private function assertEmbeddedParallelPropagateReplay(array $fixture): void
+    private function assertEmbeddedParallelFailurePolicyReplay(array $fixture): void
     {
+        if ($fixture['id'] === 'embedded-parallel-settle-last-member') {
+            $prefix = array_slice($fixture['history'], 0, -1);
+            $step = WorkflowFiberRunner::forClass(
+                TestParallelSettlementWorkflow::class,
+                'regression-corpus-embedded-settle-prefix',
+                'regression-corpus-embedded-settle-prefix-run',
+                $fixture['workflow']['arguments'],
+                $fixture['workflow']['payload_codec'],
+                $prefix,
+            )->step();
+            $this->assertStepMatches([
+                'completed' => false,
+                'result' => null,
+                'commands' => [],
+            ], $step, 'settle with a pending sibling after the failure');
+        }
+
         $previousNow = Carbon::getTestNow();
         $last = $fixture['history'][array_key_last($fixture['history'])];
         Carbon::setTestNow(Carbon::parse($last['recorded_at']));
         try {
             $run = $this->createRunFromFixture($fixture);
             $workflow = (new QueryStateReplayer())->replay($run->fresh(['historyEvents']));
-            $this->assertInstanceOf(TestParallelMultipleActivityFailureWorkflow::class, $workflow);
-            $this->assertSame($fixture['expected']['result'], $workflow->currentState());
+            if ($fixture['id'] === 'embedded-parallel-settle-last-member') {
+                $this->assertInstanceOf(TestParallelSettlementWorkflow::class, $workflow);
+                $this->assertSame($fixture['expected']['result'], $workflow->outcomes());
+            } else {
+                $this->assertInstanceOf(TestParallelMultipleActivityFailureWorkflow::class, $workflow);
+                $this->assertSame($fixture['expected']['result'], $workflow->currentState());
+            }
 
             $this->runReadyWorkflowTask($run);
             $this->assertSame(RunStatus::Completed, $run->refresh()->status);

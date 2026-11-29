@@ -87,7 +87,8 @@ final class ParallelChildGroup
      */
     public static function supportsBatchedChildScheduling(AllCall $call, array $descriptors): bool
     {
-        if ($call::class !== AllCall::class || $call->mode !== 'all') {
+        if ($call::class !== AllCall::class || $call->mode !== 'all'
+            || $call->failurePolicy === AllCall::CANCEL_REMAINING) {
             return false;
         }
 
@@ -621,7 +622,7 @@ final class ParallelChildGroup
                 );
             }
 
-            if ($outcome === 'completed' && $memberCall instanceof AllCall && ! self::groupCompletedSuccessfully(
+            if ($outcome === 'completed' && $memberCall instanceof AllCall && ! self::groupCompleted(
                 $run,
                 [
                     'parallel_group_base_sequence' => $memberBase,
@@ -689,7 +690,7 @@ final class ParallelChildGroup
             }
 
             if ($outcome === 'completed'
-                && ! self::groupCompletedSuccessfully($run, $metadata, false)) {
+                && ! self::groupCompleted($run, $metadata, false)) {
                 $eligible = false;
             }
             $nestedMember = true;
@@ -719,7 +720,7 @@ final class ParallelChildGroup
             ) instanceof WorkflowHistoryEvent;
         }
 
-        return self::groupCompletedSuccessfully($run, [
+        return self::groupCompleted($run, [
             'parallel_group_base_sequence' => $baseSequence,
             'parallel_group_size' => $size,
         ], false);
@@ -735,6 +736,33 @@ final class ParallelChildGroup
         }
 
         return self::resolutionEventForMember($run, $baseSequence, $size, 'failed');
+    }
+
+    public static function settlementEvent(WorkflowRun $run, int $baseSequence, int $size): ?WorkflowHistoryEvent
+    {
+        return self::resolutionEventForMember($run, $baseSequence, $size, 'settled');
+    }
+
+    /**
+     * @internal
+     * @return Collection<int, WorkflowHistoryEvent>
+     */
+    public static function lockedParentHistory(WorkflowRun $parentRun): Collection
+    {
+        $events = $parentRun->historyEvents();
+        $model = $events->getRelated();
+        $connection = $model->getConnection();
+        if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            // A table scan can lock an uncommitted sibling event while that
+            // sibling waits for our parent-run lock. Use the migration's
+            // per-run index, including Laravel's configured table/index prefix.
+            $connection->getSchemaBuilder();
+            $index = (new Blueprint($connection, $model->getTable()))
+                ->unique(['workflow_run_id', 'sequence'])->index;
+            $events->forceIndex($index);
+        }
+        return $events->lockForUpdate()
+            ->get();
     }
 
     private static function refreshPersistedHistory(WorkflowRun $run): void
@@ -764,6 +792,22 @@ final class ParallelChildGroup
         bool $lockHistoryForUpdate = false,
         ?string $closedOperationKind = null,
     ): bool {
+        if (($metadataPath[0]['parallel_group_policy'] ?? null) === AllCall::SETTLE) {
+            return self::groupCompleted($parentRun, $metadataPath[0], $lockHistoryForUpdate, acceptFailures: true);
+        }
+        if (($metadataPath[0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING) {
+            if ($lockHistoryForUpdate) {
+                $parentRun->setRelation('historyEvents', self::lockedParentHistory($parentRun));
+            } else {
+                self::refreshPersistedHistory($parentRun);
+            }
+            $failure = ParallelGroupCancellation::firstFailure($parentRun, $metadataPath[0]['parallel_group_id']);
+            if ($failure instanceof WorkflowHistoryEvent) {
+                return ($failure->payload['parallel_group_path'][0]['parallel_group_index'] ?? null)
+                    === $metadataPath[0]['parallel_group_index'];
+            }
+        }
+
         $successful = ! (
             ($closedKind === 'activity' && $closedStatus !== ActivityStatus::Completed)
             || ($closedKind === 'child' && $closedStatus !== RunStatus::Completed)
@@ -805,7 +849,7 @@ final class ParallelChildGroup
                 );
             }
 
-            if ($successful && ! self::groupCompletedSuccessfully($parentRun, $metadata, $lockHistoryForUpdate)) {
+            if ($successful && ! self::groupCompleted($parentRun, $metadata, $lockHistoryForUpdate)) {
                 $eligible = false;
             }
             $nestedMember = true;
@@ -1006,10 +1050,11 @@ final class ParallelChildGroup
      *     parallel_group_size: int
      * } $metadata
      */
-    private static function groupCompletedSuccessfully(
+    private static function groupCompleted(
         WorkflowRun $parentRun,
         array $metadata,
         bool $lockHistoryForUpdate,
+        bool $acceptFailures = false,
     ): bool {
         if ($metadata['parallel_group_size'] < 1) {
             return true;
@@ -1032,23 +1077,17 @@ final class ParallelChildGroup
         $timersBySequence = collect(RunTimerView::timersForRun($parentRun))
             ->filter(static fn (array $timer): bool => is_int($timer['sequence'] ?? null))
             ->keyBy(static fn (array $timer): string => (string) $timer['sequence']);
+        $acceptedActivityStatuses = $acceptFailures ? [
+            ActivityStatus::Completed->value,
+            ActivityStatus::Cancelled->value,
+            ActivityStatus::Failed->value,
+        ] : [ActivityStatus::Completed->value];
 
         foreach (self::sequences($metadata) as $sequence) {
             $activity = $activitiesBySequence->get((string) $sequence);
 
             if (is_array($activity)) {
-                $status = is_string($activity['status'] ?? null)
-                    ? $activity['status']
-                    : null;
-
-                if ($status === null || in_array($status, [
-                    ActivityStatus::Pending->value,
-                    ActivityStatus::Running->value,
-                ], true)) {
-                    return false;
-                }
-
-                if ($status !== ActivityStatus::Completed->value) {
+                if (! in_array($activity['status'] ?? null, $acceptedActivityStatuses, true)) {
                     return false;
                 }
 
@@ -1083,41 +1122,16 @@ final class ParallelChildGroup
                 $resolutionEvent === null ? ChildRunHistory::childRunForSequence($parentRun, $sequence) : null,
             );
 
-            if (! $childStatus instanceof RunStatus) {
+            if (! $childStatus instanceof RunStatus || ! $childStatus->isTerminal()) {
                 return false;
             }
 
-            if (in_array($childStatus, [RunStatus::Pending, RunStatus::Running, RunStatus::Waiting], true)) {
-                return false;
-            }
-
-            if ($childStatus !== RunStatus::Completed) {
+            if ($childStatus !== RunStatus::Completed && ! $acceptFailures) {
                 return false;
             }
         }
 
         return true;
-    }
-
-    /**
-     * @return Collection<int, WorkflowHistoryEvent>
-     */
-    private static function lockedParentHistory(WorkflowRun $parentRun): Collection
-    {
-        $events = $parentRun->historyEvents();
-        $model = $events->getRelated();
-        $connection = $model->getConnection();
-        if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
-            // A table scan can lock an uncommitted sibling event while that
-            // sibling waits for our parent-run lock. Use the migration's
-            // per-run index, including Laravel's configured table/index prefix.
-            $connection->getSchemaBuilder();
-            $index = (new Blueprint($connection, $model->getTable()))
-                ->unique(['workflow_run_id', 'sequence'])->index;
-            $events->forceIndex($index);
-        }
-        return $events->lockForUpdate()
-            ->get();
     }
 
     /**
@@ -1160,7 +1174,7 @@ final class ParallelChildGroup
             return null;
         }
         if (array_key_exists('parallel_group_policy', $payload)
-            && ($mode !== 'all' || $payload['parallel_group_policy'] !== AllCall::PROPAGATE)) {
+            && ($mode !== 'all' || ! AllCall::supportsFailurePolicy($payload['parallel_group_policy']))) {
             throw new \InvalidArgumentException('Unsupported parallel group failure policy in history.');
         }
 
@@ -1298,23 +1312,27 @@ final class ParallelChildGroup
         int $size,
         string $outcome,
     ): ?WorkflowHistoryEvent {
-        $types = $outcome === 'failed'
-            ? [
-                HistoryEventType::ActivityFailed,
-                HistoryEventType::ActivityCancelled,
-                HistoryEventType::ActivityTimedOut,
-                HistoryEventType::ChildRunFailed,
-                HistoryEventType::ChildRunCancelled,
-                HistoryEventType::ChildRunTerminated,
-            ]
-            : [
-                HistoryEventType::ActivityCompleted,
-                HistoryEventType::ChildRunCompleted,
-                HistoryEventType::TimerFired,
-                HistoryEventType::SignalApplied,
-                HistoryEventType::ConditionWaitSatisfied,
-                HistoryEventType::ConditionWaitTimedOut,
-            ];
+        $failed = [
+            HistoryEventType::ActivityFailed,
+            HistoryEventType::ActivityCancelled,
+            HistoryEventType::ActivityTimedOut,
+            HistoryEventType::ChildRunFailed,
+            HistoryEventType::ChildRunCancelled,
+            HistoryEventType::ChildRunTerminated,
+        ];
+        $completed = [
+            HistoryEventType::ActivityCompleted,
+            HistoryEventType::ChildRunCompleted,
+            HistoryEventType::TimerFired,
+            HistoryEventType::SignalApplied,
+            HistoryEventType::ConditionWaitSatisfied,
+            HistoryEventType::ConditionWaitTimedOut,
+        ];
+        $types = match ($outcome) {
+            'failed' => $failed,
+            'settled' => [...$failed, ...$completed],
+            default => $completed,
+        };
 
         $memberSequences = [];
         $conditionResolutions = [];
@@ -1324,10 +1342,9 @@ final class ParallelChildGroup
             $memberSequences[$physicalSequence] = $opening;
             if ($opening instanceof WorkflowHistoryEvent) {
                 $conditionResolutions[$physicalSequence] = $run->historyEvents->sortBy('sequence')->first(
-                    static fn (WorkflowHistoryEvent $event): bool => self::conditionResolutionMatchesOpening(
-                        $event,
-                        $opening
-                    )
+                    static fn (WorkflowHistoryEvent $event): bool =>
+                        ($outcome !== 'settled' || $event->event_type !== HistoryEventType::TimerFired)
+                        && self::conditionResolutionMatchesOpening($event, $opening)
                 );
             }
         }
@@ -1355,6 +1372,10 @@ final class ParallelChildGroup
                     || ($conditionResolutions[$sequence]?->id ?? null) === $event->id;
             })
             ->sortBy(static fn (WorkflowHistoryEvent $event): int => $event->sequence);
+
+        if ($outcome === 'settled' && $events->pluck('payload.sequence')->unique()->count() !== $size) {
+            return null;
+        }
 
         return $outcome === 'failed' ? $events->first() : $events->last();
     }

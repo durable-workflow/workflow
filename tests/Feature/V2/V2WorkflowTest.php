@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -37,10 +39,12 @@ use Tests\Fixtures\V2\TestMixedParallelWorkflow;
 use Tests\Fixtures\V2\TestNestedParallelActivityWorkflow;
 use Tests\Fixtures\V2\TestParallelActivityFailureWorkflow;
 use Tests\Fixtures\V2\TestParallelActivityWorkflow;
+use Tests\Fixtures\V2\TestParallelCancelRemainingWorkflow;
 use Tests\Fixtures\V2\TestParallelChildFailureWorkflow;
 use Tests\Fixtures\V2\TestParallelChildTerminalOutcomeWorkflow;
 use Tests\Fixtures\V2\TestParallelChildWorkflow;
 use Tests\Fixtures\V2\TestParallelMultipleActivityFailureWorkflow;
+use Tests\Fixtures\V2\TestParallelSettlementWorkflow;
 use Tests\Fixtures\V2\TestParentChildWorkflow;
 use Tests\Fixtures\V2\TestParentFailingChildWorkflow;
 use Tests\Fixtures\V2\TestParentWaitingOnChildWorkflow;
@@ -96,7 +100,9 @@ use Workflow\V2\StartOptions;
 use Workflow\V2\Support\ActivityCall;
 use Workflow\V2\Support\ActivityCancellation;
 use Workflow\V2\Support\ActivityLease;
+use Workflow\V2\Support\ActivityOutcomeRecorder;
 use Workflow\V2\Support\ActivityTaskClaimer;
+use Workflow\V2\Support\ActivityTimeoutEnforcer;
 use Workflow\V2\Support\DefaultHistoryProjectionRole;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
 use Workflow\V2\Support\ExternalPayloads;
@@ -3995,6 +4001,473 @@ final class V2WorkflowTest extends TestCase
         } finally {
             Carbon::setTestNow();
         }
+    }
+
+    public function testExplicitParallelSettleWaitsForEveryOutcomeAndReplaysInMemberOrder(): void
+    {
+        Queue::fake();
+
+        foreach ([[2, 3, 1], [3, 1, 2]] as $order) {
+            $workflow = WorkflowStub::make(
+                TestParallelSettlementWorkflow::class,
+                'parallel-settlement-' . implode('-', $order),
+            );
+            $workflow->start();
+            $runId = $workflow->runId();
+            $this->assertNotNull($runId);
+
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            foreach ($order as $index => $sequence) {
+                $this->runReadyActivityTaskForSequence($runId, $sequence);
+
+                $ready = WorkflowTask::query()
+                    ->where('workflow_run_id', $runId)
+                    ->where('task_type', TaskType::Workflow->value)
+                    ->where('status', TaskStatus::Ready->value)
+                    ->count();
+                $this->assertSame($index === 2 ? 1 : 0, $ready);
+                if ($index !== 2) {
+                    $this->assertSame([], $workflow->outcomes());
+                }
+            }
+
+            $expected = [
+                [
+                    'succeeded' => true,
+                    'value' => null,
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => false,
+                    'value' => null,
+                    'failure' => 'parallel failure',
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => 'Hello, Taylor!',
+                    'failure' => null,
+                ],
+            ];
+            $this->assertSame($expected, $workflow->outcomes());
+
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            $this->assertTrue($workflow->refresh()->completed());
+            $this->assertSame($expected, $workflow->output());
+        }
+    }
+
+    public function testParallelSettleResumesAfterItsLastConditionTimeout(): void
+    {
+        Queue::fake();
+        Carbon::setTestNow(Carbon::parse('2026-04-09 12:00:00'));
+
+        try {
+            $workflow = WorkflowStub::make(TestParallelSettlementWorkflow::class, 'parallel-settlement-condition');
+            $workflow->start(true);
+            $runId = $workflow->runId();
+            $this->assertNotNull($runId);
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            foreach ([2, 3, 1] as $sequence) {
+                $this->runReadyActivityTaskForSequence($runId, $sequence);
+            }
+
+            $this->assertSame([], $workflow->outcomes());
+            $this->assertFalse(WorkflowTask::query()
+                ->where('workflow_run_id', $runId)
+                ->where('task_type', TaskType::Workflow->value)
+                ->where('status', TaskStatus::Ready->value)
+                ->exists());
+
+            Carbon::setTestNow(Carbon::parse('2026-04-09 12:00:06'));
+            $this->runReadyTaskForRun($runId, TaskType::Timer);
+            $this->assertSame([], $workflow->outcomes());
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+
+            $expected = [
+                [
+                    'succeeded' => true,
+                    'value' => null,
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => false,
+                    'value' => null,
+                    'failure' => 'parallel failure',
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => 'Hello, Taylor!',
+                    'failure' => null,
+                ],
+                [
+                    'succeeded' => true,
+                    'value' => false,
+                    'failure' => null,
+                ],
+            ];
+            $this->assertTrue($workflow->refresh()->completed());
+            $this->assertSame($expected, $workflow->output());
+            $this->assertSame($expected, $workflow->outcomes());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testCancelRemainingCommitsSiblingEffectsBeforeTheOnlyParentWake(): void
+    {
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestParallelCancelRemainingWorkflow::class, 'parallel-cancel-remaining');
+        $workflow->start();
+        $runId = $workflow->runId();
+        $this->assertNotNull($runId);
+        $this->runReadyTaskForRun($runId, TaskType::Workflow);
+        $run = WorkflowRun::query()->findOrFail($runId);
+        $this->assertSame(RunStatus::Waiting, $run->status, (string) $run->failures()->first()?->message);
+        $this->assertNull($workflow->caughtFailure(), (string) $workflow->caughtFailure());
+        $this->runReadyActivityTaskForSequence($runId, 2);
+
+        $ready = WorkflowTask::query()
+            ->where('workflow_run_id', $runId)
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value);
+        $this->assertFalse($ready->exists());
+        $this->runReadyActivityTaskForSequence($runId, 1);
+
+        $events = WorkflowHistoryEvent::query()->where('workflow_run_id', $runId)->orderBy('sequence')->get();
+        $failed = $events->firstWhere('event_type', HistoryEventType::ActivityFailed);
+        $this->assertInstanceOf(WorkflowHistoryEvent::class, $failed);
+        $effects = $events->filter(static fn (WorkflowHistoryEvent $event): bool =>
+            isset($event->payload['parallel_group_cancellation']))->values();
+        $this->assertSame([
+            HistoryEventType::ActivityCancelled,
+            HistoryEventType::TimerCancelled,
+            HistoryEventType::ConditionWaitCancelled,
+            HistoryEventType::TimerCancelled,
+            HistoryEventType::ChildCancellationRequested,
+        ], $effects->pluck('event_type')
+            ->all());
+        $this->assertSame([3, 4, 5, 5, 6], $effects->pluck('payload.sequence')->all());
+        foreach ($effects as $event) {
+            $this->assertGreaterThan($failed->sequence, $event->sequence);
+            $cause = $event->payload['parallel_group_cancellation'];
+            ksort($cause);
+            $this->assertSame([
+                'failed_member_index' => 0,
+                'failure_event_sequence' => $failed->sequence,
+                'policy' => 'cancel_remaining',
+                'schema' => 'durable-workflow.parallel-group-cancellation/v1',
+            ], $cause);
+        }
+        $this->assertSame('accepted', $effects->last()->payload['request_outcome']);
+        $this->assertSame(1, $ready->count());
+        $this->assertSame($failed->id, $effects->last()->payload['root_request_id']);
+        $this->assertSame('parallel failure', $workflow->caughtFailure());
+        $this->runReadyTaskForRun($runId, TaskType::Workflow);
+        $this->assertFalse($ready->exists());
+
+        $abandoned = WorkflowLink::query()->where('parent_workflow_run_id', $runId)->where(
+            'sequence',
+            7
+        )->firstOrFail();
+        $this->runReadyTaskForRun($abandoned->child_workflow_run_id, TaskType::Workflow);
+        $this->assertFalse($ready->exists());
+        $this->assertSame('parallel failure', $workflow->caughtFailure());
+    }
+
+    public function testCancelRemainingRollsBackFailureAndSiblingEffectsTogether(): void
+    {
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestParallelCancelRemainingWorkflow::class, 'parallel-cancel-rollback');
+        $workflow->start();
+        $runId = $workflow->runId();
+        $this->assertNotNull($runId);
+        $this->runReadyTaskForRun($runId, TaskType::Workflow);
+
+        $rejectTimer = true;
+        Event::listen('eloquent.creating: ' . WorkflowHistoryEvent::class, static function (
+            WorkflowHistoryEvent $event,
+        ) use (&$rejectTimer): void {
+            if ($rejectTimer && $event->event_type === HistoryEventType::TimerCancelled
+                && isset($event->payload['parallel_group_cancellation'])) {
+                throw new \RuntimeException('injected parallel timer cancellation failure');
+            }
+        });
+
+        try {
+            $this->runReadyActivityTaskForSequence($runId, 1);
+            $this->fail('The injected cancellation write failed to interrupt the commit.');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('injected parallel timer cancellation failure', $error->getMessage());
+        } finally {
+            $rejectTimer = false;
+        }
+
+        $history = WorkflowHistoryEvent::query()->where('workflow_run_id', $runId);
+        $this->assertFalse((clone $history)->where('event_type', HistoryEventType::ActivityFailed->value)->exists());
+        $this->assertFalse((clone $history)->where('event_type', HistoryEventType::ActivityCancelled->value)->exists());
+        $this->assertSame(ActivityStatus::Pending, ActivityExecution::query()
+            ->where('workflow_run_id', $runId)
+            ->where('sequence', 3)
+            ->firstOrFail()
+->status);
+        $ready = WorkflowTask::query()->where('workflow_run_id', $runId)
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value);
+        $this->assertFalse($ready->exists());
+
+        $failed = ActivityExecution::query()->where('workflow_run_id', $runId)->where('sequence', 1)->firstOrFail();
+        $attempt = ActivityAttempt::query()->findOrFail($failed->current_attempt_id);
+        $outcome = ActivityOutcomeRecorder::record(
+            $attempt->workflow_task_id,
+            $attempt->id,
+            $attempt->attempt_number,
+            null,
+            new \RuntimeException('parallel failure'),
+            1,
+            0,
+        );
+        $this->assertTrue($outcome['recorded']);
+        $this->assertSame(1, (clone $history)->where('event_type', HistoryEventType::ActivityFailed->value)->count());
+        $this->assertSame(1, $ready->count());
+    }
+
+    public function testCancelRemainingUsesTheActivityDeadlineAndPreservesAnEarlierSignalTimeout(): void
+    {
+        Queue::fake();
+        $start = Carbon::parse('2026-04-09 12:00:00');
+        Carbon::setTestNow($start);
+
+        try {
+            $workflow = WorkflowStub::make(TestParallelCancelRemainingWorkflow::class, 'parallel-cancel-deadline');
+            $workflow->start(false, true);
+            $runId = $workflow->runId();
+            $this->assertNotNull($runId);
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+
+            $timer = WorkflowTimer::query()->where('workflow_run_id', $runId)->where('sequence', 8)->firstOrFail();
+            $timerTask = WorkflowTask::query()->where('workflow_run_id', $runId)
+                ->where('task_type', TaskType::Timer->value)->where('payload->timer_id', $timer->id)->firstOrFail();
+            Carbon::setTestNow($start->copy()->addSeconds(2));
+            $this->app->call([new RunTimerTask($timerTask->id), 'handle']);
+            $ready = WorkflowTask::query()->where('workflow_run_id', $runId)
+                ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value);
+            $this->assertFalse($ready->exists());
+
+            $execution = ActivityExecution::query()->where('workflow_run_id', $runId)->where(
+                'sequence',
+                1
+            )->firstOrFail();
+            Carbon::setTestNow($start->copy()->addSeconds(11));
+            $outcome = ActivityTimeoutEnforcer::enforce($execution->id);
+            $this->assertTrue($outcome['enforced']);
+            $this->assertSame(1, $ready->count());
+
+            $events = WorkflowHistoryEvent::query()->where('workflow_run_id', $runId)->orderBy('sequence')->get();
+            $signalTimeout = $events->firstWhere('event_type', HistoryEventType::TimerFired);
+            $failure = $events->firstWhere('event_type', HistoryEventType::ActivityTimedOut);
+            $this->assertInstanceOf(WorkflowHistoryEvent::class, $signalTimeout);
+            $this->assertInstanceOf(WorkflowHistoryEvent::class, $failure);
+            $this->assertGreaterThan($signalTimeout->sequence, $failure->sequence);
+            $this->assertSame('signal_timeout', $signalTimeout->payload['timer_kind']);
+            $this->assertSame(
+                [2, 3, 4, 5, 5, 6],
+                $events->filter(static fn (WorkflowHistoryEvent $event): bool =>
+                    ($event->payload['parallel_group_cancellation']['failure_event_sequence'] ?? null)
+                        === $failure->sequence)->pluck('payload.sequence')
+                    ->all(),
+            );
+
+            $this->runReadyTaskForRun($runId, TaskType::Workflow);
+            $this->assertNotNull($workflow->caughtFailure());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testCancelRemainingUsesAChildFailureAndPreservesAnExistingChildCancellationRoot(): void
+    {
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestParallelCancelRemainingWorkflow::class, 'parallel-cancel-child-failure');
+        $workflow->start(true);
+        $runId = $workflow->runId();
+        $this->assertNotNull($runId);
+        $this->runReadyTaskForRun($runId, TaskType::Workflow);
+        $links = WorkflowLink::query()->where('parent_workflow_run_id', $runId)->get()->keyBy('sequence');
+        $failingChild = $links->get(1)
+->child_workflow_run_id;
+        $otherChild = $links->get(6)
+->child_workflow_run_id;
+        $existing = WorkflowStub::loadRun($otherChild)->attemptRequestCancellation('independent cancellation');
+        $this->assertTrue($existing->accepted());
+
+        $expectRetry = DB::connection()->getDriverName() !== 'sqlite';
+        $writes = 0;
+        Event::listen('eloquent.creating: ' . WorkflowHistoryEvent::class, static function (
+            WorkflowHistoryEvent $event,
+        ) use ($runId, $expectRetry, &$writes): void {
+            if ($event->workflow_run_id === $runId && $event->event_type === HistoryEventType::TimerCancelled
+                && ($event->payload['sequence'] ?? null) === 4
+                && isset($event->payload['parallel_group_cancellation']) && ++$writes === 1 && $expectRetry) {
+                throw new \PDOException('deadlock detected while recording sibling cancellation', 40001);
+            }
+        });
+
+        $this->runReadyTaskForRun($failingChild, TaskType::Workflow);
+        $this->runReadyTaskForRun($failingChild, TaskType::Activity);
+        $this->runReadyTaskForRun($failingChild, TaskType::Workflow);
+        $this->assertSame($expectRetry ? 2 : 1, $writes);
+
+        $history = WorkflowHistoryEvent::query()->where('workflow_run_id', $runId)->orderBy('sequence')->get();
+        $failed = $history->firstWhere('event_type', HistoryEventType::ChildRunFailed);
+        $this->assertInstanceOf(WorkflowHistoryEvent::class, $failed);
+        $request = $history->firstWhere('event_type', HistoryEventType::ChildCancellationRequested);
+        $this->assertInstanceOf(WorkflowHistoryEvent::class, $request);
+        $this->assertSame('rejected', $request->payload['request_outcome']);
+        $this->assertSame('cancellation_root_conflict', $request->payload['rejection_reason']);
+        $this->assertSame(
+            $failed->sequence,
+            $request->payload['parallel_group_cancellation']['failure_event_sequence']
+        );
+        $stored = WorkflowRun::query()->findOrFail($otherChild);
+        $this->assertSame($existing->cancellationContext()?->requestId, $stored->cancellation_request_command_id);
+        $this->assertSame(1, WorkflowTask::query()->where('workflow_run_id', $runId)
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->count());
+    }
+
+    public function testCancelRemainingSerializesWithAnInFlightActivityOutcome(): void
+    {
+        if (DB::connection()->getDriverName() !== 'pgsql' || ! function_exists('pcntl_fork')
+            || ! function_exists('posix_kill')) {
+            $this->markTestSkipped('PostgreSQL and process control are required for the activity lock race.');
+        }
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestParallelCancelRemainingWorkflow::class, 'parallel-cancel-lock-race');
+        $workflow->start();
+        $runId = $workflow->runId();
+        $this->assertNotNull($runId);
+        $this->runReadyTaskForRun($runId, TaskType::Workflow);
+        $tasks = WorkflowTask::query()->where('workflow_run_id', $runId)
+            ->where('task_type', TaskType::Activity->value)->get();
+        $failureExecution = ActivityExecution::query()->where('workflow_run_id', $runId)->where(
+            'sequence',
+            1
+        )->firstOrFail();
+        $siblingExecution = ActivityExecution::query()->where('workflow_run_id', $runId)->where(
+            'sequence',
+            2
+        )->firstOrFail();
+        $failureTask = $tasks->firstWhere('payload.activity_execution_id', $failureExecution->id);
+        $siblingTask = $tasks->firstWhere('payload.activity_execution_id', $siblingExecution->id);
+        $this->assertInstanceOf(WorkflowTask::class, $failureTask);
+        $this->assertInstanceOf(WorkflowTask::class, $siblingTask);
+        [$failure] = ActivityTaskClaimer::claim($failureTask->id);
+        [$sibling] = ActivityTaskClaimer::claim($siblingTask->id);
+        $this->assertNotNull($failure);
+        $this->assertNotNull($sibling);
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $this->assertIsArray($sockets);
+        DB::purge();
+        $pid = pcntl_fork();
+        $this->assertNotSame(-1, $pid);
+
+        if ($pid === 0) {
+            fclose($sockets[0]);
+            stream_set_timeout($sockets[1], 10);
+            try {
+                if (fgets($sockets[1]) !== "record\n") {
+                    exit(2);
+                }
+                DB::statement("SET lock_timeout = '8s'");
+                DB::listen(static function (QueryExecuted $query) use ($sockets, $siblingExecution): void {
+                    $table = $query->connection->getQueryGrammar()
+                        ->wrapTable($siblingExecution->getTable());
+                    if (str_contains($query->sql, $table)
+                        && str_contains($query->sql, 'for update') && in_array(
+                            $siblingExecution->id,
+                            $query->bindings,
+                            true
+                        )) {
+                        fwrite($sockets[1], "execution-lock\n");
+                    }
+                });
+                $result = ActivityOutcomeRecorder::record(
+                    $sibling->task->id,
+                    $sibling->attempt->id,
+                    1,
+                    'sibling result',
+                    null,
+                    1,
+                    0
+                );
+                fwrite($sockets[1], ($result['recorded'] ? 'recorded' : $result['reason']) . "\n");
+                exit(0);
+            } catch (\Throwable $error) {
+                fwrite($sockets[1], 'error ' . $error->getMessage() . "\n");
+                exit(1);
+            }
+        }
+
+        fclose($sockets[1]);
+        stream_set_timeout($sockets[0], 10);
+        $waited = false;
+        try {
+            DB::statement("SET lock_timeout = '8s'");
+            $failureWrites = 0;
+            Event::listen('eloquent.creating: ' . WorkflowHistoryEvent::class, function (
+                WorkflowHistoryEvent $event,
+            ) use ($runId, $sockets, &$failureWrites): void {
+                if ($event->workflow_run_id === $runId && $event->event_type === HistoryEventType::ActivityFailed
+                    && ++$failureWrites === 1) {
+                    fwrite($sockets[0], "record\n");
+                    // The failure owns the run lock. The other outcome now owns the sibling execution lock.
+                    $this->assertSame("execution-lock\n", fgets($sockets[0]));
+                }
+            });
+            $result = ActivityOutcomeRecorder::record(
+                $failure->task->id,
+                $failure->attempt->id,
+                1,
+                null,
+                new \RuntimeException('parallel failure'),
+                1,
+                0,
+            );
+            $this->assertTrue($result['recorded']);
+            $executionLocks = 1;
+            $response = fgets($sockets[0]);
+            while ($response === "execution-lock\n") {
+                ++$executionLocks;
+                $response = fgets($sockets[0]);
+            }
+            // PostgreSQL can choose either victim again if both transactions retry.
+            $this->assertGreaterThanOrEqual(3, $failureWrites + $executionLocks);
+            $this->assertLessThanOrEqual(6, $failureWrites + $executionLocks);
+            $this->assertContains($response, ["recorded\n", "stale_attempt\n"]);
+            $this->assertSame($pid, pcntl_waitpid($pid, $status));
+            $waited = true;
+            $this->assertSame(0, pcntl_wexitstatus($status));
+        } finally {
+            fclose($sockets[0]);
+            if (! $waited) {
+                posix_kill($pid, SIGKILL);
+                pcntl_waitpid($pid, $status);
+            }
+        }
+
+        $history = WorkflowHistoryEvent::query()->where('workflow_run_id', $runId)->get();
+        $this->assertSame(1, $history->where('event_type', HistoryEventType::ActivityFailed)->count());
+        $this->assertSame(1, $history->filter(static fn (WorkflowHistoryEvent $event): bool =>
+            ($event->payload['sequence'] ?? null) === 2
+            && in_array(
+                $event->event_type,
+                [HistoryEventType::ActivityCompleted, HistoryEventType::ActivityCancelled],
+                true
+            ))->count());
+        $this->assertSame(1, WorkflowTask::query()->where('workflow_run_id', $runId)
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->count());
     }
 
     public function testAsyncHelperRunsStraightLineClosureAsDurableChildWorkflow(): void

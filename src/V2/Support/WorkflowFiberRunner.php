@@ -464,6 +464,7 @@ final class WorkflowFiberRunner
                 $failures = [];
                 $pending = false;
                 $latest = null;
+                $settle = $current->failurePolicy === AllCall::SETTLE;
 
                 foreach ($leafDescriptors as $descriptor) {
                     $call = $descriptor['call'];
@@ -518,7 +519,7 @@ final class WorkflowFiberRunner
                     return WorkflowStep::waiting($current)
                         ->withPrependedCommands($immediateCommands);
                 }
-                $failure = $this->durableGroupFailureResolution($current, $baseSequence, $groupSize);
+                $failure = $settle ? null : $this->durableGroupFailureResolution($current, $baseSequence, $groupSize);
 
                 if ($failure !== null) {
                     $this->sequence += $groupSize;
@@ -527,16 +528,27 @@ final class WorkflowFiberRunner
                     continue;
                 }
 
-                if ($pending || $failures !== []) {
+                if ($pending || (! $settle && $failures !== [])) {
                     $this->waitingForHistory = true;
 
                     return WorkflowStep::waiting($current)
                         ->withPrependedCommands($immediateCommands);
                 }
 
-                ksort($results);
+                if ($settle) {
+                    $settlement = ParallelChildGroup::settlementEvent($this->workflow->run, $baseSequence, $groupSize);
+                    if (! $settlement instanceof WorkflowHistoryEvent) {
+                        throw new HistoryEventShapeMismatchException(
+                            $baseSequence,
+                            'a committed parallel group settlement',
+                            [],
+                        );
+                    }
+                    $latest = $settlement->recorded_at;
+                }
+
                 $this->sequence += $groupSize;
-                $this->sendToWorkflow($current->nestedResults(array_values($results)), $latest);
+                $this->sendToWorkflow($current->resolvedResults($results, $failures), $latest);
 
                 continue;
             }
@@ -1080,11 +1092,19 @@ final class WorkflowFiberRunner
 
             $resolution = $this->durableLeafResolution($descriptor['call'], $sequence, $identity);
             if ($resolution['failure'] instanceof Throwable) {
+                $recordedAt = $resolution['recorded_at'];
+                if ($call->failurePolicy !== null) {
+                    $eventTime = $event->recorded_at;
+                    $recordedAt = $eventTime === null ? null : CarbonImmutable::createFromTimestampMs(
+                        $eventTime->getTimestampMs()
+                    );
+                }
+
                 return [
                     'resolved' => true,
                     'value' => null,
                     'failure' => $resolution['failure'],
-                    'recorded_at' => $resolution['recorded_at'],
+                    'recorded_at' => $recordedAt,
                 ];
             }
 
@@ -1698,7 +1718,7 @@ final class WorkflowFiberRunner
     {
         $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
         $sequence = self::eventSequence($event, $payload);
-        if (($payload['parallel_group_policy'] ?? null) === AllCall::PROPAGATE) {
+        if (AllCall::supportsFailurePolicy($payload['parallel_group_policy'] ?? null)) {
             // Explicit groups compare the history ordinal. The payload sequence
             // still identifies the authored operation.
             $ordinal = self::intValue($event['sequence'] ?? null);

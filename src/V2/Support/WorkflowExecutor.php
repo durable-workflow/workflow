@@ -2360,7 +2360,7 @@ final class WorkflowExecutor
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
-        $group = new WorkflowParallelDispatch($sequence, $current->failurePolicy === AllCall::PROPAGATE);
+        $group = new WorkflowParallelDispatch($sequence, $current->failurePolicy !== null);
         $group->conditionInputOrder = $conditionInputOrder;
         $this->groupParentRows = [
             'run' => $run->id,
@@ -2616,16 +2616,28 @@ final class WorkflowExecutor
             if ($selection instanceof WorkflowHistoryEvent) {
                 return $this->resumeParallelSelection($run, $task, $frame, $groupSize, $group, $selection);
             }
-        } elseif ($group->failure !== null) {
+        } elseif ($group->failure !== null && $current->failurePolicy !== AllCall::SETTLE) {
             return $this->resumeParallelFailure($run, $task, $frame, $groupSize, $group);
         }
         if (! $group->pending) {
-            ksort($group->results);
             try {
+                $time = $group->successTime;
+                if ($current->failurePolicy === AllCall::SETTLE) {
+                    $settlement = ParallelChildGroup::settlementEvent($run, $sequence, $groupSize);
+                    if (! $settlement instanceof WorkflowHistoryEvent) {
+                        throw new HistoryEventShapeMismatchException(
+                            $sequence,
+                            'a committed parallel group settlement',
+                            []
+                        );
+                    }
+
+                    $time = $settlement->recorded_at;
+                }
                 $this->syncWorkflowCursor($workflow, $sequence + $groupSize);
                 $current = $workflowExecution->send(
-                    $current->nestedResults(array_values($group->results)),
-                    $group->successTime
+                    $current->resolvedResults($group->results, $group->failures),
+                    $time
                 );
             } catch (Throwable $throwable) {
                 $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
@@ -2760,7 +2772,7 @@ final class WorkflowExecutor
                 );
                 return true;
             }
-            if ($group->propagate && ClosingRunOpenWork::settledAtClose($activityCompletion)) {
+            if ($group->usesRecordedOutcomes && ClosingRunOpenWork::settledAtClose($activityCompletion)) {
                 $group->pending = true;
                 return true;
             }
@@ -2769,7 +2781,7 @@ final class WorkflowExecutor
                 $offset,
                 $this->activityException($activityCompletion, null, $run),
                 $activityCompletion,
-                $group->propagate,
+                $group->usesRecordedOutcomes,
                 is_string(
                     $activityCompletion->payload['failure_id'] ?? null
                 ) ? $activityCompletion->payload['failure_id'] : null,
@@ -2818,7 +2830,7 @@ final class WorkflowExecutor
             );
             return true;
         }
-        if ($group->propagate) {
+        if ($group->usesRecordedOutcomes) {
             $group->pending = true;
             return true;
         }
@@ -3015,7 +3027,9 @@ final class WorkflowExecutor
                 $itemSequence,
                 $waitId,
                 $call,
-                false
+                false,
+                ($descriptor['group_path'][0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING
+                    ? $parallelMetadata : [],
             );
         }
         $group->pending = true;
@@ -3139,7 +3153,9 @@ final class WorkflowExecutor
                     $itemSequence,
                     $signalWaitId,
                     $call,
-                    false
+                    false,
+                    ($descriptor['group_path'][0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING
+                        ? $parallelMetadata : [],
                 );
             }
         }
@@ -3226,7 +3242,7 @@ final class WorkflowExecutor
             );
             return true;
         }
-        if ($group->propagate) {
+        if ($group->usesRecordedOutcomes) {
             $group->pending = true;
             return true;
         }
@@ -3254,7 +3270,7 @@ final class WorkflowExecutor
             );
             return true;
         }
-        if ($group->propagate && ClosingRunOpenWork::settledAtClose($resolutionEvent)) {
+        if ($group->usesRecordedOutcomes && ClosingRunOpenWork::settledAtClose($resolutionEvent)) {
             $group->pending = true;
             return true;
         }
@@ -3263,7 +3279,7 @@ final class WorkflowExecutor
             $offset,
             ChildRunHistory::exceptionForResolution($resolutionEvent, $childRun),
             $resolutionEvent,
-            $group->propagate,
+            $group->usesRecordedOutcomes,
             is_string($resolutionEvent->payload['failure_id'] ?? null) ? $resolutionEvent->payload['failure_id'] : null,
             $this->childFailureHandledPayload($resolutionEvent),
         );
@@ -3483,6 +3499,7 @@ final class WorkflowExecutor
         string $waitId,
         AwaitWithTimeoutCall $awaitWithTimeout,
         bool $parkRun = true,
+        array $parallelMetadata = [],
     ): WorkflowTask {
         $fireAt = now()
             ->addSeconds($awaitWithTimeout->seconds);
@@ -3505,6 +3522,7 @@ final class WorkflowExecutor
             'condition_wait_id' => $waitId,
             'condition_key' => $awaitWithTimeout->conditionKey,
             'condition_definition_fingerprint' => $awaitWithTimeout->conditionDefinitionFingerprint,
+            ...$parallelMetadata,
         ], $task);
 
         /** @var WorkflowTask $timerTask */
@@ -3519,6 +3537,7 @@ final class WorkflowExecutor
                 'condition_wait_id' => $waitId,
                 'condition_key' => $awaitWithTimeout->conditionKey,
                 'condition_definition_fingerprint' => $awaitWithTimeout->conditionDefinitionFingerprint,
+                ...$parallelMetadata,
             ], static fn (mixed $value): bool => $value !== null),
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -3539,6 +3558,7 @@ final class WorkflowExecutor
         string $waitId,
         SignalCall $signalCall,
         bool $parkRun = true,
+        array $parallelMetadata = [],
     ): WorkflowTask {
         $timeoutSeconds = $signalCall->timeoutSeconds ?? 0;
         $fireAt = now()
@@ -3561,6 +3581,7 @@ final class WorkflowExecutor
             'timer_kind' => 'signal_timeout',
             'signal_wait_id' => $waitId,
             'signal_name' => $signalCall->name,
+            ...$parallelMetadata,
         ], $task);
 
         /** @var WorkflowTask $timerTask */
@@ -3574,6 +3595,7 @@ final class WorkflowExecutor
                 'timer_id' => $timer->id,
                 'signal_wait_id' => $waitId,
                 'signal_name' => $signalCall->name,
+                ...$parallelMetadata,
             ],
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -4384,7 +4406,7 @@ final class WorkflowExecutor
                 ?? $childRun->outputPayloadCodec()
             : null;
 
-        return WorkflowHistoryEvent::record($run, $eventType, array_filter([
+        $resolution = WorkflowHistoryEvent::record($run, $eventType, array_filter([
             'sequence' => $sequence,
             'workflow_link_id' => $link?->id,
             'child_call_id' => ChildRunHistory::childCallIdForSequence($run, $sequence),
@@ -4423,6 +4445,9 @@ final class WorkflowExecutor
                 : null,
             ...($parallelMetadata ?? []),
         ], static fn ($value): bool => $value !== null), $task);
+        ParallelGroupCancellation::recordBeforeWake($run, $resolution);
+
+        return $resolution;
     }
 
     private function waitForNextResumeSource(
@@ -6593,6 +6618,10 @@ final class WorkflowExecutor
             return ParallelChildGroup::selectionResolution($run, $groupId);
         }
 
+        if ($group->failurePolicy === AllCall::SETTLE) {
+            return ParallelChildGroup::settlementEvent($run, $baseSequence, count($leafDescriptors));
+        }
+
         $latest = null;
         $earliestFailure = null;
         $allResolved = true;
@@ -6603,7 +6632,7 @@ final class WorkflowExecutor
             $event = $this->waitResolutionEvent($run, $call, $itemSequence);
 
             if (! $event instanceof WorkflowHistoryEvent
-                || ($group->failurePolicy === AllCall::PROPAGATE && ClosingRunOpenWork::settledAtClose($event))) {
+                || ($group->failurePolicy !== null && ClosingRunOpenWork::settledAtClose($event))) {
                 $allResolved = false;
 
                 continue;

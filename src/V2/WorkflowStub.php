@@ -79,6 +79,7 @@ use Workflow\V2\Support\LifecycleEventDispatcher;
 use Workflow\V2\Support\MemoUpsertService;
 use Workflow\V2\Support\NamespaceScope;
 use Workflow\V2\Support\ParallelChildGroup;
+use Workflow\V2\Support\ParallelGroupCancellation;
 use Workflow\V2\Support\ParentCloseCancellation;
 use Workflow\V2\Support\ParentClosePolicyEnforcer;
 use Workflow\V2\Support\PendingMessageTask;
@@ -1668,6 +1669,20 @@ final class WorkflowStub
         ]);
     }
 
+    /**
+     * @internal Read the first failure and child opening from the locked parent history.
+     */
+    public function attemptRequestCancellationFromParallelGroup(
+        string $parentWorkflowRunId,
+        string $failureHistoryEventId,
+        string $openingHistoryEventId,
+    ): CommandResult {
+        return $this->recordCancellationRequest(null, 600, $parentWorkflowRunId, parallelGroupTarget: [
+            'failure_history_event_id' => $failureHistoryEventId,
+            'opening_history_event_id' => $openingHistoryEventId,
+        ]);
+    }
+
     public function terminate(?string $reason = null): CommandResult
     {
         $result = $this->attemptTerminate($reason);
@@ -2433,6 +2448,7 @@ final class WorkflowStub
 
     /**
      * @param array{scope_id: string, preparation_history_event_id: string, child_call_id: string}|null $scopeTarget
+     * @param array{failure_history_event_id: string, opening_history_event_id: string}|null $parallelGroupTarget
      */
     private function recordCancellationRequest(
         ?string $reason,
@@ -2440,6 +2456,7 @@ final class WorkflowStub
         ?string $parentWorkflowRunId = null,
         ?array $scopeTarget = null,
         ?string $serviceCallId = null,
+        ?array $parallelGroupTarget = null,
     ): CommandResult {
         if ($cleanupTimeoutSeconds < 1 || $cleanupTimeoutSeconds > 3600) {
             throw new LogicException('Cancellation cleanup timeout must be between 1 and 3600 seconds.');
@@ -2459,6 +2476,7 @@ final class WorkflowStub
             $parentWorkflowRunId,
             $scopeTarget,
             $serviceCallId,
+            $parallelGroupTarget,
             $incomingContext
         ): void {
             $command = null;
@@ -2466,6 +2484,10 @@ final class WorkflowStub
             // Scoped actors hold the parent prefix before touching a child instance.
             /** @var WorkflowRun|null $scopeParent */
             $scopeParent = $scopeTarget === null ? null : self::runQuery()->lockForUpdate()->findOrFail(
+                $parentWorkflowRunId
+            );
+            /** @var WorkflowRun|null $parallelParent */
+            $parallelParent = $parallelGroupTarget === null ? null : self::runQuery()->lockForUpdate()->findOrFail(
                 $parentWorkflowRunId
             );
             /** @var WorkflowInstance $instance */
@@ -2552,6 +2574,23 @@ final class WorkflowStub
                 }
                 $scopeOrigin = $scopePreparation->context;
                 $parentContext = $scopeOrigin->rootContext;
+            } elseif ($parallelParent instanceof WorkflowRun && $parallelGroupTarget !== null) {
+                $parentContext = ParallelGroupCancellation::childOrigin(
+                    $parallelParent,
+                    $run,
+                    $parallelGroupTarget['failure_history_event_id'],
+                    $parallelGroupTarget['opening_history_event_id'],
+                );
+                if ($parentContext === null) {
+                    $command = $this->rejectCommand(
+                        $instance,
+                        $run,
+                        CommandType::RequestCancellation,
+                        'cancellation_parallel_group_target_mismatch',
+                        $this->commandTargetScope(),
+                    );
+                    return;
+                }
             } elseif ($serviceCallId !== null) {
                 try {
                     $parentContext = ServiceCallCancellationOrigin::forTarget($serviceCallId, $run);

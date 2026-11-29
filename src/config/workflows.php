@@ -74,6 +74,10 @@ return [
         // isolate multi-namespace deployments.
         'namespace' => Env::dw('DW_V2_NAMESPACE', 'WORKFLOW_V2_NAMESPACE', null),
 
+        // Search attribute types used by embedded visibility queries, keyed
+        // by namespace, for example ['default' => ['OrderTotal' => 'double']].
+        'visibility_search_attribute_types' => [],
+
         // The namespaces this application's embedded workers repair,
         // redispatch, time out and execute. Apps that share one database
         // can share connection and queue names; this allowlist keeps each

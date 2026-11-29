@@ -154,20 +154,16 @@ jobs:
         uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5  # clean-trust
         with:
           clients: pip,python,composer,curl,git
-      - name: Disable APT download retries (CVE-2026-109518)
-        run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-      - name: Require fixed APT before setting up PHP
-        uses: durable-workflow/.github/.github/actions/require-fixed-apt@18783be6bef737cc778e4c7282a8797e39daa61a  # fixed-apt
-      - name: Install the approved hosted PHP profile
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # v2.40.0
-        with:
-          php-version: '8.3'
-          ini-file: production
-          tools: composer:2.10.3,phpunit:11.5.57
-          coverage: none
-      - name: Record PHP and package tool identity before product commands
+      - name: Use the pinned release PHP runtime
+        run: bash scripts/ci/release-php-container.sh setup
+      - name: Record the runtime before product commands
         id: php_identity
-        run: /usr/bin/python3 -I -S -B .qualification-control/scripts/hosted_php_identity.py
+        run: |
+          set -euo pipefail
+          receipt="$(bash scripts/ci/release-php-container-identity.sh)"
+          printf '%s\n' "$receipt"
+          sha256="$(printf '%s' "$receipt" | sha256sum)"
+          printf 'sha256=%s\n' "${sha256%% *}" >> "$GITHUB_OUTPUT"
       - name: Derive the published matrix from immutable product metadata
         id: laravel-matrix
         run: |
@@ -177,15 +173,13 @@ jobs:
         env:
           PACKAGIST_PACKAGE_NAME: durable-workflow/workflow
           PACKAGIST_PACKAGE_VERSION: ${{ steps.release.outputs.tag }}
-          RUNNER_TEMP: ${{ env.TMPDIR }}
-        run: scripts/ci/check-packagist-release.sh
+        run: RUNNER_TEMP="${TMPDIR:?}" scripts/ci/check-packagist-release.sh
       - name: Verify Composer trust before published product requests
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5  # clean-trust
       - name: Verify published platform contract
         env:
           WORKFLOW_PLATFORM_CONFORMANCE_VERSION: ${{ steps.release.outputs.tag }}
-          RUNNER_TEMP: ${{ env.TMPDIR }}
-        run: scripts/ci/check-platform-conformance-mirror.sh
+        run: RUNNER_TEMP="${TMPDIR:?}" scripts/ci/check-platform-conformance-mirror.sh
       - name: Revalidate PHP after product commands and clean owned state
         if: ${{ always() && steps.composer_state.outcome != 'skipped' }}
         env:
@@ -202,7 +196,7 @@ jobs:
           LD_AUDIT: ''
         run: |
           /usr/bin/python3 -I -S -B - <<'PY'
-          import json,os,pathlib,shutil,stat,subprocess,sys,tempfile
+          import hashlib,json,os,pathlib,shutil,stat,subprocess,sys,tempfile
           runner_temp=pathlib.Path(os.environ['RUNNER_TEMP'])
           composer_text=os.environ.get('COMPOSER_DIRECTORY','')
           composer_root=pathlib.Path(composer_text) if composer_text else None
@@ -224,6 +218,8 @@ jobs:
                   ('receipt','PIP_RECEIPT'),('created','PIP_CREATED'),
                   ('root_identity','PIP_ROOT_IDENTITY'),('receipt_identity','PIP_RECEIPT_IDENTITY'))}
               expected_php=os.environ.get('PHP_IDENTITY','')
+              php_state=os.environ.get('WORKFLOW_RELEASE_PHP_STATE','')
+              php_launcher=pathlib.Path.cwd()/'scripts/ci/release-php-container-identity.sh'
               product_status=os.environ['PRODUCT_STATUS']
               context={key:os.environ[key] for key in ('GITHUB_REPOSITORY','GITHUB_WORKFLOW_SHA',
                   'GITHUB_SHA','GITHUB_REF','GITHUB_EVENT_NAME','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT')}
@@ -249,9 +245,14 @@ jobs:
                   try:
                       owned_pip=qualification.pip_ownership(pip_state,runner_temp)
                       with qualification.capture_private_pip(owned_pip,runner_temp) as pip_report:
-                          command=[sys.executable,'-I','-S','-B',
-                              str(control_directory/'scripts/hosted_php_identity.py'),'--expect',expected_php]
-                          evidence['php']=json.loads(subprocess.check_output(command,env=closed,text=True,timeout=20))
+                          if not expected_php or pathlib.Path(php_state)!=composer_root/'php-runtime':
+                              raise ValueError('Pinned release PHP state was never recorded')
+                          command=['/bin/bash',str(php_launcher)]
+                          php_env=dict(closed,WORKFLOW_RELEASE_PHP_STATE=php_state)
+                          receipt=subprocess.check_output(command,env=php_env,text=True,timeout=30).rstrip('\n')
+                          if hashlib.sha256(receipt.encode()).hexdigest()!=expected_php:
+                              raise ValueError('Pinned release PHP identity changed during product commands')
+                          evidence['php']=json.loads(receipt)
                       evidence.update(outcome='pass',private_pip=pip_report)
                   except Exception as error:
                       evidence['failure_type']=type(error).__name__

@@ -1,0 +1,47 @@
+{
+  "namespace": "ops",
+  "run_defaults": {
+    "workflow_type": "orders",
+    "queue": "test",
+    "started_at": "2026-11-28 22:30:00.000000",
+    "closed_at": "2026-11-28 22:45:00.123456"
+  },
+  "definitions": {
+    "Amount": "int",
+    "Region": "keyword",
+    "Archived": "bool",
+    "Tags": "keyword_list"
+  },
+  "runs": [
+    {"id": "closed-expensive", "namespace": "ops", "status": "failed", "amount": 1800, "region": "EU", "archived": false},
+    {"id": "closed-cheap", "namespace": "ops", "status": "failed", "amount": 10, "region": "EU", "archived": false},
+    {"id": "open-order", "namespace": "ops", "status": "running", "amount": 2000, "region": "US", "archived": false, "tags": ["ready", "verified"]},
+    {"id": "missing-amount", "namespace": "ops", "status": "cancelled", "amount": null, "region": "NA", "archived": false},
+    {"id": "elsewhere", "namespace": "other", "status": "failed", "amount": 9999, "region": "EU", "archived": false}
+  ],
+  "matches": {
+    "Status = Failed AND CloseTime >= \"2026-11-28T23:45:00.123456+01:00\" AND Amount > 1000 OR Region IN (US, \"NA\") AND NOT Archived": ["closed-expensive", "missing-amount", "open-order"],
+    "StartTime >= \"2026-11-28T22:30:00Z\" AND CloseTime < \"2026-11-28T22:45:00.123457Z\" AND Status != Cancelled": ["closed-cheap", "closed-expensive"],
+    "WorkflowType = orders AND ExecutionStatus = Failed": ["closed-cheap", "closed-expensive", "missing-amount"],
+    "WorkflowId IN (\"orders-open-order\", \"orders-missing-amount\")": ["missing-amount", "open-order"],
+    "TaskQueue = test AND RunId IN (\"closed-cheap\", \"elsewhere\")": ["closed-cheap"],
+    "TaskQueue != test": [],
+    "BuildIds != candidate": [],
+    "CloseTime != \"2026-11-28T22:45:00.123455Z\"": ["closed-cheap", "closed-expensive", "missing-amount"],
+    "NOT Region IN (\"US\", \"NA\")": ["closed-cheap", "closed-expensive"],
+    "NOT Amount IN (10, 2000)": ["closed-expensive"],
+    "Tags IN (missing, ready)": ["open-order"],
+    "Tags = verified": ["open-order"],
+    "Region = EU AND Archived": [],
+    "customer-closed-expensive": ["closed-expensive"],
+    "  ": ["closed-cheap", "closed-expensive", "missing-amount", "open-order"]
+  },
+  "invalid": {
+    "PrivateOnly = EU": "Search attribute [PrivateOnly] is not defined in namespace [ops].",
+    "Amount > \"1000\"": "[Amount] must be compared with an integer literal.",
+    "CloseTime > \"tomorrow\"": "[CloseTime] must be compared with a datetime literal.",
+    "CloseTime = \"2026-02-30\"": "[CloseTime] must be compared with a datetime literal.",
+    "Status IN (Failed, Running)": "[Status] must be compared with a string literal.",
+    "NOT Tags IN (ready)": "keyword_list search attributes do not support NOT IN comparisons."
+  }
+}
