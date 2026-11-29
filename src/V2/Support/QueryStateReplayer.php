@@ -666,7 +666,7 @@ final class QueryStateReplayer
                     $this->syncWorkflowCursor($workflow, $sequence + 1);
                     $current = $resolution->event_type === HistoryEventType::ChildRunCompleted
                         ? $workflowExecution->send(
-                            ChildRunHistory::outputForResolution($resolution, $target),
+                            ChildRunHistory::outputForResolution($resolution, $target, $run),
                             RedriveReplayClock::recordedAt($resolution)
                         )
                         : $workflowExecution->throw(
@@ -693,7 +693,7 @@ final class QueryStateReplayer
                         $this->syncWorkflowCursor($workflow, $sequence + 1);
                         if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
                             $current = $workflowExecution->send(
-                                ChildRunHistory::outputForResolution($resolutionEvent, $childRun),
+                                ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run),
                                 RedriveReplayClock::recordedAt($resolutionEvent),
                             );
                         } else {
@@ -739,7 +739,7 @@ final class QueryStateReplayer
                         $this->syncWorkflowCursor($workflow, $sequence + 1);
                         if ($childStatus === RunStatus::Completed) {
                             $current = $workflowExecution->send(
-                                ChildRunHistory::outputForChildRun($childRun),
+                                ChildRunHistory::outputForChildRun($childRun, $run),
                                 $childRun->closed_at,
                             );
                         } else {
@@ -960,7 +960,11 @@ final class QueryStateReplayer
 
                         if ($resolutionEvent !== null) {
                             if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
-                                $results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun);
+                                $results[$offset] = ChildRunHistory::outputForResolution(
+                                    $resolutionEvent,
+                                    $childRun,
+                                    $run
+                                );
 
                                 continue;
                             }
@@ -1005,7 +1009,7 @@ final class QueryStateReplayer
                             );
 
                             if ($childStatus === RunStatus::Completed) {
-                                $results[$offset] = ChildRunHistory::outputForChildRun($childRun);
+                                $results[$offset] = ChildRunHistory::outputForChildRun($childRun, $run);
 
                                 continue;
                             }
@@ -1337,7 +1341,7 @@ final class QueryStateReplayer
                 return $event->event_type === HistoryEventType::ChildRunCompleted
                     ? [
                         'resolved' => true,
-                        'value' => ChildRunHistory::outputForResolution($event, $childRun),
+                        'value' => ChildRunHistory::outputForResolution($event, $childRun, $run),
                         'failure' => null,
                         'recorded_at' => $event->recorded_at,
                     ]

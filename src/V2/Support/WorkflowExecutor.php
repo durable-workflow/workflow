@@ -720,6 +720,9 @@ final class WorkflowExecutor
             && ! $current instanceof AwaitWithTimeoutCall
             && ! $current instanceof ActivityCall
             && ! $current instanceof AllCall
+            && ! ($current instanceof ChildWorkflowCall && $current->reservation === null)
+            && ! ($current instanceof StartChildWorkflowCall && $current->child->reservation === null)
+            && ! $current instanceof AwaitStartedChildWorkflowCall
             && ! $current instanceof ContinueAsNewCall
             && ! $current instanceof SignalCall
             && ! $current instanceof SideEffectCall
@@ -2135,6 +2138,9 @@ final class WorkflowExecutor
             ++$frame->sequence;
             return WorkflowTaskStep::ContinueExecution;
         } catch (Throwable $error) {
+            if ($error instanceof PayloadProtectionException && $error->isRetryable()) {
+                throw $error;
+            }
             $this->failRun($run, $task, $error, 'workflow_run', $run->id);
             return null;
         }
@@ -2200,6 +2206,9 @@ final class WorkflowExecutor
             $this->syncWorkflowCursor($frame->workflow, $sequence + 1);
             return $this->waitForNextResumeSource($run, $task);
         } catch (Throwable $error) {
+            if ($error instanceof PayloadProtectionException && $error->isRetryable()) {
+                throw $error;
+            }
             $this->failRun($run, $task, $error, 'workflow_run', $run->id);
             return null;
         }
@@ -2287,7 +2296,7 @@ final class WorkflowExecutor
             // A child call that redrive reused keeps the time it first closed.
             if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
                 $current = $workflowExecution->send(
-                    ChildRunHistory::outputForResolution($resolutionEvent, $childRun),
+                    ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run),
                     RedriveReplayClock::recordedAt($resolutionEvent)
                 );
             } else {
@@ -2305,6 +2314,9 @@ final class WorkflowExecutor
                 );
             }
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
@@ -2329,6 +2341,7 @@ final class WorkflowExecutor
             foreach ($leafDescriptors as $descriptor) {
                 $member = $descriptor['call'];
                 if (! $member instanceof ActivityCall
+                    && ! ($member instanceof ChildWorkflowCall && $member->reservation === null)
                     && ! $member instanceof SignalCall
                     && ! $member instanceof TimerCall
                     && ! $member instanceof AwaitCall
@@ -2413,11 +2426,21 @@ final class WorkflowExecutor
         // A structural limit any member would hit refuses the group before
         // its first member is written (#1232).
         try {
-            $preparedActivityInputs = $this->admitParallelGroup($run, $sequence, $dispatchDescriptors);
+            $preparedInputs = $this->admitParallelGroup($run, $sequence, $dispatchDescriptors);
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
+        $dispatchDescriptors = array_map(static function (array $descriptor) use ($sequence, $preparedInputs): array {
+            $memberSequence = $sequence + $descriptor['offset'];
+            $descriptor['prepared_activity_input'] = $preparedInputs['activities'][$memberSequence] ?? null;
+            $descriptor['prepared_child_input'] = $preparedInputs['children'][$memberSequence] ?? null;
+
+            return $descriptor;
+        }, $dispatchDescriptors);
         $group = new WorkflowParallelDispatch($sequence, $current->failurePolicy !== null);
         $group->conditionInputOrder = $conditionInputOrder;
         $this->groupParentRows = [
@@ -2458,7 +2481,6 @@ final class WorkflowExecutor
             }
 
             foreach ($dispatchDescriptors as $descriptor) {
-                $descriptor['prepared_activity_input'] = $preparedActivityInputs[$sequence + $descriptor['offset']] ?? null;
                 if (! $this->dispatchParallelMember($run, $task, $descriptor, $group)) {
                     return null;
                 }
@@ -2537,12 +2559,15 @@ final class WorkflowExecutor
      * stops at a timer the pending-timer limit may refuse, so that refusal
      * escapes the task and rolls it back, as a sequential timer's does.
      *
-     * @return array<int, array{0: list<int>, 1: string, 2: string}>
+     * @return array{activities: array<int, array{list<int>, string, string}>, children: array<int, array{string, string}>}
      */
     private function admitParallelGroup(WorkflowRun $run, int $sequence, array $descriptors): array
     {
         $recorded = [];
-        $prepared = [];
+        $prepared = [
+            'activities' => [],
+            'children' => [],
+        ];
         $protected = RunPayloadProtection::version($run) !== null;
         foreach ($run->historyEvents as $event) {
             $eventSequence = is_array($event->payload) ? ($event->payload['sequence'] ?? null) : null;
@@ -2567,7 +2592,7 @@ final class WorkflowExecutor
                 if ($isNew && ! isset($activityRows[$itemSequence])) {
                     $input = $admission->admitActivity($call);
                     if ($protected) {
-                        $prepared[$itemSequence] = $input;
+                        $prepared['activities'][$itemSequence] = $input;
                     }
                 }
             } elseif ($call instanceof TimerCall) {
@@ -2587,7 +2612,10 @@ final class WorkflowExecutor
                     return $prepared;
                 }
                 if ($isNew && ChildRunHistory::childRunForSequence($run, $itemSequence) === null) {
-                    $admission->admitChild($call);
+                    $input = $admission->admitChild($call);
+                    if ($protected) {
+                        $prepared['children'][$itemSequence] = $input;
+                    }
                 }
             }
         }
@@ -3262,7 +3290,7 @@ final class WorkflowExecutor
             }
         }
         if ($resolutionEvent !== null) {
-            return $this->resolveParallelChildFromEvent($childRun, $resolutionEvent, $offset, $group);
+            return $this->resolveParallelChildFromEvent($run, $childRun, $resolutionEvent, $offset, $group);
         }
         if (! $childRun instanceof WorkflowRun) {
             return $this->dispatchMissingParallelChild(
@@ -3294,17 +3322,18 @@ final class WorkflowExecutor
         if (! $this->ensureTypedStepHistoryRecorded($run, $task, $itemSequence, WorkflowStepHistory::CHILD_WORKFLOW)) {
             return false;
         }
-        return $this->resolveParallelChildRun($childRun, $childStatus, $offset, $group);
+        return $this->resolveParallelChildRun($run, $childRun, $childStatus, $offset, $group);
     }
 
     private function resolveParallelChildRun(
+        WorkflowRun $run,
         WorkflowRun $childRun,
         RunStatus $childStatus,
         int $offset,
         WorkflowParallelDispatch $group,
     ): bool {
         if ($childStatus === RunStatus::Completed) {
-            $group->results[$offset] = ChildRunHistory::outputForChildRun($childRun);
+            $group->results[$offset] = ChildRunHistory::outputForChildRun($childRun, $run);
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
                 $childRun->closed_at ?? $childRun->updated_at ?? $childRun->created_at
@@ -3326,13 +3355,14 @@ final class WorkflowExecutor
     }
 
     private function resolveParallelChildFromEvent(
+        WorkflowRun $run,
         ?WorkflowRun $childRun,
         WorkflowHistoryEvent $resolutionEvent,
         int $offset,
         WorkflowParallelDispatch $group,
     ): bool {
         if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
-            $group->results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun);
+            $group->results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run);
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
                 $resolutionEvent->recorded_at ?? $resolutionEvent->created_at
@@ -3380,6 +3410,7 @@ final class WorkflowExecutor
             $parallelMetadata,
             parkRun: false,
             continuesScheduling: $continuesScheduling,
+            preparedArguments: $descriptor['prepared_child_input'] ?? null,
         );
         if (! $childTask instanceof WorkflowTask) {
             return false;
@@ -3565,6 +3596,9 @@ final class WorkflowExecutor
                 $preparedArguments,
             );
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
 
             return null;
@@ -3697,7 +3731,12 @@ final class WorkflowExecutor
         bool $parkRun = true,
         bool $startMilestone = false,
         bool $continuesScheduling = false,
+        ?array $preparedArguments = null,
     ): WorkflowTask {
+        $protectionVersion = RunPayloadProtection::version($run);
+        if ($protectionVersion !== null && $childWorkflowCall->reservation !== null) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
         $reservedChild = $childWorkflowCall->reservation === null ? null
             : ChildReservationStore::lockForAdmission($run, $childWorkflowCall);
         StructuralLimits::guardPendingChildren($run);
@@ -3714,7 +3753,10 @@ final class WorkflowExecutor
         // parents working. PHP-only objects must be adapted before they
         // reach this public v2 boundary; child payloads never fall back to a
         // legacy serializer.
-        [$childCodec, $serializedChildArguments] = ParallelGroupAdmission::childArguments($run, $metadata);
+        [$childCodec, $serializedChildArguments] = $preparedArguments ?? ParallelGroupAdmission::childArguments(
+            $run,
+            $metadata
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($serializedChildArguments),
             $run,
@@ -3766,6 +3808,9 @@ final class WorkflowExecutor
             'status' => RunStatus::Pending->value,
             'compatibility' => $run->compatibility ?? WorkerCompatibility::current(),
             'payload_codec' => $childCodec,
+            ...($protectionVersion === null ? [] : [
+                'payload_protection_version' => $protectionVersion,
+            ]),
             'arguments' => $storedChildArguments,
             'connection' => ($reservedChild !== null ? $childWorkflowCall->options?->connection : null)
                 ?? RoutingResolver::workflowConnection($childWorkflowCall->workflow, $metadata),
@@ -3970,6 +4015,7 @@ final class WorkflowExecutor
         bool $parkRun = true,
         bool $startMilestone = false,
         bool $continuesScheduling = false,
+        ?array $preparedArguments = null,
     ): ?WorkflowTask {
         try {
             if ($childWorkflowCall->reservation !== null) {
@@ -3997,6 +4043,7 @@ final class WorkflowExecutor
                 $parkRun,
                 $startMilestone,
                 $continuesScheduling,
+                $preparedArguments,
             );
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
@@ -4473,6 +4520,7 @@ final class WorkflowExecutor
         int $sequence,
         WorkflowRun $childRun,
     ): WorkflowHistoryEvent {
+        ChildRunHistory::assertProtectionMatchesParent($run, $childRun);
         $link = ChildRunHistory::latestLinkForSequence($run, $sequence);
         $eventType = match (ChildRunHistory::resolvedStatus(null, $childRun)) {
             RunStatus::Completed => HistoryEventType::ChildRunCompleted,
@@ -8348,7 +8396,7 @@ final class WorkflowExecutor
                 return $event->event_type === HistoryEventType::ChildRunCompleted
                     ? [
                         'resolved' => true,
-                        'value' => ChildRunHistory::outputForResolution($event, $childRun),
+                        'value' => ChildRunHistory::outputForResolution($event, $childRun, $run),
                         'failure' => null,
                         'recorded_at' => $event->recorded_at,
                     ]

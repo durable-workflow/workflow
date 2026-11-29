@@ -11,6 +11,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
 use Tests\Fixtures\V2\TestContinueAsNewLargePayloadWorkflow;
+use Tests\Fixtures\V2\TestProtectedChildParentWorkflow;
 use Tests\Fixtures\V2\TestProtectedContinuationWorkflow;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
@@ -34,10 +35,12 @@ use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
+use Workflow\V2\Models\WorkflowChildCall;
 use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\StartOptions;
+use Workflow\V2\Support\ChildRunHistory;
 use Workflow\V2\Support\CommandIntent;
 use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\DefaultWorkflowControlPlane;
@@ -1258,6 +1261,144 @@ final class V2ProtectedPayloadTest extends TestCase
         $failure = $run->historyEvents()
             ->where('event_type', HistoryEventType::WorkflowFailed->value)->sole();
         self::assertSame('payload_size', $failure->payload['structural_limit_kind']);
+    }
+
+    #[DataProvider('storageModes')]
+    public function testProtectedChildRetriesAndParentWaitsForRetainedResultKey(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('new');
+        $stub = WorkflowStub::make(TestProtectedChildParentWorkflow::class, 'protected-child-retry', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(self::INPUT, PHP_INT_MIN);
+        $parent = $stub->run();
+        self::assertNotNull($parent);
+        $root = $parent->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+
+        $first = $parent->childLinks()
+            ->sole()
+->childRun;
+        self::assertNotNull($first);
+        self::assertSame(self::TENANT, $first->namespace);
+        self::assertSame(1, (int) $first->payload_protection_version);
+        $input = $first->arguments;
+        $this->assertProtectedBytes($input, $offload);
+        self::assertSame($input, $first->commands()->sole()->payload);
+        $admission = $first->historyEvents()
+            ->where('event_type', HistoryEventType::WorkflowStarted->value)->sole();
+        self::assertEquals(
+            ExternalPayloads::historyValue($input, 'avro', self::TENANT),
+            $admission->payload['command']['payload'],
+        );
+        $call = WorkflowChildCall::query()->where('parent_workflow_run_id', $parent->id)->sole();
+        self::assertSame($input, $call->arguments['payload']);
+        $call->forceFill([
+            'retry_policy' => [
+                'max_attempts' => 2,
+            ],
+        ])->save();
+
+        $this->installKeys('old');
+        $firstTask = $first->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($firstTask->id), 'handle']);
+        self::assertSame('failed', $first->fresh()->status->value);
+        $retry = $first->instance->runs()
+            ->where('run_number', 2)
+            ->sole();
+        self::assertSame(1, (int) $retry->payload_protection_version);
+        self::assertSame($input, $retry->arguments);
+        $retryTask = $retry->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($retryTask->id), 'handle']);
+        $result = $retry->fresh()
+->output;
+        $this->assertProtectedBytes($result, $offload);
+        $resolution = $parent->historyEvents()
+            ->where('event_type', HistoryEventType::ChildRunCompleted->value)->sole();
+        self::assertEquals(
+            ExternalPayloads::historyValue($result, 'avro', self::TENANT),
+            $resolution->payload['output'],
+        );
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $this->installKeys('new', retainOld: false);
+        $resume = $parent->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        self::assertSame(TaskStatus::Ready, $resume->fresh()->status);
+        self::assertSame('payload_key_unavailable', $resume->fresh()->last_error);
+        self::assertNull($parent->fresh()->output);
+
+        $this->installKeys('new');
+        $this->travel(61)
+            ->seconds();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        $expected = [self::INPUT, PHP_INT_MIN, AvroBinaryValue::fromBytes("\x00\xff"), null];
+        self::assertEquals($expected, $stub->refresh()->output());
+        self::assertEquals($expected, $stub->query('result'));
+
+        // The retained parent result has enough authority for cold replay without the child row.
+        $snapshot = $resolution->replicate();
+        $payload = $snapshot->payload;
+        unset($payload['child_workflow_run_id']);
+        $snapshot->payload = $payload;
+        self::assertEquals($expected, ChildRunHistory::outputForResolution($snapshot, parentRun: $parent));
+        $payload['output'] = Avro::serialize($expected);
+        $snapshot->payload = $payload;
+        $this->expectException(PayloadProtectionException::class);
+        $this->expectExceptionMessage('payload_protection_required');
+        ChildRunHistory::outputForResolution($snapshot, parentRun: $parent);
+    }
+
+    #[DataProvider('protectedChildModes')]
+    public function testProtectedChildStartHandlesAndParallelChildren(string $mode, bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedChildParentWorkflow::class, 'protected-child-' . $mode, self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(self::INPUT, PHP_INT_MIN, $mode);
+        $parent = $stub->run();
+        self::assertNotNull($parent);
+        $root = $parent->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+        $children = $parent->childLinks()
+            ->with('childRun')
+            ->orderBy('sequence')
+            ->get();
+        self::assertCount($mode === 'parallel' ? 2 : 1, $children);
+        foreach ($children as $link) {
+            self::assertSame(1, (int) $link->childRun->payload_protection_version);
+            $task = $link->childRun->tasks()
+                ->where('task_type', TaskType::Workflow->value)->sole();
+            $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        }
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $resume = $parent->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        $expected = [self::INPUT, PHP_INT_MIN, AvroBinaryValue::fromBytes("\x00\xff"), null];
+        if ($mode === 'parallel') {
+            $second = $expected;
+            $second[0] .= ' 2';
+            $expected = [$expected, $second];
+        }
+        self::assertEquals($expected, $stub->refresh()->output());
+        self::assertEquals($expected, $stub->query('result'));
+    }
+
+    public static function protectedChildModes(): iterable
+    {
+        yield 'start handle' => ['start', false];
+        yield 'parallel offload' => ['parallel', true];
     }
 
     public static function storageModes(): iterable

@@ -42,6 +42,7 @@ final class ChildRetryStart
         if (ChildRunHistory::resolvedStatus(null, $failedChildRun) !== RunStatus::Failed) {
             return null;
         }
+        ChildRunHistory::assertProtectionMatchesParent($parentRun, $failedChildRun);
 
         $parentRun->loadMissing(
             ['historyEvents', 'childLinks.childRun.instance.currentRun', 'childLinks.childRun.failures']
@@ -143,6 +144,9 @@ final class ChildRetryStart
             'status' => RunStatus::Pending->value,
             'compatibility' => $failedChildRun->compatibility ?? WorkerCompatibility::current(),
             'payload_codec' => $failedChildRun->payload_codec ?? CodecRegistry::defaultCodec(),
+            ...(($version = RunPayloadProtection::version($failedChildRun)) === null ? [] : [
+                'payload_protection_version' => $version,
+            ]),
             'arguments' => $failedChildRun->arguments,
             'run_timeout_seconds' => $runTimeoutSeconds,
             'execution_deadline_at' => $executionDeadlineAt,

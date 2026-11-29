@@ -8,6 +8,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use RuntimeException;
 use Throwable;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Enums\ChildCallStatus;
 use Workflow\V2\Enums\HistoryEventType;
@@ -656,15 +657,20 @@ final class ChildRunHistory
     public static function outputForResolution(
         WorkflowHistoryEvent $resolutionEvent,
         ?WorkflowRun $childRun = null,
+        ?WorkflowRun $parentRun = null,
     ): mixed {
+        $parentRun ??= $resolutionEvent->run;
         $relatedId = self::stringValue($resolutionEvent->payload['child_workflow_run_id'] ?? null);
         if ($childRun === null && $relatedId !== null) {
-            $childRun = self::loadRun($relatedId, $resolutionEvent->run);
+            $childRun = self::loadRun($relatedId, $parentRun);
         }
         ExecutionTracing::linkChildOutcome($resolutionEvent, $childRun);
         $payload = $resolutionEvent->payload['output'] ?? null;
 
-        if ($payload === null && $childRun !== null) {
+        if ($payload === null && $childRun !== null
+            && RunPayloadProtection::version($parentRun) === null && RunPayloadProtection::version(
+                $childRun
+            ) === null) {
             $payload = self::outputPayloadForChildRun($childRun);
         }
 
@@ -672,10 +678,11 @@ final class ChildRunHistory
             $payload,
             $childRun,
             self::stringValue($resolutionEvent->payload['payload_codec'] ?? null),
+            $parentRun,
         );
     }
 
-    public static function outputForChildRun(?WorkflowRun $childRun): mixed
+    public static function outputForChildRun(?WorkflowRun $childRun, ?WorkflowRun $parentRun = null): mixed
     {
         $terminalEvent = self::terminalEventForRun($childRun);
 
@@ -683,7 +690,23 @@ final class ChildRunHistory
             self::outputPayloadForChildRun($childRun),
             $childRun,
             self::stringValue($terminalEvent?->payload['payload_codec'] ?? null),
+            $parentRun,
         );
+    }
+
+    /**
+     * @internal The child inherits the parent's protected namespace and wire version.
+     */
+    public static function assertProtectionMatchesParent(WorkflowRun $parentRun, WorkflowRun $childRun): void
+    {
+        $parentVersion = RunPayloadProtection::version($parentRun);
+        $childVersion = RunPayloadProtection::version($childRun);
+        if ($parentVersion === null && $childVersion === null) {
+            return;
+        }
+        if ($parentVersion !== $childVersion || $parentRun->namespace !== $childRun->namespace) {
+            throw new PayloadProtectionException('payload_protection_required');
+        }
     }
 
     public static function exceptionForResolution(
@@ -930,7 +953,28 @@ final class ChildRunHistory
         mixed $payload,
         ?WorkflowRun $childRun,
         ?string $payloadCodec = null,
+        ?WorkflowRun $parentRun = null,
     ): mixed {
+        if ($parentRun !== null && $childRun !== null) {
+            self::assertProtectionMatchesParent($parentRun, $childRun);
+        }
+        $version = RunPayloadProtection::version($childRun) ?? RunPayloadProtection::version($parentRun);
+        if ($version !== null) {
+            $namespace = $childRun?->namespace ?? $parentRun?->namespace;
+            $codec = $childRun?->payload_codec ?? $parentRun?->payload_codec ?? 'avro';
+            if ($payloadCodec !== null && $payloadCodec !== $codec) {
+                throw new PayloadProtectionException('payload_envelope_unsupported');
+            }
+
+            return RunPayloadProtection::open(
+                $version,
+                $namespace,
+                $codec,
+                'workflow_result',
+                ExternalPayloads::payloadBlob($payload, $codec, $namespace)
+                    ?? throw new PayloadProtectionException('payload_protection_required'),
+            );
+        }
         if ($payload === null) {
             return null;
         }

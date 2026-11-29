@@ -76,8 +76,10 @@ final class ParallelGroupAdmission
     /**
      * The checks scheduling a child without a reservation runs before its
      * first write.
+     *
+     * @return array{0: string, 1: string}
      */
-    public function admitChild(ChildWorkflowCall $call): void
+    public function admitChild(ChildWorkflowCall $call): array
     {
         $limit = StructuralLimits::pendingChildLimit();
         if ($limit > 0) {
@@ -90,8 +92,10 @@ final class ParallelGroupAdmission
         TypeRegistry::for($call->workflow);
         RunCommandContract::snapshot($call->workflow);
 
-        [, $serialized] = self::childArguments($this->run, $metadata);
-        $this->admitPayload($serialized);
+        $prepared = self::childArguments($this->run, $metadata);
+        $this->admitPayload($prepared[1]);
+
+        return $prepared;
     }
 
     /**
@@ -153,7 +157,19 @@ final class ParallelGroupAdmission
             : CodecRegistry::defaultCodec();
         $codec = Serializer::chooseCodecForData($preferredCodec, $metadata->arguments);
 
-        return [$codec, Serializer::serializeWithCodec($codec, $metadata->arguments)];
+        $version = RunPayloadProtection::version($run);
+        $serialized = RunPayloadProtection::seal(
+            $version,
+            $run->namespace,
+            $codec,
+            'workflow_input',
+            $metadata->arguments
+        );
+        if ($version !== null) {
+            StructuralLimits::guardPayloadSize($serialized);
+        }
+
+        return [$codec, $serialized];
     }
 
     /**
