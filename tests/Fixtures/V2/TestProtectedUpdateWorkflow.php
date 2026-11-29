@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Fixtures\V2;
 
 use RuntimeException;
+use Workflow\QueryMethod;
 use Workflow\Serializers\AvroBinaryValue;
 use Workflow\UpdateMethod;
 use Workflow\UpdateValidator;
@@ -29,6 +30,12 @@ final class TestProtectedUpdateWorkflow extends Workflow
         signal('finish');
 
         return $this->messages;
+    }
+
+    #[QueryMethod]
+    public function preview(array $context): array
+    {
+        return [$this->ready, $this->messages, $context];
     }
 
     #[UpdateValidator('record')]

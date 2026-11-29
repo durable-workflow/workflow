@@ -34,10 +34,12 @@ use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CommandIntent;
+use Workflow\V2\Support\DefaultWorkflowControlPlane;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\ExternalPayloadStorage;
 use Workflow\V2\Support\LocalFilesystemExternalPayloadStorage;
 use Workflow\V2\Support\WorkflowContinuationCache;
+use Workflow\V2\Webhooks;
 use Workflow\V2\WorkflowStub;
 
 #[RequiresPhpExtension('sodium')]
@@ -775,7 +777,8 @@ final class V2ProtectedPayloadTest extends TestCase
         self::assertNull($outcome->resultEnvelope());
         self::assertSame(
             0,
-            $run->historyEvents()->where('event_type', HistoryEventType::UpdateApplied->value)->count()
+            $run->historyEvents()
+                ->where('event_type', HistoryEventType::UpdateApplied->value)->count()
         );
 
         $stub->signal('finish');
@@ -783,6 +786,91 @@ final class V2ProtectedPayloadTest extends TestCase
             ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
         $this->app->call([new RunWorkflowTask($finish->id), 'handle']);
         self::assertSame([], $stub->refresh()->output());
+    }
+
+    #[DataProvider('storageModes')]
+    public function testProtectedQueryReplaysInProcessAndRefusesPlaintextTransports(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedUpdateWorkflow::class, 'protected-query', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start();
+        $run = $stub->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+
+        self::assertTrue($stub->submitUpdateWithArguments('record', [self::INPUT, PHP_INT_MIN])->accepted());
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $history = $run->historyEvents()
+            ->orderBy('sequence')
+            ->get()
+            ->toArray();
+        $commandCount = $run->commands()
+            ->count();
+        $taskCount = $run->tasks()
+            ->count();
+
+        $context = [
+            'kind' => 'private query ☃',
+            'floor' => PHP_INT_MIN,
+            'null' => null,
+        ];
+        $this->installKeys('new');
+        $this->assertSame(
+            ['ready', [self::INPUT], $context],
+            WorkflowStub::loadRun($run->id, self::TENANT)->queryWithArguments('preview', [
+                'context' => $context,
+            ]),
+        );
+
+        config([
+            'workflows.webhook_auth.method' => 'none',
+        ]);
+        Webhooks::routes([
+            'protected-query-fixture' => TestProtectedUpdateWorkflow::class,
+        ]);
+        $instance = '/webhooks/instances/' . $stub->id();
+        foreach ([$instance, $instance . '/runs/' . $run->id] as $path) {
+            $this->postJson($path . '/queries/preview', [
+                'arguments' => [
+                    'context' => $context,
+                ],
+            ])
+                ->assertStatus(409)
+                ->assertJsonPath('reason', 'payload_envelope_unsupported')
+                ->assertJsonMissingPath('result')
+                ->assertJsonMissingPath('result_envelope');
+        }
+        $response = (new DefaultWorkflowControlPlane())->query($stub->id(), 'preview', [
+            'namespace' => self::TENANT,
+            'arguments' => [
+                'context' => $context,
+            ],
+        ]);
+        self::assertSame(409, $response['status']);
+        self::assertSame('payload_envelope_unsupported', $response['reason']);
+        self::assertNull($response['result']);
+        self::assertArrayNotHasKey('result_envelope', $response);
+
+        $this->installKeys('new', retainOld: false);
+        try {
+            $stub->query('preview', $context);
+            self::fail('A caller without the retained key unexpectedly replayed a protected run.');
+        } catch (PayloadProtectionException $exception) {
+            self::assertSame('payload_key_unavailable', $exception->getMessage());
+        }
+
+        self::assertEquals($history, $run->historyEvents()->orderBy('sequence')->get()->toArray());
+        self::assertSame($commandCount, $run->commands()->count());
+        self::assertSame($taskCount, $run->tasks()->count());
     }
 
     public function testUnsupportedIntakeCannotRecordArgumentsOnAProtectedRun(): void

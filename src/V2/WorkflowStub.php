@@ -845,8 +845,9 @@ final class WorkflowStub
 
     /**
      * @param array<int|string, mixed> $arguments
+     * @param bool $supportsProtection whether the caller can receive a protected run's result in process
      */
-    public function queryWithArguments(string $method, array $arguments): mixed
+    public function queryWithArguments(string $method, array $arguments, bool $supportsProtection = true): mixed
     {
         $this->refresh();
 
@@ -854,7 +855,7 @@ final class WorkflowStub
             throw new LogicException(sprintf('Workflow instance [%s] has not started yet.', $this->instance->id));
         }
 
-        RunPayloadProtection::refuseUnsupported($this->run);
+        $this->assertCommandProtectionMode($this->run, $supportsProtection);
 
         $resolvedTarget = $this->resolveQueryTargetForRun($this->run, $method);
 

@@ -9,6 +9,7 @@ use LogicException;
 use Throwable;
 use Workflow\Serializers\AvroValueJsonProjection;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Compensation\Recovery\RecoveryRunAdmission;
@@ -804,7 +805,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         }
 
         try {
-            $result = $stub->queryWithArguments($name, $this->commandArguments($options));
+            $result = $stub->queryWithArguments($name, $this->commandArguments($options), supportsProtection: false);
         } catch (InvalidQueryArgumentsException $exception) {
             return [
                 'success' => false,
@@ -833,7 +834,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 'message' => $exception->getMessage(),
                 'status' => 409,
             ];
-        } catch (LogicException $exception) {
+        } catch (LogicException|PayloadProtectionException $exception) {
             return [
                 'success' => false,
                 'workflow_instance_id' => $instanceId,
@@ -842,7 +843,9 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 'target_scope' => 'instance',
                 'query_name' => $queryName,
                 'result' => null,
-                'reason' => 'query_rejected',
+                'reason' => $exception instanceof PayloadProtectionException
+                    ? $exception->getMessage()
+                    : 'query_rejected',
                 'message' => $exception->getMessage(),
                 'status' => 409,
             ];
