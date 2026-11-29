@@ -720,6 +720,7 @@ final class WorkflowExecutor
             && ! $current instanceof AwaitWithTimeoutCall
             && ! $current instanceof ActivityCall
             && ! $current instanceof AllCall
+            && ! $current instanceof ContinueAsNewCall
             && ! $current instanceof SignalCall
             && ! $current instanceof SideEffectCall
             && ! $current instanceof VersionCall
@@ -4793,7 +4794,15 @@ final class WorkflowExecutor
                 ->addSeconds((int) $runTimeoutSeconds)
             : null;
 
-        $continueAsNewArguments = Serializer::serializeWithCodec($run->payload_codec, $continueAsNew->arguments);
+        $protectionVersion = RunPayloadProtection::version($run);
+        $payloadCodec = $run->payload_codec ?? CodecRegistry::defaultCodec();
+        $continueAsNewArguments = RunPayloadProtection::seal(
+            $protectionVersion,
+            $run->namespace,
+            $payloadCodec,
+            'workflow_input',
+            $continueAsNew->arguments,
+        );
         $this->logApproachingLimit(
             StructuralLimits::warnApproachingPayloadSize($continueAsNewArguments),
             $run,
@@ -4802,10 +4811,13 @@ final class WorkflowExecutor
                 'target_workflow_class' => $workflowClass,
             ],
         );
+        if ($protectionVersion !== null) {
+            StructuralLimits::guardPayloadSize($continueAsNewArguments);
+        }
         $storedContinueAsNewArguments = ExternalPayloads::externalizeForNamespace(
             $continueAsNewArguments,
-            is_string($run->payload_codec) ? $run->payload_codec : CodecRegistry::defaultCodec(),
-            is_string($run->namespace) ? $run->namespace : null,
+            $payloadCodec,
+            $run->namespace,
         );
         StructuralLimits::guardPayloadSize($storedContinueAsNewArguments);
 
@@ -4841,6 +4853,9 @@ final class WorkflowExecutor
             'status' => RunStatus::Pending->value,
             'compatibility' => $compatibility,
             'payload_codec' => $run->payload_codec,
+            ...($protectionVersion === null ? [] : [
+                'payload_protection_version' => $protectionVersion,
+            ]),
             'arguments' => $storedContinueAsNewArguments,
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -5359,28 +5374,38 @@ final class WorkflowExecutor
         ?string $childCallId = null,
         ?int $commandSequence = null,
     ): WorkflowCommand {
-        $startCommandCodec = Serializer::chooseCodecForData(
-            $sourceRun->payload_codec ?? CodecRegistry::defaultCodec(),
-            $arguments,
+        $context = CommandContext::workflow(
+            $sourceRun->workflow_instance_id,
+            $sourceRun->id,
+            $sourceSequence,
+            $childCallId,
         );
-        $startCommandPayload = Serializer::serializeWithCodec($startCommandCodec, $arguments);
-        $startCommandPayload = ExternalPayloads::externalizeForNamespace(
-            $startCommandPayload,
-            $startCommandCodec,
-            is_string($targetRun->namespace) ? $targetRun->namespace : null,
-        );
+        $protectionVersion = RunPayloadProtection::version($targetRun);
+        if ($protectionVersion !== null) {
+            $startCommandCodec = $targetRun->payload_codec ?? 'avro';
+            $startCommandPayload = $targetRun->arguments
+                ?? throw new PayloadProtectionException('payload_protection_required');
+            $context = $context->with([
+                'payload_protection_version' => $protectionVersion,
+            ]);
+        } else {
+            $startCommandCodec = Serializer::chooseCodecForData(
+                $sourceRun->payload_codec ?? CodecRegistry::defaultCodec(),
+                $arguments,
+            );
+            $startCommandPayload = ExternalPayloads::externalizeForNamespace(
+                Serializer::serializeWithCodec($startCommandCodec, $arguments),
+                $startCommandCodec,
+                is_string($targetRun->namespace) ? $targetRun->namespace : null,
+            );
+        }
 
         /** @var WorkflowCommand $command */
         $command = WorkflowCommand::record(
             $targetInstance,
             $targetRun,
             array_merge(
-                CommandContext::workflow(
-                    $sourceRun->workflow_instance_id,
-                    $sourceRun->id,
-                    $sourceSequence,
-                    $childCallId,
-                )->attributes(),
+                $context->attributes(),
                 [
                     'command_type' => CommandType::Start->value,
                     'target_scope' => 'instance',

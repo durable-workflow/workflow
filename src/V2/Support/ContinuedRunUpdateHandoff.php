@@ -58,13 +58,16 @@ final class ContinuedRunUpdateHandoff
             ])->save();
         }
 
+        $protected = RunPayloadProtection::version($continuedRun) !== null;
         WorkflowHistoryEvent::record($continuedRun, HistoryEventType::UpdateAccepted, [
             'workflow_command_id' => $command?->id,
             'update_id' => $update->id,
             'workflow_instance_id' => $continuedRun->workflow_instance_id,
             'workflow_run_id' => $continuedRun->id,
             'update_name' => $update->update_name,
-            'arguments' => $update->arguments,
+            'arguments' => $protected
+                ? ExternalPayloads::historyValue($update->arguments, $update->payload_codec, $continuedRun->namespace)
+                : $update->arguments,
         ], null, $command);
     }
 }

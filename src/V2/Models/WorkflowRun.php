@@ -295,7 +295,8 @@ class WorkflowRun extends Model
     public function workflowOutput(): mixed
     {
         if ($this->output === null) {
-            if ($this->status === RunStatus::Completed && RunPayloadProtection::version($this) !== null) {
+            if ($this->status === RunStatus::Completed && $this->closed_reason !== 'continued'
+                && RunPayloadProtection::version($this) !== null) {
                 throw new PayloadProtectionException('payload_protection_required');
             }
 

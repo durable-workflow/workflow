@@ -10,6 +10,8 @@ use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
+use Tests\Fixtures\V2\TestContinueAsNewLargePayloadWorkflow;
+use Tests\Fixtures\V2\TestProtectedContinuationWorkflow;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
 use Tests\Fixtures\V2\TestProtectedSignalWorkflow;
@@ -22,6 +24,7 @@ use Workflow\Serializers\PayloadProtectionContext;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\CommandContext;
 use Workflow\V2\Contracts\ActivityTaskBridge;
+use Workflow\V2\Contracts\ExternalPayloadStorageDriver;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
 use Workflow\V2\Enums\CommandType;
@@ -34,6 +37,7 @@ use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\StartOptions;
 use Workflow\V2\Support\CommandIntent;
 use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\DefaultWorkflowControlPlane;
@@ -1097,6 +1101,163 @@ final class V2ProtectedPayloadTest extends TestCase
             ->assertJsonPath('reason', 'payload_envelope_unsupported');
         self::assertSame($run->id, $stub->refresh()->runId());
         self::assertSame(1, $run->instance->runs()->count());
+    }
+
+    #[DataProvider('storageModes')]
+    public function testProtectedContinuationReusesInputCopiesAndRetainedMessageCiphertext(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedContinuationWorkflow::class, 'protected-continue', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start(self::INPUT, PHP_INT_MIN, new StartOptions(executionTimeoutSeconds: 70, runTimeoutSeconds: 20));
+        $predecessor = $stub->run();
+        self::assertNotNull($predecessor);
+        $root = $predecessor->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+
+        $updateValue = 'private update 漢';
+        $updateSender = $stub->withRequestId('update-across-continuation');
+        $updateReceipt = $updateSender->submitUpdateWithArguments('record', [$updateValue]);
+        self::assertTrue($updateReceipt->accepted());
+        $update = $predecessor->updates()
+            ->findOrFail($updateReceipt->updateId());
+        $recordedUpdate = $update->arguments;
+        $this->assertProtectedBytes($recordedUpdate, $offload);
+
+        $message = 'private signal ☃';
+        $sender = $stub->withRequestId('retained-across-continuation');
+        $admission = $sender->attemptSignalWithArguments('wake', [$message]);
+        self::assertTrue($admission->accepted());
+        $signal = $predecessor->signals()
+            ->sole();
+        $recordedSignal = $signal->arguments;
+        $this->assertProtectedBytes($recordedSignal, $offload);
+
+        $this->installKeys('new');
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $this->travel(2)
+            ->seconds();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+
+        $successor = $stub->run();
+        self::assertNotNull($successor);
+        self::assertNotSame($predecessor->id, $successor->id);
+        self::assertSame(2, (int) $successor->run_number);
+        self::assertSame(1, (int) $successor->payload_protection_version);
+        self::assertSame('continued', $predecessor->fresh()->closed_reason);
+        self::assertNull($predecessor->fresh()->workflowOutput());
+        self::assertTrue($successor->execution_deadline_at->equalTo($predecessor->execution_deadline_at));
+        self::assertTrue($successor->run_deadline_at->greaterThan($predecessor->run_deadline_at));
+        $this->assertProtectedBytes($successor->arguments, $offload);
+
+        $command = $successor->commands()
+            ->where('command_type', CommandType::Start->value)->sole();
+        self::assertSame($successor->arguments, $command->payload);
+        self::assertSame([self::INPUT, PHP_INT_MIN, 1], $command->payloadArguments());
+        $frame = ExternalPayloads::resolveStoredPayload($successor->arguments, 'avro', self::TENANT);
+        $newReader = new PayloadProtection([
+            'new' => str_repeat('n', 32),
+        ]);
+        self::assertSame(
+            [self::INPUT, PHP_INT_MIN, 1],
+            $newReader->open($frame, new PayloadProtectionContext(self::TENANT, 'workflow_input')),
+        );
+        foreach ([HistoryEventType::StartAccepted, HistoryEventType::WorkflowStarted] as $type) {
+            $event = $successor->historyEvents()
+                ->where('event_type', $type->value)
+                ->sole();
+            self::assertSame('avro', $event->payload['command']['payload_codec']);
+            self::assertSame(
+                $frame,
+                ExternalPayloads::payloadBlob($event->payload['command']['payload'], 'avro', self::TENANT),
+            );
+        }
+
+        $signal->refresh();
+        $update->refresh();
+        self::assertSame($recordedSignal, $signal->arguments);
+        self::assertSame($successor->id, $signal->workflow_run_id);
+        self::assertSame($recordedUpdate, $update->arguments);
+        self::assertSame($successor->id, $update->workflow_run_id);
+        $admissions = $successor->historyEvents()
+            ->whereIn('event_type', [HistoryEventType::SignalReceived->value, HistoryEventType::UpdateAccepted->value])
+            ->orderBy('sequence')
+            ->get();
+        self::assertSame(
+            [$updateReceipt->commandId(), $admission->commandId()],
+            $admissions->pluck('workflow_command_id')
+                ->all()
+        );
+        self::assertEquals(
+            ExternalPayloads::historyValue($recordedUpdate, 'avro', self::TENANT),
+            $admissions[0]->payload['arguments'],
+        );
+        $retry = $sender->attemptSignalWithArguments('wake', [$message]);
+        self::assertTrue($retry->retained() && $retry->intentVerified());
+        self::assertSame($admission->commandId(), $retry->commandId());
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+        self::assertSame(2, $predecessor->instance->runs()->count());
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $next = $successor->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($next->id), 'handle']);
+        $updateRetry = $updateSender->attemptUpdateWithArguments('record', [$updateValue]);
+        self::assertTrue($updateRetry->retained() && $updateRetry->intentVerified() && $updateRetry->completed());
+        self::assertSame($updateReceipt->updateId(), $updateRetry->updateId());
+        self::assertSame($updateValue, $updateRetry->result());
+        self::assertSame([
+            'input' => self::INPUT,
+            'number' => PHP_INT_MIN,
+            'generation' => 1,
+            'signal' => $message,
+            'update' => $updateValue,
+            'optional' => null,
+        ], $stub->refresh()
+            ->output());
+    }
+
+    public function testProtectedContinuationChecksEnvelopeSizeBeforeExternalStorage(): void
+    {
+        $this->useExternalStorage();
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(
+            TestContinueAsNewLargePayloadWorkflow::class,
+            'protected-continue-limit',
+            self::TENANT
+        )
+            ->withPayloadProtection();
+        $stub->start(str_repeat(self::INPUT, 100));
+        $run = $stub->run();
+        self::assertNotNull($run);
+        $driver = $this->app->make(ExternalPayloadStoragePolicy::class)->driverFor(self::TENANT);
+        self::assertNotNull($driver);
+        $readOnly = $this->createMock(ExternalPayloadStorageDriver::class);
+        $readOnly->expects(self::never())->method('put');
+        $readOnly->method('get')
+            ->willReturnCallback($driver->get(...));
+        $policy = $this->createStub(ExternalPayloadStoragePolicy::class);
+        $policy->method('driverFor')
+            ->willReturn($readOnly);
+        $policy->method('thresholdBytesFor')
+            ->willReturn(1);
+        $this->app->instance(ExternalPayloadStoragePolicy::class, $policy);
+        ExternalPayloadStorage::flushVerifiedCache();
+        config([
+            'workflows.v2.structural_limits.payload_size_bytes' => 1024,
+        ]);
+
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertTrue($stub->refresh()->failed());
+        self::assertSame(1, $run->instance->runs()->count());
+        $failure = $run->historyEvents()
+            ->where('event_type', HistoryEventType::WorkflowFailed->value)->sole();
+        self::assertSame('payload_size', $failure->payload['structural_limit_kind']);
     }
 
     public static function storageModes(): iterable
