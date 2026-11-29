@@ -220,6 +220,10 @@ class WorkflowCommand extends Model
             return $protectedInput['validation_errors'];
         }
 
+        if ($this->startPayloadProtectionVersion() !== null) {
+            return [];
+        }
+
         $payload = $this->payloadData();
         $errors = is_array($payload) ? ($payload['validation_errors'] ?? null) : null;
 
@@ -498,6 +502,10 @@ class WorkflowCommand extends Model
             return is_string($this->rejection_reason) && $this->rejection_reason !== ''
                 ? $this->rejection_reason
                 : null;
+        }
+
+        if ($this->protectedInput() !== null || $this->startPayloadProtectionVersion() !== null) {
+            return null;
         }
 
         $payload = $this->payloadData();

@@ -893,11 +893,23 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 );
             }
 
+            $arguments = $this->commandArguments($options);
             $result = $waitFor === UpdateWaitPolicy::WAIT_FOR_ACCEPTED
-                ? $stub->submitUpdateWithArguments($name, $this->commandArguments($options))
-                : $stub->attemptUpdateWithArguments($name, $this->commandArguments($options));
+                ? $stub->submitUpdateWithArguments($name, $arguments, supportsProtection: false)
+                : $stub->attemptUpdateWithArguments($name, $arguments, supportsProtection: false);
         } catch (InvalidCommandRequestIdException $exception) {
             return $this->invalidRequestIdResult($instanceId, $exception);
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'accepted' => false,
+                'workflow_instance_id' => $instanceId,
+                'workflow_id' => $instanceId,
+                'run_id' => $stub->runId(),
+                'update_id' => null,
+                'update_name' => $name,
+                'reason' => $exception->getMessage(),
+                'status' => 409,
+            ];
         }
 
         return array_merge(
@@ -1102,6 +1114,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $currentRun = $instance->currentRun;
         $isCurrentRun = $currentRun !== null && $currentRun->id === $run->id;
         $isOpen = ! $run->status->isTerminal();
+        $protected = RunPayloadProtection::version($run) !== null;
         $classResolvable = $this->tryResolveWorkflowClass(
             $instance->workflow_type ?? $instance->workflow_class,
         ) !== null;
@@ -1164,8 +1177,8 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             'run_count' => (int) $instance->run_count,
             'actions' => [
                 'can_signal' => $isCurrentRun && $isOpen,
-                'can_query' => $classResolvable && $isOpen,
-                'can_update' => $isCurrentRun && $isOpen && $classResolvable,
+                'can_query' => $classResolvable && $isOpen && ! $protected,
+                'can_update' => $isCurrentRun && $isOpen && $classResolvable && ! $protected,
                 'can_cancel' => $isCurrentRun && $isOpen,
                 'can_terminate' => $isCurrentRun && $isOpen,
                 'can_repair' => $isCurrentRun && $isOpen,

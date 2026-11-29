@@ -52,10 +52,15 @@ final class CommandPayloadPreview
      * a display helper, not a strict decoder. Mixed-codec errors (Avro
      * bytes tagged as JSON, etc.) surface at ingress elsewhere.
      */
-    public static function previewWithCodec(mixed $payload, ?string $codec): mixed
+    public static function previewWithCodec(mixed $payload, ?string $codec, ?int $protectionVersion = null): mixed
     {
         if (! self::available($payload)) {
             return null;
+        }
+
+        $protected = RunPayloadProtection::operatorPreview($protectionVersion, $payload);
+        if ($protected !== null) {
+            return $protected;
         }
 
         if (is_string($payload) && ExternalPayloads::isStoredReference($payload)) {

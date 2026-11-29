@@ -12,6 +12,7 @@ use Workflow\Serializers\PayloadProtectionContext;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
+use Workflow\V2\Enums\CommandType;
 use Workflow\V2\Models\WorkflowRun;
 
 /** @internal */
@@ -24,6 +25,25 @@ final class RunPayloadProtection
         $version = $run?->getAttributes()['payload_protection_version'] ?? null;
 
         return $version === null ? null : (int) $version;
+    }
+
+    /**
+     * @return array{'$type': 'protected', version: int}|null
+     */
+    public static function operatorPreview(?int $version, mixed $payload): ?array
+    {
+        return $version === null || $payload === null ? null : [
+            '$type' => 'protected',
+            'version' => $version,
+        ];
+    }
+
+    public static function commandInputVersion(?int $runVersion, ?string $commandType): ?int
+    {
+        return match ($commandType) {
+            CommandType::Start->value, CommandType::Signal->value, CommandType::Update->value => $runVersion,
+            default => null,
+        };
     }
 
     public static function seal(

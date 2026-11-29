@@ -1290,7 +1290,7 @@ final class WorkflowStub
         return $this->submitUpdateWithArguments($method, $arguments);
     }
 
-    public function inspectUpdate(string $updateId): UpdateResult
+    public function inspectUpdate(string $updateId, bool $supportsProtection = true): UpdateResult
     {
         $this->refresh();
 
@@ -1310,15 +1310,26 @@ final class WorkflowStub
             throw new LogicException(sprintf('Update [%s] was not found for %s.', $updateId, $scopeLabel));
         }
 
-        return $this->updateResultFor($update, 'status');
+        return $this->updateResultFor(
+            $update,
+            'status',
+            readResult: $supportsProtection || RunPayloadProtection::version($update->run) === null,
+        );
     }
 
     /**
      * @param array<int|string, mixed> $arguments
      */
-    public function submitUpdateWithArguments(string $method, array $arguments): UpdateResult
-    {
-        [$command, $update, $resumeTask, $retained] = $this->recordAcceptedUpdateWithArguments($method, $arguments);
+    public function submitUpdateWithArguments(
+        string $method,
+        array $arguments,
+        bool $supportsProtection = true
+    ): UpdateResult {
+        [$command, $update, $resumeTask, $retained] = $this->recordAcceptedUpdateWithArguments(
+            $method,
+            $arguments,
+            $supportsProtection,
+        );
 
         $this->refresh();
 
@@ -1348,9 +1359,16 @@ final class WorkflowStub
     /**
      * @param array<int|string, mixed> $arguments
      */
-    public function attemptUpdateWithArguments(string $method, array $arguments): UpdateResult
-    {
-        [$command, $update, $resumeTask, $retained] = $this->recordAcceptedUpdateWithArguments($method, $arguments);
+    public function attemptUpdateWithArguments(
+        string $method,
+        array $arguments,
+        bool $supportsProtection = true
+    ): UpdateResult {
+        [$command, $update, $resumeTask, $retained] = $this->recordAcceptedUpdateWithArguments(
+            $method,
+            $arguments,
+            $supportsProtection,
+        );
 
         $this->refresh();
 
@@ -2961,8 +2979,11 @@ final class WorkflowStub
      * @param array<int|string, mixed> $arguments
      * @return array{0: WorkflowCommand|null, 1: WorkflowUpdate|null, 2: WorkflowTask|null, 3: array{verified: bool}|null}
      */
-    private function recordAcceptedUpdateWithArguments(string $method, array $arguments): array
-    {
+    private function recordAcceptedUpdateWithArguments(
+        string $method,
+        array $arguments,
+        bool $supportsProtection
+    ): array {
         $this->validateCommandRequestId(CommandType::Update);
         $this->refresh();
         $incomingContext = TraceCarrier::captureConfigured();
@@ -2980,6 +3001,7 @@ final class WorkflowStub
         ConfiguredV2Models::connection()->transaction(function () use (
             $method,
             $arguments,
+            $supportsProtection,
             &$command,
             &$update,
             &$resumeTask,
@@ -2996,15 +3018,16 @@ final class WorkflowStub
 
             $internalCommand = $this->existingInternalCommandForRequest($instance, CommandType::Update);
             if ($internalCommand instanceof WorkflowCommand) {
+                RunPayloadProtection::refuseUnsupported($internalCommand->run);
                 $command = $internalCommand;
                 $update = $this->updateForCommand($command);
                 return;
             }
 
-            $supportsProtection = ! $this->usesInternalCommandIdentity(
-                $this->resolvedCommandContext()
-                    ->attributes()['context'],
-            );
+            $context = $this->resolvedCommandContext()
+                ->attributes();
+            $supportsProtection = $supportsProtection && $context['source'] !== 'waterline'
+                && ! $this->usesInternalCommandIdentity($context['context']);
 
             // A keyed retry is answered from its retained receipt before any run
             // resolution, so closure or continuation never admits it again.
@@ -3466,6 +3489,7 @@ final class WorkflowStub
         string $waitFor = 'completed',
         bool $waitTimedOut = false,
         ?int $waitTimeoutSeconds = null,
+        bool $readResult = true,
     ): UpdateResult {
         /** @var WorkflowCommand $command */
         $command = WorkflowCommand::query()->findOrFail($update->workflow_command_id);
@@ -3476,7 +3500,7 @@ final class WorkflowStub
 
         return UpdateResult::fromCommand(
             $command,
-            $update->status === UpdateStatus::Completed ? $update->updateResult() : null,
+            $readResult && $update->status === UpdateStatus::Completed ? $update->updateResult() : null,
             $failure,
             $update,
             $waitFor,
@@ -5589,15 +5613,15 @@ final class WorkflowStub
             : null;
         $run = $run instanceof WorkflowRun ? $run : null;
         $protectedInput = $retained->protectedInput();
+        if (! $supportsProtectedInput && ($protectedInput !== null || RunPayloadProtection::version($run) !== null)) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
         if ($protectedInput === null && $this->protectPayloads) {
             throw new PayloadProtectionException('payload_protection_required');
         }
         $digest = $protectedInput !== null && $protectedDigest !== null
             ? $protectedDigest() : $digestForRun($run);
         if ($protectedInput !== null) {
-            if (! $supportsProtectedInput) {
-                throw new PayloadProtectionException('payload_envelope_unsupported');
-            }
             if (! CommandIntent::isDigest($retained->intentDigest())) {
                 throw new PayloadProtectionException('payload_protection_required');
             }

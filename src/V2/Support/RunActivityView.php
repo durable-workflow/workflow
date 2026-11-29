@@ -328,6 +328,7 @@ final class RunActivityView
             ?? self::stringValue($execution?->payload_codec)
             ?? self::stringValue($run->payload_codec);
         $namespace = is_string($run->namespace) ? $run->namespace : null;
+        $protectionVersion = RunPayloadProtection::version($run);
 
         return [
             'id' => $state['id'] ?? null,
@@ -375,12 +376,19 @@ final class RunActivityView
             'started_at' => $state['started_at'] ?? ($latestAttempt['started_at'] ?? null),
             'closed_at' => self::activityClosedAt($status, $state, $latestAttempt),
             ...($decodePayloads ? [
-                'arguments' => self::publicTypedValue($state['arguments'] ?? null, $payloadCodec, $namespace, []),
+                'arguments' => self::publicTypedValue(
+                    $state['arguments'] ?? null,
+                    $payloadCodec,
+                    $namespace,
+                    [],
+                    $protectionVersion,
+                ),
                 'result' => self::publicTypedValue(
                     $unsupportedReason === null ? ($state['result'] ?? null) : null,
                     $payloadCodec,
                     $namespace,
                     null,
+                    $protectionVersion,
                 ),
             ] : []),
             'attempts' => $attempts,
@@ -620,10 +628,20 @@ final class RunActivityView
         return null;
     }
 
-    private static function publicTypedValue(mixed $value, ?string $codec, ?string $namespace, mixed $default): mixed
-    {
+    private static function publicTypedValue(
+        mixed $value,
+        ?string $codec,
+        ?string $namespace,
+        mixed $default,
+        ?int $protectionVersion,
+    ): mixed {
         if ($value === null || $value === '') {
             return $default;
+        }
+
+        $protected = RunPayloadProtection::operatorPreview($protectionVersion, $value);
+        if ($protected !== null) {
+            return $protected;
         }
 
         try {

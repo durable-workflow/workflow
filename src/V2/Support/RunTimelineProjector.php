@@ -143,7 +143,7 @@ final class RunTimelineProjector
             self::entryModel(),
             self::projectionId($run->id, $historyEventId),
             $historyEventId,
-            HistoryTimeline::fromSignalReceivedEvent($event),
+            HistoryTimeline::fromSignalReceivedEvent($event, RunPayloadProtection::version($run)),
         );
 
         $run->unsetRelation('timelineEntries');
@@ -159,7 +159,11 @@ final class RunTimelineProjector
         WorkflowRun $run,
         WorkflowHistoryEvent $event,
     ): WorkflowTimelineEntry {
-        return self::projectHistoryPoint($run, $event, HistoryTimeline::fromWorkerTerminalEvent($event));
+        return self::projectHistoryPoint(
+            $run,
+            $event,
+            HistoryTimeline::fromWorkerTerminalEvent($event, RunPayloadProtection::version($run)),
+        );
     }
 
     public static function projectActivityOutcomeRejection(
@@ -396,12 +400,27 @@ final class RunTimelineProjector
             ->orderByDesc('history_event_id')
             ->limit($limit)
             ->get();
+        $protectionVersion = RunPayloadProtection::version($run);
 
         return [
             'source' => 'workflow_run_timeline_entries_window',
             'timeline' => $entries
                 ->reverse()
-                ->map(static fn (WorkflowTimelineEntry $entry): array => $entry->toTimelinePayload())
+                ->map(static function (WorkflowTimelineEntry $entry) use ($protectionVersion): array {
+                    $payload = $entry->toTimelinePayload();
+                    $protected = RunPayloadProtection::operatorPreview(
+                        RunPayloadProtection::commandInputVersion(
+                            $protectionVersion,
+                            self::stringValue($payload['command']['type'] ?? $payload['command_type'] ?? null),
+                        ),
+                        $payload['command']['payload'] ?? null,
+                    );
+                    if ($protected !== null) {
+                        $payload['command']['payload'] = $protected;
+                    }
+
+                    return $payload;
+                })
                 ->values()
                 ->all(),
             'total_count' => $total,

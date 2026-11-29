@@ -48,6 +48,7 @@ final class RunDetailView
 
         RunInstanceMetadata::detachForeign($run);
 
+        $protectionVersion = RunPayloadProtection::version($run);
         $summary = $run->summary;
         $selectedRun = SelectedRunSnapshot::forRun($run, $timelineLimit);
         $currentRunResolution = $selectedRun['current_run'];
@@ -186,7 +187,8 @@ final class RunDetailView
             'compatibility_supported_in_fleet' => $fleetCompatibility['supported'],
             'compatibility_fleet_reason' => $fleetCompatibility['reason'],
             'compatibility_fleet' => $compatibilityFleet,
-            'arguments' => self::workflowArguments($run),
+            'arguments' => RunPayloadProtection::operatorPreview($protectionVersion, $run->arguments)
+                ?? self::workflowArguments($run),
             'connection' => $run->connection,
             'queue' => $run->queue,
             'execution_timeout_seconds' => $run->instance?->execution_timeout_seconds !== null
@@ -201,7 +203,8 @@ final class RunDetailView
                 'timeout_cleanup' => $timeoutCleanup,
             ]),
             'output_payload_codec' => $run->output !== null ? $run->outputPayloadCodec() : null,
-            'output' => self::workflowOutput($run),
+            'output' => RunPayloadProtection::operatorPreview($protectionVersion, $run->output)
+                ?? self::workflowOutput($run),
             'status' => $run->status->value,
             'is_terminal' => $run->status->isTerminal(),
             'declared_queries' => $commandContract['queries'],
@@ -318,6 +321,7 @@ final class RunDetailView
             'commands_scope' => 'selected_run',
             'commands' => $run->commands
                 ->map(static function (WorkflowCommand $command) use (
+                    $protectionVersion,
                     $signalsByCommandId,
                     $taskLinks,
                     $updatesByCommandId,
@@ -339,6 +343,10 @@ final class RunDetailView
                         'payload' => CommandPayloadPreview::previewWithCodec(
                             $command->payload,
                             is_string($command->payload_codec) ? $command->payload_codec : null,
+                            RunPayloadProtection::commandInputVersion(
+                                $protectionVersion,
+                                $command->command_type->value
+                            ),
                         ),
                         'source' => $command->source,
                         'context' => $command->publicContext(),
@@ -679,11 +687,15 @@ final class RunDetailView
             return $blockedReason;
         }
 
-        return WorkflowExecutionGate::blockedReason($run);
+        return self::queryBlockedReason($run);
     }
 
     private static function queryBlockedReason(WorkflowRun $run): ?string
     {
+        if (RunPayloadProtection::version($run) !== null) {
+            return 'payload_envelope_unsupported';
+        }
+
         return WorkflowExecutionGate::blockedReason($run);
     }
 

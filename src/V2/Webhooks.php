@@ -14,6 +14,7 @@ use Workflow\Auth\NullAuthenticator;
 use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Contracts\WorkflowTaskBridge as WorkflowTaskBridgeContract;
@@ -333,11 +334,11 @@ final class Webhooks
                 ? $stub
                 : $stub->withUpdateWaitTimeout(self::resolveUpdateWaitTimeout($request->all()));
             try {
-                $result = $submitAcceptedOnly
-                    ? $stub->submitUpdateWithArguments($update, self::resolveUpdateArguments($request->all()))
-                    : $stub->attemptUpdateWithArguments($update, self::resolveUpdateArguments($request->all()));
+                $result = self::issueUpdate($stub, $update, $request, $submitAcceptedOnly);
             } catch (UpdateValidationFailedException $exception) {
                 return self::updateValidationFailedResponse($exception);
+            } catch (PayloadProtectionException $exception) {
+                return self::payloadProtectionRefusal($exception);
             }
 
             return self::commandResponse($result, match (true) {
@@ -366,11 +367,11 @@ final class Webhooks
                 ? $stub
                 : $stub->withUpdateWaitTimeout(self::resolveUpdateWaitTimeout($request->all()));
             try {
-                $result = $submitAcceptedOnly
-                    ? $stub->submitUpdateWithArguments($update, self::resolveUpdateArguments($request->all()))
-                    : $stub->attemptUpdateWithArguments($update, self::resolveUpdateArguments($request->all()));
+                $result = self::issueUpdate($stub, $update, $request, $submitAcceptedOnly);
             } catch (UpdateValidationFailedException $exception) {
                 return self::updateValidationFailedResponse($exception);
+            } catch (PayloadProtectionException $exception) {
+                return self::payloadProtectionRefusal($exception);
             }
 
             return self::commandResponse($result, match (true) {
@@ -394,7 +395,7 @@ final class Webhooks
             $request = self::validateAuth($request);
 
             try {
-                $result = self::selectionStub($workflowId, $runId)->inspectUpdate($updateId);
+                $result = self::selectionStub($workflowId, $runId)->inspectUpdate($updateId, supportsProtection: false);
             } catch (LogicException $exception) {
                 return response()->json([
                     'message' => $exception->getMessage(),
@@ -412,7 +413,7 @@ final class Webhooks
             $request = self::validateAuth($request);
 
             try {
-                $result = self::selectionStub($workflowId)->inspectUpdate($updateId);
+                $result = self::selectionStub($workflowId)->inspectUpdate($updateId, supportsProtection: false);
             } catch (LogicException $exception) {
                 return response()->json([
                     'message' => $exception->getMessage(),
@@ -931,6 +932,26 @@ final class Webhooks
         return $runId === null
             ? WorkflowStub::load($workflowId)
             : WorkflowStub::loadSelection($workflowId, $runId);
+    }
+
+    private static function issueUpdate(
+        WorkflowStub $stub,
+        string $update,
+        Request $request,
+        bool $submitAcceptedOnly,
+    ): UpdateResult {
+        $arguments = self::resolveUpdateArguments($request->all());
+
+        return $submitAcceptedOnly
+            ? $stub->submitUpdateWithArguments($update, $arguments, supportsProtection: false)
+            : $stub->attemptUpdateWithArguments($update, $arguments, supportsProtection: false);
+    }
+
+    private static function payloadProtectionRefusal(PayloadProtectionException $exception)
+    {
+        return response()->json([
+            'reason' => $exception->getMessage(),
+        ], 409);
     }
 
     /**

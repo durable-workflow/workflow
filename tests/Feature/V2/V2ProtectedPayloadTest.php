@@ -34,10 +34,18 @@ use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CommandIntent;
+use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\DefaultWorkflowControlPlane;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\ExternalPayloadStorage;
+use Workflow\V2\Support\HistoryExport;
+use Workflow\V2\Support\HistoryTimeline;
 use Workflow\V2\Support\LocalFilesystemExternalPayloadStorage;
+use Workflow\V2\Support\RunActivityView;
+use Workflow\V2\Support\RunDetailView;
+use Workflow\V2\Support\RunSignalView;
+use Workflow\V2\Support\RunTimelineProjector;
+use Workflow\V2\Support\RunUpdateView;
 use Workflow\V2\Support\WorkflowContinuationCache;
 use Workflow\V2\Webhooks;
 use Workflow\V2\WorkflowStub;
@@ -48,6 +56,11 @@ final class V2ProtectedPayloadTest extends TestCase
     private const TENANT = 'payload-residency-test';
 
     private const INPUT = 'private-world-τεστ-🧪';
+
+    private const PROTECTED = [
+        '$type' => 'protected',
+        'version' => 1,
+    ];
 
     protected function setUp(): void
     {
@@ -133,6 +146,33 @@ final class V2ProtectedPayloadTest extends TestCase
         self::assertSame(
             ExternalPayloads::resolveStoredPayload($run->output, 'avro', self::TENANT),
             ExternalPayloads::payloadBlob($event->payload['output'], 'avro', self::TENANT),
+        );
+
+        $this->expectNoKeyLookup();
+        $details = RunDetailView::forRun($run->fresh());
+        self::assertSame(self::PROTECTED, $details['arguments']);
+        self::assertSame(self::PROTECTED, $details['output']);
+        self::assertSame(self::PROTECTED, $details['commands'][0]['payload']);
+        self::assertFalse($details['can_query']);
+        $startPoint = collect(HistoryTimeline::fromHistory($run->fresh()))->firstWhere(
+            'type',
+            HistoryEventType::WorkflowStarted->value
+        );
+        self::assertSame(self::PROTECTED, $startPoint['command']['payload']);
+        $staleStart = $run->timelineEntries()
+            ->where('history_event_id', $startPoint['id'])->sole();
+        $oldPayload = $staleStart->payload;
+        $oldPayload['command']['payload'] = $run->arguments;
+        $staleStart->forceFill([
+            'payload' => $oldPayload,
+        ])->save();
+        $bounded = collect(RunTimelineProjector::snapshotForRun($run->fresh(), 100)['timeline'])
+            ->firstWhere('id', $startPoint['id']);
+        self::assertSame(self::PROTECTED, $bounded['command']['payload']);
+        $export = HistoryExport::forRun($run->fresh());
+        self::assertSame(
+            ExternalPayloads::historyValue($run->arguments, 'avro', self::TENANT),
+            $export['payloads']['arguments']['data'],
         );
     }
 
@@ -245,6 +285,10 @@ final class V2ProtectedPayloadTest extends TestCase
         $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
         self::assertEquals($expected, $stub->refresh()->output());
         self::assertSame(2, TestProtectedPayloadActivity::$invocations);
+        $this->expectNoKeyLookup();
+        $activity = RunActivityView::activitiesForRun($run->fresh())[0];
+        self::assertSame(self::PROTECTED, $activity['arguments']);
+        self::assertSame(self::PROTECTED, $activity['result']);
     }
 
     public function testProtectedParallelActivitiesReuseTheAdmittedEnvelopes(): void
@@ -417,6 +461,14 @@ final class V2ProtectedPayloadTest extends TestCase
             'message' => self::INPUT,
             'quantity' => PHP_INT_MIN,
         ])->retained());
+
+        $this->expectNoKeyLookup();
+        $snapshot = $run->fresh();
+        $signals = collect(RunSignalView::forRun($snapshot));
+        self::assertSame(self::PROTECTED, $signals->firstWhere('id', $signal->id)['arguments']);
+        $snapshot->setRelation('signals', collect());
+        $fallback = collect(RunSignalView::forRun($snapshot))->firstWhere('command_id', $receipt->commandId());
+        self::assertSame(self::PROTECTED, $fallback['arguments']);
     }
 
     public function testOversizedProtectedSignalRetainsOnlyTypedRejectionAndKeyedIntent(): void
@@ -699,6 +751,9 @@ final class V2ProtectedPayloadTest extends TestCase
         $outcome = $stub->inspectUpdate($update->id);
         self::assertTrue($outcome->completed());
         self::assertEquals($expected, $outcome->result());
+        $operatorOutcome = CommandResponse::payload($outcome);
+        self::assertSame(self::PROTECTED, $operatorOutcome['result']);
+        self::assertNull($operatorOutcome['result_envelope']);
         $update->refresh();
         self::assertSame($input, $update->arguments);
         $this->assertProtectedBytes($update->result, $offload);
@@ -740,6 +795,40 @@ final class V2ProtectedPayloadTest extends TestCase
             ->where('event_type', HistoryEventType::UpdateRejected->value)->sole();
         self::assertStringNotContainsString(self::INPUT, json_encode($refusedEvent->payload, JSON_THROW_ON_ERROR));
 
+        $this->expectNoKeyLookup();
+        $snapshot = collect(RunUpdateView::forRun($run->fresh()))->firstWhere('id', $update->id);
+        self::assertSame(self::PROTECTED, $snapshot['arguments']);
+        self::assertSame(self::PROTECTED, $snapshot['result']);
+        config([
+            'workflows.webhook_auth.method' => 'none',
+        ]);
+        Webhooks::routes([
+            'protected-update-fixture' => TestProtectedUpdateWorkflow::class,
+        ]);
+        $instance = '/webhooks/instances/' . $stub->id();
+        foreach ([$instance, $instance . '/runs/' . $run->id] as $path) {
+            $this->getJson($path . '/updates/' . $update->id)
+                ->assertStatus(200)
+                ->assertJsonPath('update_status', 'completed')
+                ->assertJsonPath('result.$type', 'protected')
+                ->assertJsonPath('result.version', 1)
+                ->assertJsonPath('result_envelope', null);
+            $this->postJson($path . '/updates/record', [
+                'arguments' => $arguments,
+            ])->assertStatus(409)
+                ->assertJsonPath('reason', 'payload_envelope_unsupported');
+        }
+        $refusal = (new DefaultWorkflowControlPlane())->update($stub->id(), 'record', [
+            'namespace' => self::TENANT,
+            'request_id' => 'protected-record',
+            'arguments' => $arguments,
+        ]);
+        self::assertSame(409, $refusal['status']);
+        self::assertSame('payload_envelope_unsupported', $refusal['reason']);
+        self::assertNull($refusal['update_id']);
+        self::assertSame(2, $run->updates()->count());
+
+        $this->installKeys('new');
         $this->app->forgetInstance(WorkflowContinuationCache::class);
         $stub->signal('finish');
         $finish = $run->tasks()
@@ -926,6 +1015,13 @@ final class V2ProtectedPayloadTest extends TestCase
             ExternalPayloadStorage::flushVerifiedCache();
             (new Filesystem())->deleteDirectory($directory);
         });
+    }
+
+    private function expectNoKeyLookup(): void
+    {
+        $provider = $this->createMock(PayloadProtectionKeys::class);
+        $provider->expects(self::never())->method('forNamespace');
+        $this->app->instance(PayloadProtectionKeys::class, $provider);
     }
 
     private function assertProtectedBytes(string $stored, bool $offload): void
