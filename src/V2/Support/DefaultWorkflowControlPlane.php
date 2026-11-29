@@ -411,9 +411,6 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $searchAttributes = $options['search_attributes'] ?? null;
         $searchAttributeTypes = self::normalizeSearchAttributeTypes($options['search_attribute_types'] ?? null);
         $namespace = $this->resolveNamespace($options);
-        if (is_string($arguments)) {
-            $arguments = ExternalPayloads::externalizeForNamespace($arguments, $payloadCodec, $namespace);
-        }
         $commandContext = $this->commandContext($options);
         $executionTimeoutSeconds = isset($options['execution_timeout_seconds']) ? (int) $options['execution_timeout_seconds'] : null;
         $runTimeoutSeconds = isset($options['run_timeout_seconds']) ? (int) $options['run_timeout_seconds'] : null;
@@ -438,8 +435,10 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
         $command = null;
         $task = null;
         $instance = null;
+        $protectedRunId = null;
+        $storedArguments = null;
 
-        ConfiguredV2Models::connection()->transaction(function () use (
+        $recordStart = function () use (
             $workflowType,
             $workflowClass,
             $resolvedClass,
@@ -467,6 +466,8 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             &$command,
             &$task,
             &$instance,
+            &$protectedRunId,
+            &$storedArguments,
         ): void {
             $command = null;
             $task = null;
@@ -483,6 +484,8 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     ->lockForUpdate()
                     ->first();
                 if ($existing instanceof WorkflowCommand) {
+                    $protectedRunId = $existing->workflow_run_id;
+                    RunPayloadProtection::refuseUnsupported($existing->run);
                     $command = $existing;
 
                     return;
@@ -490,7 +493,17 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             }
 
             $currentRun = CurrentRunResolver::forInstance($instance, lockForUpdate: true);
+            $protectedRunId = $currentRun?->id;
+            RunPayloadProtection::refuseUnsupported($currentRun);
             CurrentRunResolver::syncPointer($instance, $currentRun);
+
+            if (is_string($arguments)) {
+                $arguments = $storedArguments ??= ExternalPayloads::externalizeForNamespace(
+                    $arguments,
+                    $payloadCodec,
+                    $namespace,
+                );
+            }
 
             if ($currentRun instanceof WorkflowRun) {
                 $canReturnExisting = $duplicatePolicy === DuplicateStartPolicy::ReturnExistingActive
@@ -729,7 +742,23 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                     'fairness_key' => $run->fairness_key ?? $fairnessKey,
                     'fairness_weight' => $run->fairness_weight ?? $fairnessWeight,
                 ]);
-        }, self::storageTransactionAttempts());
+        };
+
+        try {
+            ConfiguredV2Models::connection()->transaction($recordStart, self::storageTransactionAttempts());
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'started' => false,
+                'workflow_instance_id' => $instance?->id ?? ($instanceId ?? ''),
+                'workflow_run_id' => $protectedRunId,
+                'workflow_type' => $workflowType,
+                'outcome' => 'unknown',
+                'task_id' => null,
+                'reason' => $exception->getMessage(),
+                'message' => $exception->getMessage(),
+                'status' => 409,
+            ];
+        }
 
         if ($task instanceof WorkflowTask) {
             try {
@@ -1176,7 +1205,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             ],
             'run_count' => (int) $instance->run_count,
             'actions' => [
-                'can_signal' => $isCurrentRun && $isOpen,
+                'can_signal' => $isCurrentRun && $isOpen && ! $protected,
                 'can_query' => $classResolvable && $isOpen && ! $protected,
                 'can_update' => $isCurrentRun && $isOpen && $classResolvable && ! $protected,
                 'can_cancel' => $isCurrentRun && $isOpen,
@@ -1216,9 +1245,25 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             $stub = $this->withRequestIdOption($stub->withCommandContext($this->commandContext($options)), $options);
             $result = $runtimeReserved
                 ? $stub->attemptRuntimeSignalWithArguments($name, $arguments, $payloadCodec, $payloadBlob)
-                : $stub->attemptSignalWithArguments($name, $arguments, $payloadCodec, $payloadBlob);
+                : $stub->attemptSignalWithArguments(
+                    $name,
+                    $arguments,
+                    $payloadCodec,
+                    $payloadBlob,
+                    supportsProtection: false,
+                );
         } catch (InvalidCommandRequestIdException $exception) {
             return $this->invalidRequestIdResult($instanceId, $exception);
+        } catch (PayloadProtectionException $exception) {
+            return [
+                'accepted' => false,
+                'workflow_instance_id' => $instanceId,
+                'workflow_id' => $instanceId,
+                'workflow_command_id' => null,
+                'signal_name' => $name,
+                'reason' => $exception->getMessage(),
+                'status' => 409,
+            ];
         }
 
         return array_merge(

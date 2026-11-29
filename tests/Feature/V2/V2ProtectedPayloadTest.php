@@ -20,6 +20,7 @@ use Workflow\Serializers\AvroBinaryValue;
 use Workflow\Serializers\PayloadProtection;
 use Workflow\Serializers\PayloadProtectionContext;
 use Workflow\Serializers\PayloadProtectionException;
+use Workflow\V2\CommandContext;
 use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
@@ -980,6 +981,122 @@ final class V2ProtectedPayloadTest extends TestCase
             ->run();
         self::assertNotNull($run);
         self::assertSame(1, $run->commands()->count());
+    }
+
+    #[DataProvider('storageModes')]
+    public function testPlaintextTransportsCannotWriteStartOrSignalArgumentsOnProtectedRuns(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $originalStorage = $offload ? $this->app->make(ExternalPayloadStoragePolicy::class) : null;
+        $this->installKeys('old');
+        config([
+            'workflows.v2.namespace' => self::TENANT,
+            'workflows.webhook_auth.method' => 'none',
+        ]);
+        Webhooks::routes([
+            'protected-ingress-fixture' => TestProtectedSignalWorkflow::class,
+        ]);
+
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-ingress')->withPayloadProtection();
+        $start = $stub->start(false, 'original');
+        $run = $stub->run();
+        self::assertNotNull($run);
+        self::assertSame($start->runId(), $run->id);
+        $startPayload = $run->arguments;
+        $arguments = [
+            'message' => self::INPUT,
+            'quantity' => PHP_INT_MIN,
+        ];
+        $sender = $stub->withRequestId('protected-ingress-signal');
+        $signal = $sender->attemptSignalWithArguments('wake', $arguments);
+        self::assertTrue($signal->accepted());
+        $historyCount = $run->historyEvents()
+            ->count();
+        $taskCount = $run->tasks()
+            ->count();
+
+        $this->expectNoKeyLookup();
+        $storage = $this->createMock(ExternalPayloadStoragePolicy::class);
+        $storage->expects(self::never())->method('driverFor');
+        $storage->expects(self::never())->method('thresholdBytesFor');
+        $this->app->instance(ExternalPayloadStoragePolicy::class, $storage);
+
+        $header = [
+            'X-Request-Id' => 'protected-ingress-signal',
+        ];
+        $instancePath = '/webhooks/instances/' . $stub->id();
+        foreach ([$instancePath, $instancePath . '/runs/' . $run->id] as $path) {
+            $this->postJson($path . '/signals/wake', [
+                'arguments' => $arguments,
+            ], $header)
+                ->assertStatus(409)
+                ->assertJsonPath('reason', 'payload_envelope_unsupported');
+        }
+
+        $startPath = '/webhooks/start/protected-ingress-fixture';
+        $rawStart = [
+            'workflow_id' => $stub->id(),
+            'pause' => false,
+            'startValue' => self::INPUT,
+        ];
+        $this->postJson($startPath, $rawStart)
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'payload_envelope_unsupported');
+        $this->postJson($startPath . '/signals/wake', $rawStart + [
+            'signal_arguments' => $arguments,
+        ], $header)
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'payload_envelope_unsupported');
+
+        $control = new DefaultWorkflowControlPlane();
+        $scope = [
+            'namespace' => self::TENANT,
+            'command_context' => CommandContext::phpApi(),
+        ];
+        $startRefusal = $control->start($run->workflow_type, $stub->id(), $scope + [
+            'arguments' => Avro::serialize([false, self::INPUT]),
+        ]);
+        self::assertSame(409, $startRefusal['status']);
+        self::assertSame('payload_envelope_unsupported', $startRefusal['reason']);
+        self::assertSame($run->id, $startRefusal['workflow_run_id']);
+        $signalRefusal = $control->signal($stub->id(), 'wake', $scope + [
+            'arguments' => $arguments,
+        ]);
+        self::assertSame(409, $signalRefusal['status']);
+        self::assertSame('payload_envelope_unsupported', $signalRefusal['reason']);
+        self::assertNull($signalRefusal['workflow_command_id']);
+        self::assertFalse($control->describe($stub->id(), $scope)['actions']['can_signal']);
+
+        self::assertSame($startPayload, $run->fresh()->arguments);
+        self::assertSame($historyCount, $run->historyEvents()->count());
+        self::assertSame($taskCount, $run->tasks()->count());
+        self::assertSame(2, $run->commands()->count());
+        self::assertSame(1, $run->signals()->count());
+
+        if ($originalStorage !== null) {
+            $this->app->instance(ExternalPayloadStoragePolicy::class, $originalStorage);
+        } else {
+            $this->app->forgetInstance(ExternalPayloadStoragePolicy::class);
+        }
+        $this->installKeys('new');
+        $retry = $sender->attemptSignalWithArguments('wake', $arguments);
+        self::assertTrue($retry->retained() && $retry->intentVerified());
+        self::assertSame($signal->commandId(), $retry->commandId());
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        self::assertSame([self::INPUT, PHP_INT_MIN, null, 'original'], $stub->refresh()->output());
+
+        // Plaintext intake cannot replace a terminal protected generation.
+        $this->postJson($startPath . '/signals/wake', $rawStart + [
+            'signal_arguments' => $arguments,
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'payload_envelope_unsupported');
+        self::assertSame($run->id, $stub->refresh()->runId());
+        self::assertSame(1, $run->instance->runs()->count());
     }
 
     public static function storageModes(): iterable

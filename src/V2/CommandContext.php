@@ -131,6 +131,14 @@ final class CommandContext
     }
 
     /**
+     * @internal JSON transports do not carry embedded ProtectedValue payloads.
+     */
+    public function supportsProtectedPayloads(): bool
+    {
+        return ! in_array($this->source, ['control_plane', 'webhook', 'waterline'], true);
+    }
+
+    /**
      * @param array<string, mixed> $context
      */
     public function with(array $context): self

@@ -60,7 +60,8 @@ final class RunDetailView
         $taskLinks = RunTaskLinkMap::forRun($run, $tasks);
         $cancelBlockedReason = self::actionBlockedReason($run, $isCurrentRun);
         $terminateBlockedReason = self::actionBlockedReason($run, $isCurrentRun);
-        $signalBlockedReason = self::actionBlockedReason($run, $isCurrentRun);
+        $signalBlockedReason = self::actionBlockedReason($run, $isCurrentRun)
+            ?? ($protectionVersion === null ? null : 'payload_envelope_unsupported');
         $queryBlockedReason = self::queryBlockedReason($run);
         $updateBlockedReason = self::updateBlockedReason($run, $isCurrentRun);
         $repairBlockedReason = self::repairBlockedReason(

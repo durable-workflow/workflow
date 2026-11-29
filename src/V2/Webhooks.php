@@ -60,7 +60,11 @@ final class Webhooks
                 [$instanceId, $arguments, $startOptions] = self::resolveStartArguments($workflow, $request->all());
 
                 $stub = WorkflowStub::make($workflow, $instanceId)->withCommandContext($commandContext);
-                $result = $stub->attemptStart(...[...$arguments, $startOptions]);
+                try {
+                    $result = $stub->attemptStart(...[...$arguments, $startOptions]);
+                } catch (PayloadProtectionException $exception) {
+                    return self::payloadProtectionRefusal($exception);
+                }
 
                 return self::commandResponse($result, match ($result->outcome()) {
                     CommandOutcome::ReturnedExistingActive->value => 200,
@@ -99,6 +103,8 @@ final class Webhooks
                     );
                 } catch (InvalidCommandRequestIdException $exception) {
                     return self::reservedRequestIdResponse($exception);
+                } catch (PayloadProtectionException $exception) {
+                    return self::payloadProtectionRefusal($exception);
                 }
 
                 return self::commandResponse($result, match ($result->outcome()) {
@@ -288,6 +294,8 @@ final class Webhooks
                     ->attemptSignalWithArguments($signal, self::resolveSignalArguments($request->all()));
             } catch (InvalidCommandRequestIdException $exception) {
                 return self::reservedRequestIdResponse($exception);
+            } catch (PayloadProtectionException $exception) {
+                return self::payloadProtectionRefusal($exception);
             }
 
             return self::commandResponse($result, match ($result->outcome()) {
@@ -310,6 +318,8 @@ final class Webhooks
                     ->attemptSignalWithArguments($signal, self::resolveSignalArguments($request->all()));
             } catch (InvalidCommandRequestIdException $exception) {
                 return self::reservedRequestIdResponse($exception);
+            } catch (PayloadProtectionException $exception) {
+                return self::payloadProtectionRefusal($exception);
             }
 
             return self::commandResponse($result, match ($result->outcome()) {

@@ -855,7 +855,11 @@ final class WorkflowStub
             throw new LogicException(sprintf('Workflow instance [%s] has not started yet.', $this->instance->id));
         }
 
-        $this->assertCommandProtectionMode($this->run, $supportsProtection);
+        $this->assertCommandProtectionMode(
+            $this->run,
+            $supportsProtection && $this->resolvedCommandContext()
+                ->supportsProtectedPayloads(),
+        );
 
         $resolvedTarget = $this->resolveQueryTargetForRun($this->run, $method);
 
@@ -1313,7 +1317,8 @@ final class WorkflowStub
         return $this->updateResultFor(
             $update,
             'status',
-            readResult: $supportsProtection || RunPayloadProtection::version($update->run) === null,
+            readResult: ($supportsProtection && $this->resolvedCommandContext()->supportsProtectedPayloads())
+                || RunPayloadProtection::version($update->run) === null,
         );
     }
 
@@ -1446,6 +1451,7 @@ final class WorkflowStub
         array $arguments,
         ?string $payloadCodec = null,
         ?string $payloadBlob = null,
+        bool $supportsProtection = true,
     ): CommandResult {
         $arguments = array_is_list($arguments)
             ? array_values($arguments)
@@ -1455,7 +1461,13 @@ final class WorkflowStub
             throw new LogicException('Signal name cannot be empty.');
         }
 
-        return $this->attemptSignalInternal($name, $arguments, $payloadCodec, $payloadBlob);
+        return $this->attemptSignalInternal(
+            $name,
+            $arguments,
+            $payloadCodec,
+            $payloadBlob,
+            supportsProtection: $supportsProtection,
+        );
     }
 
     /**
@@ -2049,6 +2061,9 @@ final class WorkflowStub
             $protectionVersion = $this->protectPayloads ? RunPayloadProtection::VERSION : RunPayloadProtection::version(
                 $predecessor
             );
+            if ($protectionVersion !== null && ! $this->resolvedCommandContext()->supportsProtectedPayloads()) {
+                throw new PayloadProtectionException('payload_envelope_unsupported');
+            }
             $command = $this->rejectIncompatibleStart(
                 $instance,
                 $metadata->arguments,
@@ -2274,9 +2289,8 @@ final class WorkflowStub
             && in_array($run->status, [RunStatus::Pending, RunStatus::Running, RunStatus::Waiting], true);
 
         $protectionVersion = RunPayloadProtection::version($run);
-        if ($this->protectPayloads && $protectionVersion === null) {
-            throw new PayloadProtectionException('payload_protection_required');
-        }
+        $context = $commandContext ?? $this->resolvedCommandContext();
+        $this->assertCommandProtectionMode($run, $context->supportsProtectedPayloads());
         $codec = $run->payload_codec ?? CodecRegistry::defaultCodec();
 
         $command = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext(
@@ -3024,10 +3038,9 @@ final class WorkflowStub
                 return;
             }
 
-            $context = $this->resolvedCommandContext()
-                ->attributes();
-            $supportsProtection = $supportsProtection && $context['source'] !== 'waterline'
-                && ! $this->usesInternalCommandIdentity($context['context']);
+            $commandContext = $this->resolvedCommandContext();
+            $supportsProtection = $supportsProtection && $commandContext->supportsProtectedPayloads()
+                && ! $this->usesInternalCommandIdentity($commandContext->attributes()['context']);
 
             // A keyed retry is answered from its retained receipt before any run
             // resolution, so closure or continuation never admits it again.
@@ -3536,6 +3549,7 @@ final class WorkflowStub
         ?string $payloadCodec = null,
         ?string $payloadBlob = null,
         bool $runtimeReserved = false,
+        bool $supportsProtection = true,
     ): CommandResult {
         $this->validateCommandRequestId(CommandType::Signal);
 
@@ -3561,6 +3575,7 @@ final class WorkflowStub
             $payloadCodec,
             $payloadBlob,
             $runtimeReserved,
+            $supportsProtection,
             $observabilityContext,
             &$command,
             &$task,
@@ -3576,8 +3591,8 @@ final class WorkflowStub
                 ->lockForUpdate()
                 ->findOrFail($this->instance->id);
 
-            $context = $this->resolvedCommandContext()
-                ->attributes()['context'];
+            $commandContext = $this->resolvedCommandContext();
+            $context = $commandContext->attributes()['context'];
             $identity = ServiceCallEffectIdentity::fromContext($context);
             $bridgeIdentity = BridgeCommandIdentity::fromContext($context);
             if ($identity !== null || $bridgeIdentity !== null) {
@@ -3589,13 +3604,15 @@ final class WorkflowStub
                     ->lockForUpdate()
                     ->first() : $bridgeIdentity->find($instance, CommandType::Signal);
                 if ($existing instanceof WorkflowCommand) {
+                    RunPayloadProtection::refuseUnsupported($existing->run);
                     $command = $existing;
 
                     return;
                 }
             }
 
-            $supportsProtection = ! $runtimeReserved && $payloadBlob === null
+            $supportsProtection = $supportsProtection && $commandContext->supportsProtectedPayloads()
+                && ! $runtimeReserved && $payloadBlob === null
                 && $identity === null && $bridgeIdentity === null && $this->externalSignalRequestId === null;
 
             // A keyed retry is answered from its retained receipt before any run
@@ -4153,7 +4170,8 @@ final class WorkflowStub
                 ->findOrFail($this->instance->id);
 
             $commandContext = $this->signalWithStartCommandContext($intakeGroupId);
-            $supportsProtection = ! $this->usesInternalCommandIdentity($commandContext->attributes()['context']);
+            $supportsProtection = $commandContext->supportsProtectedPayloads()
+                && ! $this->usesInternalCommandIdentity($commandContext->attributes()['context']);
             \Workflow\V2\StateMachine\Binding\ChildReservationStore::assertOrdinaryStartAllowed($instance);
             // A keyed retry returns the original intake instead of recording a
             // second start/signal pair under a new intake group.
