@@ -2200,6 +2200,45 @@ final class DefaultWorkflowTaskBridge {
                 self.assertNotEqual(0, result.returncode, result.stdout)
                 self.assertIn("replay implementation changed but its corpus did not grow", result.stderr)
 
+    def test_namespace_task_selection_does_not_require_replay_growth(self) -> None:
+        source = self.root / "src/V2/Support/DefaultWorkflowTaskBridge.php"
+        original = """<?php
+final class DefaultWorkflowTaskBridge {
+    public function poll(?string $namespace = null): array {
+        if ($namespace !== null) {
+            $query->where($taskTable . '.namespace', $namespace);
+        }
+        return $query->get()->all();
+    }
+    private static function nonEmptyStrings(array $values): array { return array_filter($values); }
+    public function complete(): string { return 'base'; }
+}
+"""
+        source.write_text(original, encoding="utf-8")
+        self.commit_current_as_base()
+        corrected = original.replace(
+            "$query->where($taskTable . '.namespace', $namespace);",
+            "NamespaceScope::of([$namespace])->applyToOwnedTasks($query, $taskTable . '.namespace');",
+        )
+        source.write_text(corrected, encoding="utf-8")
+        result = self.validate()
+        self.assertEqual(0, result.returncode, result.stderr)
+
+        for changed in (
+            corrected.replace("of([$namespace])", "of(['another-namespace'])"),
+            corrected.replace("$taskTable . '.namespace'", "$taskTable . '.workflow_run_id'"),
+            corrected.replace("$namespace !== null", "$namespace === null"),
+            corrected.replace("?string $namespace = null", "?string $namespace, bool $extra = false"),
+            corrected.replace("return $query->get()", "WorkflowHistoryEvent::record($run, $type); return $query->get()"),
+            corrected.replace("applyToOwnedTasks($query", "applyToOwnedTasks($query->where('ready', true)"),
+            corrected.replace("return 'base'", "return 'changed'"),
+        ):
+            with self.subTest(changed=changed):
+                source.write_text(changed, encoding="utf-8")
+                result = self.validate()
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertIn("replay implementation changed but its corpus did not grow", result.stderr)
+
     def test_post_completion_scheduling_body_does_not_require_replay_growth(self) -> None:
         source = self.root / "src/V2/Support/DefaultWorkflowTaskBridge.php"
         original = """<?php
