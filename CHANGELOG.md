@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 2.46.0 - 2026-11-29
+
+- Embedded V2 applications can opt into authenticated payload protection with
+  namespace-scoped keys. This covers workflow and activity inputs and results,
+  recorded side effects, typed signals and updates, and supported child
+  workflows and schedules. Workers can replay retained history across write-key
+  rotation. Operator views identify protected values with an explicit marker.
+  (durable-workflow/.github#217)
+
 ## 2.45.1 - 2026-11-29
 
 - V2 webhook worker and control-plane routes now enforce the application's
