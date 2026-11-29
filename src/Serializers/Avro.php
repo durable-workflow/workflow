@@ -29,6 +29,8 @@ final class Avro implements SerializerInterface
 
     public const VALUE_SCHEMA_FINGERPRINT = "\xE2\xA3\x3D\xFF\x55\x80\x22\x37";
 
+    public const PROTECTED_VALUE_SCHEMA_FINGERPRINT = "\x0B\xA7\x0C\x3F\xD6\xC3\x11\xCA";
+
     public const VALUE_SCHEMA_JSON = '{"type":"record","name":"Value","namespace":"durable_workflow.protocol","fields":[{"name":"value","type":["null",{"type":"record","name":"BooleanValue","fields":[{"name":"boolean","type":"boolean"}]},{"type":"record","name":"LongValue","fields":[{"name":"long","type":"long"}]},{"type":"record","name":"DoubleValue","fields":[{"name":"double","type":"double"}]},{"type":"record","name":"BytesValue","fields":[{"name":"bytes","type":"bytes"}]},{"type":"record","name":"StringValue","fields":[{"name":"string","type":"string"}]},{"type":"record","name":"ArrayValue","fields":[{"name":"items","type":{"type":"array","items":"Value"}}]},{"type":"record","name":"MapValue","fields":[{"name":"entries","type":{"type":"map","values":"Value"}}]}]}]}';
 
     private static ?AvroSchema $valueSchema = null;
@@ -424,6 +426,13 @@ final class Avro implements SerializerInterface
 
     private static function schemaForFingerprint(string $fingerprint): AvroSchema
     {
+        if ($fingerprint === self::PROTECTED_VALUE_SCHEMA_FINGERPRINT) {
+            throw new CodecDecodeException(
+                'avro',
+                'payload_envelope_unsupported: ProtectedValue v1 requires an authenticated reader.',
+                'Open this envelope at its authoritative payload boundary using the configured protection keys.',
+            );
+        }
         if ($fingerprint !== self::VALUE_SCHEMA_FINGERPRINT) {
             throw new CodecDecodeException(
                 'avro',

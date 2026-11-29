@@ -16,7 +16,7 @@ final class PayloadProtection
 {
     private const ALGORITHM = 'xchacha20poly1305-ietf';
 
-    private const FRAME = "\xc3\x01\x0b\xa7\x0c\x3f\xd6\xc3\x11\xca";
+    private const FRAME = Avro::SINGLE_OBJECT_MAGIC . Avro::PROTECTED_VALUE_SCHEMA_FINGERPRINT;
 
     private const KEY_ID_PATTERN = '/\A[A-Za-z0-9._:-]{1,128}\z/D';
 

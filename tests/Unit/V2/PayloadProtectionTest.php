@@ -16,9 +16,6 @@ use Workflow\Serializers\PayloadProtectionException;
 #[RequiresPhpExtension('sodium')]
 final class PayloadProtectionTest extends TestCase
 {
-    // The published ProtectedValue v1 workflow-input-unicode-boundaries vector.
-    private const VECTOR = 'wwELpww/1sMRygIseGNoYWNoYTIwcG9seTEzMDUtaWV0Zhh2ZWN0b3Ita2V5LTEwAAECAwQFBgcICQoLDA0ODxAREhMUFRYXvgFdw+3crS3YLhFzKMbJO6wXtLjXWgIp4hR+GFK4P6+eU1xwtuYvZwsR393nmn5VkMkD1CH7Mx04rWlYM1HmnYdSxkk8C2a5hh2vf9ZR1u0JfdI7EvGlvobMbdJO7LkWOg==';
-
     private const KEY = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f";
 
     public function testOpensPublishedVectorAfterKeyRotation(): void
@@ -36,7 +33,7 @@ final class PayloadProtectionTest extends TestCase
             ],
             'n' => null,
             'u' => 'Iñtërnâtiônàlizætiøn ☃ 𐍈',
-        ], $rotated->open(self::VECTOR, $context));
+        ], $rotated->open(self::vector(), $context));
 
         $value = [AvroBinaryValue::fromBytes("\x00\xff"), 7, 7.0, 'result'];
         $sealed = $rotated->protect($value, $context);
@@ -58,7 +55,7 @@ final class PayloadProtectionTest extends TestCase
         $this->expectException(PayloadProtectionException::class);
         $this->expectExceptionMessage('payload_authentication_failed');
 
-        $transform->open(self::VECTOR, new PayloadProtectionContext($namespace, $boundary));
+        $transform->open(self::vector(), new PayloadProtectionContext($namespace, $boundary));
     }
 
     public static function invalidContexts(): iterable
@@ -74,7 +71,7 @@ final class PayloadProtectionTest extends TestCase
         $this->expectException(PayloadProtectionException::class);
         $this->expectExceptionMessage('payload_key_unavailable');
 
-        $transform->open(self::VECTOR, new PayloadProtectionContext('tenant-a', 'workflow_input'));
+        $transform->open(self::vector(), new PayloadProtectionContext('tenant-a', 'workflow_input'));
     }
 
     public function testDegradedConnectionCannotWritePlaintext(): void
@@ -118,12 +115,22 @@ final class PayloadProtectionTest extends TestCase
 
     public static function invalidFrames(): iterable
     {
-        $frame = (string) base64_decode(self::VECTOR, true);
+        $frame = (string) base64_decode(self::vector(), true);
         $tampered = substr($frame, 0, -1) . (substr($frame, -1) ^ "\x01");
 
         yield 'tampered ciphertext' => [base64_encode($tampered), 'payload_authentication_failed'];
         yield 'truncated ciphertext' => [base64_encode(substr($frame, 0, -1)), 'payload_envelope_unsupported'];
         yield 'trailing byte' => [base64_encode($frame . "\x00"), 'payload_envelope_unsupported'];
-        yield 'noncanonical base64' => [self::VECTOR . "\n", 'payload_envelope_unsupported'];
+        yield 'noncanonical base64' => [self::vector() . "\n", 'payload_envelope_unsupported'];
+    }
+
+    private static function vector(): string
+    {
+        // Published ProtectedValue v1 workflow-input-unicode-boundaries vector.
+        $fixture = json_decode((string) file_get_contents(
+            __DIR__ . '/../../Fixtures/V2/CodecRegression/avro-protected-value-requires-authenticated-reader.json',
+        ), true, flags: JSON_THROW_ON_ERROR);
+
+        return $fixture['framing']['wire_base64'];
     }
 }
