@@ -177,13 +177,24 @@ final class RunWorkflowTask implements ShouldQueue
         $deferred = null;
         $continuation = config('workflows.v2.live_execution.workflows', []) === []
             ? null : app(WorkflowContinuationCache::class)->session($this->job, $claimedAttempt);
+        $attempted = false;
 
         try {
             $nextTask = SqliteTransaction::forTask($this->taskId, function () use (
                 $executor,
-                $continuation,
+                &$continuation,
                 &$deferred,
+                &$attempted,
             ): ?WorkflowTask {
+                if ($attempted) {
+                    // A database deadlock can roll back the history after the
+                    // fiber advanced. Rebuild from durable history on retry.
+                    $continuation?->disable('transaction_retry');
+                    $continuation = null;
+                    $deferred = null;
+                }
+                $attempted = true;
+
                 /** @var WorkflowTask $task */
                 $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
                     ->lockForUpdate()
@@ -235,7 +246,7 @@ final class RunWorkflowTask implements ShouldQueue
                 $continuation?->offer($task);
 
                 return $nextTask;
-            });
+            }, attempts: ConfiguredV2Models::connection()->getDriverName() === 'sqlite' ? null : 3);
         } catch (PromotedBuildUnavailableException $refusal) {
             $continuation?->disable(PromotedBuildUnavailableException::REASON);
             $nextTask = $this->recordPromotedBuildRefusal($refusal);

@@ -3027,7 +3027,9 @@ final class WorkflowExecutor
                 $itemSequence,
                 $waitId,
                 $call,
-                false
+                false,
+                ($descriptor['group_path'][0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING
+                    ? $parallelMetadata : [],
             );
         }
         $group->pending = true;
@@ -3151,7 +3153,9 @@ final class WorkflowExecutor
                     $itemSequence,
                     $signalWaitId,
                     $call,
-                    false
+                    false,
+                    ($descriptor['group_path'][0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING
+                        ? $parallelMetadata : [],
                 );
             }
         }
@@ -3495,6 +3499,7 @@ final class WorkflowExecutor
         string $waitId,
         AwaitWithTimeoutCall $awaitWithTimeout,
         bool $parkRun = true,
+        array $parallelMetadata = [],
     ): WorkflowTask {
         $fireAt = now()
             ->addSeconds($awaitWithTimeout->seconds);
@@ -3517,6 +3522,7 @@ final class WorkflowExecutor
             'condition_wait_id' => $waitId,
             'condition_key' => $awaitWithTimeout->conditionKey,
             'condition_definition_fingerprint' => $awaitWithTimeout->conditionDefinitionFingerprint,
+            ...$parallelMetadata,
         ], $task);
 
         /** @var WorkflowTask $timerTask */
@@ -3531,6 +3537,7 @@ final class WorkflowExecutor
                 'condition_wait_id' => $waitId,
                 'condition_key' => $awaitWithTimeout->conditionKey,
                 'condition_definition_fingerprint' => $awaitWithTimeout->conditionDefinitionFingerprint,
+                ...$parallelMetadata,
             ], static fn (mixed $value): bool => $value !== null),
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -3551,6 +3558,7 @@ final class WorkflowExecutor
         string $waitId,
         SignalCall $signalCall,
         bool $parkRun = true,
+        array $parallelMetadata = [],
     ): WorkflowTask {
         $timeoutSeconds = $signalCall->timeoutSeconds ?? 0;
         $fireAt = now()
@@ -3573,6 +3581,7 @@ final class WorkflowExecutor
             'timer_kind' => 'signal_timeout',
             'signal_wait_id' => $waitId,
             'signal_name' => $signalCall->name,
+            ...$parallelMetadata,
         ], $task);
 
         /** @var WorkflowTask $timerTask */
@@ -3586,6 +3595,7 @@ final class WorkflowExecutor
                 'timer_id' => $timer->id,
                 'signal_wait_id' => $waitId,
                 'signal_name' => $signalCall->name,
+                ...$parallelMetadata,
             ],
             'connection' => $run->connection,
             'queue' => $run->queue,
@@ -4396,7 +4406,7 @@ final class WorkflowExecutor
                 ?? $childRun->outputPayloadCodec()
             : null;
 
-        return WorkflowHistoryEvent::record($run, $eventType, array_filter([
+        $resolution = WorkflowHistoryEvent::record($run, $eventType, array_filter([
             'sequence' => $sequence,
             'workflow_link_id' => $link?->id,
             'child_call_id' => ChildRunHistory::childCallIdForSequence($run, $sequence),
@@ -4435,6 +4445,9 @@ final class WorkflowExecutor
                 : null,
             ...($parallelMetadata ?? []),
         ], static fn ($value): bool => $value !== null), $task);
+        ParallelGroupCancellation::recordBeforeWake($run, $resolution);
+
+        return $resolution;
     }
 
     private function waitForNextResumeSource(
@@ -6619,7 +6632,7 @@ final class WorkflowExecutor
             $event = $this->waitResolutionEvent($run, $call, $itemSequence);
 
             if (! $event instanceof WorkflowHistoryEvent
-                || ($group->failurePolicy === AllCall::PROPAGATE && ClosingRunOpenWork::settledAtClose($event))) {
+                || ($group->failurePolicy !== null && ClosingRunOpenWork::settledAtClose($event))) {
                 $allResolved = false;
 
                 continue;

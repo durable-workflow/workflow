@@ -74,9 +74,13 @@ final class SqliteTransaction
      * @param Closure(Connection): T $operation
      * @return T
      */
-    public static function forTask(string $taskId, Closure $operation, ?int $admissionDeadline = null): mixed
-    {
-        return self::run($operation, admission: static function () use ($taskId): void {
+    public static function forTask(
+        string $taskId,
+        Closure $operation,
+        ?int $admissionDeadline = null,
+        ?int $attempts = null,
+    ): mixed {
+        return self::run($operation, attempts: $attempts, admission: static function () use ($taskId): void {
             $task = ConfiguredV2Models::query('task_model', \Workflow\V2\Models\WorkflowTask::class);
             $key = $task->getModel()
                 ->getKeyName();

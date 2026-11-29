@@ -5960,7 +5960,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 ?? $childRun->outputPayloadCodec()
             : null;
 
-        return WorkflowHistoryEvent::record($run, $eventType, array_filter([
+        $resolution = WorkflowHistoryEvent::record($run, $eventType, array_filter([
             'sequence' => $sequence,
             'workflow_link_id' => $link?->id,
             'child_call_id' => ChildRunHistory::childCallIdForSequence($run, $sequence),
@@ -5999,6 +5999,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 : null,
             ...($parallelMetadata ?? []),
         ], static fn ($value): bool => $value !== null), $task);
+        ParallelGroupCancellation::recordBeforeWake($run, $resolution);
+
+        return $resolution;
     }
 
     /**

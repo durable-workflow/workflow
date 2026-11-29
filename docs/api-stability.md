@@ -794,16 +794,27 @@ preference; both produce identical `Support\*` Call value objects or
 deterministic workflow-time values, and both route metadata upserts through
 the same command path.
 
-The embedded helpers `Workflow\V2\all()` and `Workflow\V2\parallel()` accept
-`failurePolicy: 'propagate'` to raise the first member failure in durable
-history order. The policy is recorded
-with the group, including each nested frame. Use the same explicit policy on
-every nested `all()` or `parallel()` call. Open siblings keep their existing
-cancellation and run-close policies.
-When the argument is omitted, embedded replay uses the earliest recorded
-failure timestamp in milliseconds and breaks ties by leaf index. Keep that
-argument omitted on code paths that replay groups originally recorded
-without a policy.
+The embedded helpers `Workflow\V2\all()` and `Workflow\V2\parallel()` raise a
+member failure as soon as it is recorded. With the default behavior, open
+siblings keep running under their existing cancellation and run-close policies.
+Replay uses the earliest recorded failure timestamp in milliseconds and breaks
+ties by leaf index when the argument is omitted. Keep it omitted on code paths
+that replay groups originally recorded without a policy.
+
+Set `failurePolicy` on every nested `all()` or `parallel()` frame to the same
+value. The engine records the policy with each frame.
+
+- `'propagate'` raises the first member failure in durable history order and
+  leaves open siblings running.
+- `'cancel_remaining'` raises the first member failure in durable history
+  order. The same transaction cancels open activities, timers and waits and
+  requests cooperative cancellation for children configured with `TryCancel`.
+  Children with `Abandon` keep running. Use one of these two child policies
+  when authoring this group. Activities that already ran can have external
+  effects even when their outcomes are later fenced by cancellation.
+- `'settle'` waits for every member and returns a `ParallelOutcome` for each
+  leaf in authored order with the same nested shape as the calls. Use
+  `succeeded()` to distinguish a value, including `null`, from a failure.
 
 Durable calls in `try`/`finally` follow normal workflow control flow: cleanup
 can suspend for activities, timers, and memo writes after success or a handled

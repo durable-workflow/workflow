@@ -530,6 +530,9 @@ final class ActivityOutcomeRecorder
                 ? ActivityStatus::Completed
                 : ActivityStatus::Failed;
 
+            if ($resolutionEvent instanceof WorkflowHistoryEvent) {
+                ParallelGroupCancellation::recordBeforeWake($run, $resolutionEvent);
+            }
             if (
                 $parallelMetadataPath !== []
                 && ! ParallelChildGroup::shouldWakeParentOnActivityClosure(
@@ -579,7 +582,7 @@ final class ActivityOutcomeRecorder
             self::projectRun($run, $parallelMetadataPath === [] ? $resolutionEvent : null);
 
             return self::recorded($resumeTask);
-        }, admissionDeadline: $admissionDeadline);
+        }, admissionDeadline: $admissionDeadline, attempts: $sqlite ? null : 3);
     }
 
     /**

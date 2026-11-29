@@ -20,6 +20,7 @@ final class ActivityCancellation
 {
     /**
      * @param array<string, mixed>|null $scopeCancellation
+     * @param array<string, mixed>|null $parallelGroupCancellation
      */
     public static function record(
         WorkflowRun $run,
@@ -30,6 +31,7 @@ final class ActivityCancellation
         ?ScopedCancellationPreparation $scopePreparation = null,
         ?TerminalCancellationHistory $terminalHistory = null,
         ?string $cancellationReason = null,
+        ?array $parallelGroupCancellation = null,
     ): ?WorkflowHistoryEvent {
         $terminalHistory?->assertRun($run);
         if ($scopeCancellation !== null) {
@@ -72,7 +74,7 @@ final class ActivityCancellation
         $attempt = self::currentAttempt($execution);
 
         if ($attempt instanceof ActivityAttempt && $attempt->status !== ActivityAttemptStatus::Cancelled
-            && ($scopeCancellation === null || ! in_array(
+            && (($scopeCancellation === null && $parallelGroupCancellation === null) || ! in_array(
                 $attempt->status,
                 [ActivityAttemptStatus::Completed, ActivityAttemptStatus::Failed],
                 true
@@ -123,6 +125,12 @@ final class ActivityCancellation
         }
         if ($cancellationReason !== null) {
             $payload['cancellation_reason'] = $cancellationReason;
+        }
+        if ($parallelGroupCancellation !== null) {
+            $payload += ParallelChildGroup::payloadForPath(
+                ParallelChildGroup::metadataPathForSequence($run, (int) $execution->sequence),
+            );
+            $payload['parallel_group_cancellation'] = $parallelGroupCancellation;
         }
 
         if (LocalActivityRuntime::isExecution($execution)) {

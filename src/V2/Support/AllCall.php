@@ -7,10 +7,13 @@ namespace Workflow\V2\Support;
 use LogicException;
 use Throwable;
 use Workflow\V2\Contracts\YieldedCommand;
+use Workflow\V2\Enums\CancellationPolicy;
 
 class AllCall implements YieldedCommand
 {
     public const PROPAGATE = 'propagate';
+
+    public const CANCEL_REMAINING = 'cancel_remaining';
 
     public const SETTLE = 'settle';
 
@@ -85,6 +88,10 @@ class AllCall implements YieldedCommand
             if ($call instanceof self && $call->failurePolicy !== $failurePolicy) {
                 throw new LogicException('Nested all() frames must use the same failure policy.');
             }
+            if ($failurePolicy === self::CANCEL_REMAINING && $call instanceof ChildWorkflowCall
+                && $call->options?->cancellationPolicy === CancellationPolicy::WaitCancellationCompleted) {
+                throw new LogicException('parallel_group_wait_cancellation_unqualified');
+            }
 
             $normalized[] = $call;
             $keys[] = $key;
@@ -108,7 +115,7 @@ class AllCall implements YieldedCommand
 
     public static function supportsFailurePolicy(mixed $policy): bool
     {
-        return in_array($policy, [self::PROPAGATE, self::SETTLE], true);
+        return in_array($policy, [self::PROPAGATE, self::CANCEL_REMAINING, self::SETTLE], true);
     }
 
     /**

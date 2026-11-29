@@ -87,7 +87,8 @@ final class ParallelChildGroup
      */
     public static function supportsBatchedChildScheduling(AllCall $call, array $descriptors): bool
     {
-        if ($call::class !== AllCall::class || $call->mode !== 'all') {
+        if ($call::class !== AllCall::class || $call->mode !== 'all'
+            || $call->failurePolicy === AllCall::CANCEL_REMAINING) {
             return false;
         }
 
@@ -742,6 +743,28 @@ final class ParallelChildGroup
         return self::resolutionEventForMember($run, $baseSequence, $size, 'settled');
     }
 
+    /**
+     * @internal
+     * @return Collection<int, WorkflowHistoryEvent>
+     */
+    public static function lockedParentHistory(WorkflowRun $parentRun): Collection
+    {
+        $events = $parentRun->historyEvents();
+        $model = $events->getRelated();
+        $connection = $model->getConnection();
+        if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            // A table scan can lock an uncommitted sibling event while that
+            // sibling waits for our parent-run lock. Use the migration's
+            // per-run index, including Laravel's configured table/index prefix.
+            $connection->getSchemaBuilder();
+            $index = (new Blueprint($connection, $model->getTable()))
+                ->unique(['workflow_run_id', 'sequence'])->index;
+            $events->forceIndex($index);
+        }
+        return $events->lockForUpdate()
+            ->get();
+    }
+
     private static function refreshPersistedHistory(WorkflowRun $run): void
     {
         if (! $run->exists) {
@@ -771,6 +794,18 @@ final class ParallelChildGroup
     ): bool {
         if (($metadataPath[0]['parallel_group_policy'] ?? null) === AllCall::SETTLE) {
             return self::groupCompleted($parentRun, $metadataPath[0], $lockHistoryForUpdate, acceptFailures: true);
+        }
+        if (($metadataPath[0]['parallel_group_policy'] ?? null) === AllCall::CANCEL_REMAINING) {
+            if ($lockHistoryForUpdate) {
+                $parentRun->setRelation('historyEvents', self::lockedParentHistory($parentRun));
+            } else {
+                self::refreshPersistedHistory($parentRun);
+            }
+            $failure = ParallelGroupCancellation::firstFailure($parentRun, $metadataPath[0]['parallel_group_id']);
+            if ($failure instanceof WorkflowHistoryEvent) {
+                return ($failure->payload['parallel_group_path'][0]['parallel_group_index'] ?? null)
+                    === $metadataPath[0]['parallel_group_index'];
+            }
         }
 
         $successful = ! (
@@ -1097,27 +1132,6 @@ final class ParallelChildGroup
         }
 
         return true;
-    }
-
-    /**
-     * @return Collection<int, WorkflowHistoryEvent>
-     */
-    private static function lockedParentHistory(WorkflowRun $parentRun): Collection
-    {
-        $events = $parentRun->historyEvents();
-        $model = $events->getRelated();
-        $connection = $model->getConnection();
-        if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
-            // A table scan can lock an uncommitted sibling event while that
-            // sibling waits for our parent-run lock. Use the migration's
-            // per-run index, including Laravel's configured table/index prefix.
-            $connection->getSchemaBuilder();
-            $index = (new Blueprint($connection, $model->getTable()))
-                ->unique(['workflow_run_id', 'sequence'])->index;
-            $events->forceIndex($index);
-        }
-        return $events->lockForUpdate()
-            ->get();
     }
 
     /**

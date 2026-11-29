@@ -16,6 +16,8 @@ final class TimerCancellation
 {
     /**
      * @param array<string, mixed>|null $cancellationScope
+     * @param array<string, mixed>|null $parallelGroupCancellation
+     * @param list<array<string, mixed>>|null $parallelGroupPath
      */
     public static function record(
         WorkflowRun $run,
@@ -25,6 +27,8 @@ final class TimerCancellation
         ?CarbonInterface $cancelledAt = null,
         ?array $cancellationScope = null,
         ?TerminalCancellationHistory $terminalHistory = null,
+        ?array $parallelGroupCancellation = null,
+        ?array $parallelGroupPath = null,
     ): WorkflowHistoryEvent {
         $terminalHistory?->assertRun($run);
         if ($terminalHistory === null) {
@@ -64,7 +68,10 @@ final class TimerCancellation
             'signal_name' => self::stringValue($scheduledPayload['signal_name'] ?? null),
             'cancelled_at' => $cancelledAt->toJSON(),
             'cancellation_scope' => $cancellationScope,
-            ...ParallelChildGroup::payloadForPath(ParallelChildGroup::metadataPathFromPayload($scheduledPayload)),
+            'parallel_group_cancellation' => $parallelGroupCancellation,
+            ...ParallelChildGroup::payloadForPath(
+                $parallelGroupPath ?? ParallelChildGroup::metadataPathFromPayload($scheduledPayload),
+            ),
         ], static fn (mixed $value): bool => $value !== null), $task, $command, $terminalHistory);
 
         if ($run->relationLoaded('historyEvents')) {
