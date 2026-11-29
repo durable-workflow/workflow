@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 2.45.0 - 2026-11-29
+
+- Embedded V2 run listings support Server visibility queries over workflow
+  fields, time ranges, and typed search attributes. Queries apply within the
+  selected namespace before pagination. (durable-workflow/.github#224)
+
 ## 2.44.0 - 2026-11-29
 
 - Embedded V2 `all()` and `parallel()` can cancel eligible remaining members
