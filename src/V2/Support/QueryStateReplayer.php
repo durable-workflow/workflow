@@ -1662,6 +1662,16 @@ final class QueryStateReplayer
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run): mixed
     {
         $payload = is_array($event->payload) ? $event->payload : [];
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $this->stringValue($payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                $payload['arguments'] ?? null,
+            );
+        }
+
         $serialized = $payload['value'] ?? null;
 
         if (is_string($serialized)) {

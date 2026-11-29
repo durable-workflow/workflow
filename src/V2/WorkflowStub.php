@@ -3481,6 +3481,7 @@ final class WorkflowStub
         /** @var WorkflowCommand|null $command */
         $command = null;
         $task = null;
+        $preparedProtectedSignal = null;
         /** @var array{verified: bool}|null $retained */
         $retained = null;
         $observabilityContext = $runtimeReserved ? null : TraceCarrier::captureConfigured();
@@ -3494,7 +3495,8 @@ final class WorkflowStub
             $observabilityContext,
             &$command,
             &$task,
-            &$retained
+            &$retained,
+            &$preparedProtectedSignal,
         ): void {
             $command = null;
             $task = null;
@@ -3524,6 +3526,9 @@ final class WorkflowStub
                 }
             }
 
+            $supportsProtection = ! $runtimeReserved && $payloadBlob === null
+                && $identity === null && $bridgeIdentity === null && $this->externalSignalRequestId === null;
+
             // A keyed retry is answered from its retained receipt before any run
             // resolution, so closure or continuation never admits it again.
             $retainedReceipt = $this->retainedCommandForRequest(
@@ -3535,6 +3540,7 @@ final class WorkflowStub
                     $arguments,
                     $runtimeReserved
                 ),
+                $supportsProtection,
             );
 
             if ($retainedReceipt !== null) {
@@ -3552,7 +3558,7 @@ final class WorkflowStub
                 return;
             }
 
-            $target = $this->signalRunOrRejection($instance, $name, $arguments, $payloadCodec);
+            $target = $this->signalRunOrRejection($instance, $name, $arguments, $payloadCodec, $supportsProtection);
             if ($target instanceof WorkflowCommand) {
                 $command = $target;
                 return;
@@ -3595,6 +3601,7 @@ final class WorkflowStub
                             [],
                             $payloadCodec,
                             $signalAdmission['payload'] ?? [],
+                            protectedRun: $run,
                         ),
                     );
                     $this->recordRejectedSignal($command, $name, $arguments);
@@ -3616,6 +3623,7 @@ final class WorkflowStub
                             $arguments,
                             $validatedArguments['validation_errors'],
                             $payloadCodec,
+                            protectedRun: $run,
                         ),
                     );
                     $this->recordRejectedSignal($command, $name, $arguments, $validatedArguments['validation_errors']);
@@ -3635,7 +3643,7 @@ final class WorkflowStub
                     CommandType::Signal,
                     'structural_limit_exceeded',
                     $this->commandTargetScope(),
-                    $this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec),
+                    $this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec, protectedRun: $run),
                 );
                 $this->recordRejectedSignal($command, $name, $arguments);
 
@@ -3645,7 +3653,31 @@ final class WorkflowStub
             $signalCodec = CodecRegistry::canonicalize(
                 $payloadCodec ?? $run->payload_codec ?? CodecRegistry::defaultCodec(),
             );
-            $serializedSignalArguments = $payloadBlob ?? Serializer::serializeWithCodec($signalCodec, $arguments);
+            $protectionVersion = RunPayloadProtection::version($run);
+            if ($protectionVersion === null) {
+                $serializedSignalArguments = $payloadBlob ?? Serializer::serializeWithCodec($signalCodec, $arguments);
+            } else {
+                $intent = $this->signalIntentDigestFromArguments($name, $arguments);
+                if (($preparedProtectedSignal['run_id'] ?? null) !== $run->id
+                    || ($preparedProtectedSignal['intent'] ?? null) !== $intent) {
+                    $preparedProtectedSignal = [
+                        'run_id' => $run->id,
+                        'intent' => $intent,
+                        'payload' => ExternalPayloads::externalizeForNamespace(
+                            RunPayloadProtection::seal(
+                                $protectionVersion,
+                                $run->namespace,
+                                $signalCodec,
+                                'signal_input',
+                                array_values($arguments),
+                            ),
+                            $signalCodec,
+                            $run->namespace,
+                        ),
+                    ];
+                }
+                $serializedSignalArguments = $preparedProtectedSignal['payload'];
+            }
 
             $command = $this->rejectOversizedSignal(
                 $instance,
@@ -3665,7 +3697,7 @@ final class WorkflowStub
                 $name,
                 $arguments,
                 $signalCodec,
-                $payloadBlob,
+                $protectionVersion === null ? $payloadBlob : $serializedSignalArguments,
                 $observabilityContext,
             );
 
@@ -3732,10 +3764,11 @@ final class WorkflowStub
         string $name,
         array $arguments,
         ?string $payloadCodec,
+        bool $supportsProtection,
     ): WorkflowRun|WorkflowCommand {
         $currentRun = $this->currentRunForInstance($instance, true);
-        RunPayloadProtection::refuseUnsupported($currentRun);
         if (! $currentRun instanceof WorkflowRun) {
+            $this->assertSignalProtectionMode(null, $supportsProtection);
             $command = $this->rejectCommand(
                 $instance,
                 null,
@@ -3754,7 +3787,7 @@ final class WorkflowStub
             $run = self::runQuery()
                 ->lockForUpdate()
                 ->findOrFail($this->selectedRunId);
-            RunPayloadProtection::refuseUnsupported($run);
+            $this->assertSignalProtectionMode($run, $supportsProtection);
 
             if ($run->id !== $currentRun->id) {
                 $command = $this->rejectCommand(
@@ -3763,9 +3796,12 @@ final class WorkflowStub
                     CommandType::Signal,
                     'selected_run_not_current',
                     $this->commandTargetScope(),
-                    array_merge($this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec), [
-                        'resolved_workflow_run_id' => $currentRun->id,
-                    ]),
+                    array_merge(
+                        $this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec, protectedRun: $run),
+                        [
+                            'resolved_workflow_run_id' => $currentRun->id,
+                        ]
+                    ),
                 );
                 $this->recordRejectedSignal($command, $name, $arguments);
 
@@ -3773,6 +3809,7 @@ final class WorkflowStub
             }
         } else {
             $run = $currentRun;
+            $this->assertSignalProtectionMode($run, $supportsProtection);
         }
 
         if (in_array($run->status, [
@@ -3787,7 +3824,7 @@ final class WorkflowStub
                 CommandType::Signal,
                 'run_not_active',
                 $this->commandTargetScope(),
-                $this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec),
+                $this->signalCommandPayloadAttributes($name, $arguments, [], $payloadCodec, protectedRun: $run),
             );
             $this->recordRejectedSignal($command, $name, $arguments);
 
@@ -3795,6 +3832,16 @@ final class WorkflowStub
         }
 
         return $run;
+    }
+
+    private function assertSignalProtectionMode(?WorkflowRun $run, bool $supportsProtection): void
+    {
+        if (! $supportsProtection) {
+            RunPayloadProtection::refuseUnsupported($run);
+        }
+        if ($this->protectPayloads && RunPayloadProtection::version($run) === null) {
+            throw new PayloadProtectionException('payload_protection_required');
+        }
     }
 
     private function recordSignalReceivedHistory(
@@ -3830,6 +3877,24 @@ final class WorkflowStub
         ?string $payloadBlob,
         ?array $observabilityContext,
     ): WorkflowCommand {
+        if (RunPayloadProtection::version($run) !== null) {
+            return WorkflowCommand::record($instance, $run, $this->commandAttributes([
+                'command_type' => CommandType::Signal->value,
+                'observability_context' => $observabilityContext,
+                'target_scope' => $this->commandTargetScope(),
+                'status' => CommandStatus::Accepted->value,
+                'outcome' => CommandOutcome::SignalReceived->value,
+                ...$this->signalCommandPayloadAttributes(
+                    $name,
+                    $arguments,
+                    payloadCodec: $signalCodec,
+                    protectedRun: $run,
+                    protectedPayload: $payloadBlob,
+                ),
+                'accepted_at' => now(),
+            ]));
+        }
+
         $storedExternally = $payloadBlob !== null && ExternalPayloads::isStoredReference($payloadBlob);
         $attributes = $this->commandAttributes([
             'command_type' => CommandType::Signal->value,
@@ -3882,9 +3947,24 @@ final class WorkflowStub
                 CommandType::Signal,
                 'structural_limit_exceeded',
                 $this->commandTargetScope(),
-                array_merge($this->structuralLimitExceededCommandPayloadAttributes($name, $signalCodec, $e), [
-                    'intent_digest' => $this->signalIntentDigestFromArguments($name, $signalArguments),
-                ]),
+                RunPayloadProtection::version($run) === null
+                    ? array_merge($this->structuralLimitExceededCommandPayloadAttributes($name, $signalCodec, $e), [
+                        'intent_digest' => $this->signalIntentDigestFromArguments($name, $signalArguments),
+                    ])
+                    : $this->signalCommandPayloadAttributes(
+                        $name,
+                        $signalArguments,
+                        [
+                            'arguments' => [$e->getMessage()],
+                        ],
+                        $signalCodec,
+                        [
+                            'structural_limit_kind' => $e->limitKind->value,
+                            'structural_limit_value' => $e->currentValue,
+                            'structural_limit_configured' => $e->configuredLimit,
+                        ],
+                        protectedRun: $run,
+                    ),
             );
             $this->recordRejectedSignal($command, $name, [], [
                 'arguments' => [$e->getMessage()],
@@ -5145,6 +5225,7 @@ final class WorkflowStub
         array $arguments,
         array $validationErrors = [],
     ): WorkflowSignal {
+        $protected = $command->protectedSignal() !== null;
         /** @var WorkflowSignal $signal */
         $signal = WorkflowSignal::query()->create([
             'workflow_command_id' => $command->id,
@@ -5158,8 +5239,8 @@ final class WorkflowStub
             'outcome' => $command->outcome?->value,
             'command_sequence' => $command->command_sequence,
             'payload_codec' => $command->payload_codec,
-            'arguments' => Serializer::serializeWithCodec($command->payload_codec, $arguments),
-            'validation_errors' => $validationErrors === [] ? $command->validationErrors() : $validationErrors,
+            'arguments' => $protected ? null : Serializer::serializeWithCodec($command->payload_codec, $arguments),
+            'validation_errors' => $protected || $validationErrors === [] ? $command->validationErrors() : $validationErrors,
             'rejection_reason' => $command->rejection_reason,
             'rejected_at' => $command->rejected_at,
             'closed_at' => $command->rejected_at,
@@ -5293,6 +5374,7 @@ final class WorkflowStub
         WorkflowInstance $instance,
         CommandType $type,
         callable $digestForRun,
+        bool $supportsProtectedSignal = false,
     ): ?array {
         $context = $this->resolvedCommandContext()
             ->attributes()['context'];
@@ -5310,6 +5392,23 @@ final class WorkflowStub
             : null;
         $run = $run instanceof WorkflowRun ? $run : null;
         $digest = $digestForRun($run);
+        $protectedSignal = $retained->protectedSignal();
+        if ($protectedSignal !== null) {
+            if (! $supportsProtectedSignal) {
+                throw new PayloadProtectionException('payload_envelope_unsupported');
+            }
+            if (! CommandIntent::isDigest($retained->intentDigest())) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+            $digest = RunPayloadProtection::commandIntent(
+                $protectedSignal['version'],
+                $run?->namespace ?? $instance->namespace,
+                $retained->payload_codec ?? 'avro',
+                'signal_input',
+                $digest,
+                $protectedSignal['intent_key_id'],
+            )['digest'];
+        }
 
         return [
             'command' => $retained,
@@ -5467,11 +5566,47 @@ final class WorkflowStub
         array $validationErrors = [],
         ?string $payloadCodec = null,
         array $extraPayload = [],
+        ?WorkflowRun $protectedRun = null,
+        ?string $protectedPayload = null,
     ): array {
         $codec = $payloadCodec ?? CodecRegistry::defaultCodec();
+        $intent = $this->signalIntentDigestFromArguments($name, $arguments);
+        $version = RunPayloadProtection::version($protectedRun);
+        if ($version !== null) {
+            $authenticated = RunPayloadProtection::commandIntent(
+                $version,
+                $protectedRun->namespace,
+                $codec,
+                'signal_input',
+                $intent,
+            );
+            // Rejections retain bounded field diagnostics and an authenticated
+            // intent receipt. No rejected business arguments are persisted.
+            $validationErrors = $validationErrors === [] ? [] : [
+                'arguments' => ['Invalid protected signal arguments.'],
+            ];
+
+            return [
+                'intent_digest' => $authenticated['digest'],
+                'payload_codec' => $codec,
+                'payload' => $protectedPayload,
+                'context' => array_replace($this->resolvedCommandContext()->attributes()['context'], [
+                    'signal_name' => $name,
+                    'protected_signal' => [
+                        'version' => $version,
+                        'name' => $name,
+                        'intent_key_id' => $authenticated['key_id'],
+                        'validation_errors' => $validationErrors,
+                        'diagnostics' => array_intersect_key($extraPayload, array_flip([
+                            'structural_limit_kind', 'structural_limit_value', 'structural_limit_configured',
+                        ])),
+                    ],
+                ]),
+            ];
+        }
 
         return [
-            'intent_digest' => $this->signalIntentDigestFromArguments($name, $arguments),
+            'intent_digest' => $intent,
             'payload_codec' => $codec,
             'payload' => Serializer::serializeWithCodec($codec, array_merge([
                 'name' => $name,

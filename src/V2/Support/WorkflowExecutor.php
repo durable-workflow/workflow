@@ -720,6 +720,7 @@ final class WorkflowExecutor
             && ! $current instanceof AwaitWithTimeoutCall
             && ! $current instanceof ActivityCall
             && ! $current instanceof AllCall
+            && ! $current instanceof SignalCall
             && ! $current instanceof SideEffectCall
             && ! $current instanceof VersionCall
             && ! $current instanceof UpsertSearchAttributesCall
@@ -1947,6 +1948,9 @@ final class WorkflowExecutor
                 RedriveReplayClock::recordedAt($signalEvent),
             );
         } catch (Throwable $throwable) {
+            if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
+                throw $throwable;
+            }
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
             return null;
         }
@@ -2324,6 +2328,7 @@ final class WorkflowExecutor
             foreach ($leafDescriptors as $descriptor) {
                 $member = $descriptor['call'];
                 if (! $member instanceof ActivityCall
+                    && ! $member instanceof SignalCall
                     && ! $member instanceof TimerCall
                     && ! $member instanceof AwaitCall
                     && ! $member instanceof AwaitWithTimeoutCall) {
@@ -4250,7 +4255,20 @@ final class WorkflowExecutor
         string $signalWaitId,
         ?array $parallelMetadata = null,
     ): WorkflowHistoryEvent {
-        $value = $this->signalPayloadValue($run, $command, $signalCall->name);
+        $version = RunPayloadProtection::version($run);
+        if ($version === null) {
+            $value = $this->signalPayloadValue($run, $command, $signalCall->name);
+        } else {
+            if (($command->protectedSignal()['version'] ?? null) !== $version) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+            RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $command->payload_codec ?? 'avro',
+                $command->payload,
+            );
+        }
         $signal = WorkflowSignal::query()
             ->where('workflow_command_id', $command->id)
             ->first();
@@ -4273,11 +4291,25 @@ final class WorkflowExecutor
             MessageStreamCursor::advanceCursor($run, (int) $command->message_sequence, $task);
         }
 
-        $storedValue = ExternalPayloads::externalizeForNamespace(
-            Serializer::serializeWithCodec($run->payload_codec, $value),
-            $run->payload_codec,
-            is_string($run->namespace) ? $run->namespace : null,
-        );
+        if ($version === null) {
+            $storedValue = ExternalPayloads::externalizeForNamespace(
+                Serializer::serializeWithCodec($run->payload_codec, $value),
+                $run->payload_codec,
+                is_string($run->namespace) ? $run->namespace : null,
+            );
+            $resolution = [
+                'value' => ExternalPayloads::historyValue($storedValue, $run->payload_codec, $run->namespace),
+            ];
+        } else {
+            $resolution = [
+                'arguments' => ExternalPayloads::historyValue(
+                    $command->payload,
+                    $command->payload_codec,
+                    $run->namespace
+                ),
+                'payload_codec' => $command->payload_codec,
+            ];
+        }
 
         $event = WorkflowHistoryEvent::record($run, HistoryEventType::SignalApplied, array_filter([
             'workflow_command_id' => $command->id,
@@ -4285,7 +4317,7 @@ final class WorkflowExecutor
             'signal_name' => $signalCall->name,
             'signal_wait_id' => $signalWaitId,
             'sequence' => $sequence,
-            'value' => ExternalPayloads::historyValue($storedValue, $run->payload_codec, $run->namespace),
+            ...$resolution,
             ...($parallelMetadata ?? []),
         ], static fn (mixed $payloadValue): bool => $payloadValue !== null), $task, $command);
         if (ExecutionTracing::enabled()) {
@@ -4375,6 +4407,16 @@ final class WorkflowExecutor
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
     {
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::signalValue(
+                $version,
+                $run->namespace,
+                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                $event->payload['arguments'] ?? null,
+            );
+        }
+
         $serialized = ExternalPayloads::payloadBlob(
             $event->payload['value'] ?? null,
             $run?->payload_codec,

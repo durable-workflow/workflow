@@ -143,6 +143,29 @@ final class PayloadProtection
         return is_string($prefix) && str_starts_with($prefix, self::FRAME);
     }
 
+    /**
+     * @internal
+     * @return array{key_id: string, digest: string}
+     */
+    public function authenticateCommandIntent(
+        #[SensitiveParameter] string $canonicalDigest,
+        PayloadProtectionContext $context,
+        ?string $keyId = null,
+    ): array {
+        $id = $keyId ?? $this->activeKeyId;
+        if ($id === null || ! array_key_exists($id, $this->keys)) {
+            throw new PayloadProtectionException('payload_key_unavailable');
+        }
+
+        $domain = "durable-workflow.command-intent\0\x01" . $context->authenticatedData(self::ALGORITHM, $id);
+        $key = hash_hkdf('sha256', $this->keys[$id], 32, $domain);
+
+        return [
+            'key_id' => $id,
+            'digest' => hash_hmac('sha256', $canonicalDigest, $key),
+        ];
+    }
+
     private function openValue(
         #[SensitiveParameter] string $blob,
         PayloadProtectionContext $context,

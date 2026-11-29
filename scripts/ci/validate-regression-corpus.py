@@ -161,6 +161,7 @@ OFFICIAL_BINDING_CONSUMER_SUPPORT = {
         "tests/Feature/V2/V2EmbeddedReplayRegressionCorpusTest.php",
         "tests/Unit/V2/ReplayRegressionCorpusTest.php",
         "tests/Support/ProtectedReplayFixture.php",
+        "tests/Fixtures/V2/TestProtectedSignalWorkflow.php",
         "tests/Fixtures/V2/EntityReferences/Order.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceAdapter.php",
         "tests/Fixtures/V2/EntityReferences/OrderReferenceResolver.php",
@@ -661,7 +662,10 @@ def _consumer_payload(
                 payload,
                 f"{context}.{field}",
                 default_codec,
-                allow_protected=event_type in {"ActivityCompleted", "SideEffectRecorded"} and field == "result",
+                allow_protected=(
+                    event_type in {"ActivityCompleted", "SideEffectRecorded"} and field == "result"
+                    or event_type in {"SignalReceived", "SignalApplied"} and field == "arguments"
+                ),
             )
         except CorpusError as error:
             malformed_service_response = (

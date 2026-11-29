@@ -1477,6 +1477,7 @@ final class WorkflowFiberRunner
             $this->historyEvents,
             $this->payloadCodec,
             $this->namespace,
+            $protectionVersion,
         );
         $this->recordedCancellationDeliveries = self::indexRecordedCancellationDeliveries($this->historyEvents);
         $this->recordedScopeSequences = [];
@@ -2268,6 +2269,7 @@ final class WorkflowFiberRunner
         array $historyEvents,
         string $payloadCodec,
         ?string $namespace,
+        ?int $protectionVersion,
     ): array {
         $outcomes = [];
         $openBySequence = self::indexOpenSignalWaits($historyEvents);
@@ -2330,7 +2332,14 @@ final class WorkflowFiberRunner
                 continue;
             }
 
-            if ($type === 'SignalApplied' && array_key_exists('value', $payload)) {
+            if ($protectionVersion !== null) {
+                $result = RunPayloadProtection::signalValue(
+                    $protectionVersion,
+                    $namespace,
+                    self::stringValue($payload['payload_codec'] ?? null) ?? $payloadCodec,
+                    $payload['arguments'] ?? null,
+                );
+            } elseif ($type === 'SignalApplied' && array_key_exists('value', $payload)) {
                 $result = self::decodePayload(
                     $payload['value'],
                     $payloadCodec,

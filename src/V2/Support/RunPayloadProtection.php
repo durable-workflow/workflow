@@ -58,6 +58,59 @@ final class RunPayloadProtection
         return self::keys($context->namespace)->openProtected($bytes, $context);
     }
 
+    /**
+     * @return array{key_id: string, digest: string}
+     */
+    public static function commandIntent(
+        int $version,
+        ?string $namespace,
+        string $codec,
+        string $boundary,
+        #[SensitiveParameter] string $canonicalDigest,
+        ?string $keyId = null,
+    ): array {
+        $context = self::context($version, $namespace, $codec, $boundary);
+        $intent = self::keys($context->namespace)->authenticateCommandIntent($canonicalDigest, $context, $keyId);
+        $intent['digest'] = CommandIntent::VERSION . ':' . $intent['digest'];
+
+        return $intent;
+    }
+
+    public static function signalValue(int $version, ?string $namespace, string $codec, mixed $payload): mixed
+    {
+        $arguments = self::signalArguments($version, $namespace, $codec, $payload);
+
+        return match (count($arguments)) {
+            0 => true,
+            1 => $arguments[0],
+            default => $arguments,
+        };
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    public static function signalArguments(
+        int $version,
+        ?string $namespace,
+        string $codec,
+        mixed $payload,
+    ): array {
+        $bytes = ExternalPayloads::payloadBlob($payload, $codec, $namespace);
+        $arguments = self::open(
+            $version,
+            $namespace,
+            $codec,
+            'signal_input',
+            $bytes ?? throw new PayloadProtectionException('payload_protection_required'),
+        );
+        if (! is_array($arguments) || ! array_is_list($arguments)) {
+            throw new PayloadProtectionException('payload_plaintext_invalid');
+        }
+
+        return $arguments;
+    }
+
     public static function assertWritable(WorkflowRun $run): void
     {
         $version = self::version($run);

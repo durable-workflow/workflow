@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\CommandOutcome;
@@ -68,6 +69,9 @@ class WorkflowCommand extends Model
      */
     public static function record(WorkflowInstance $instance, ?WorkflowRun $run, array $attributes): self
     {
+        if (isset($attributes['context']['protected_signal']) && RunPayloadProtection::version($run) === null) {
+            unset($attributes['context']['protected_signal']);
+        }
         $attributes = self::withRequestIdentity($instance, $attributes);
 
         if ($run !== null) {
@@ -166,6 +170,11 @@ class WorkflowCommand extends Model
 
     public function targetName(): ?string
     {
+        $protectedSignal = $this->protectedSignal();
+        if ($protectedSignal !== null) {
+            return $protectedSignal['name'];
+        }
+
         if ($this->startPayloadProtectionVersion() !== null) {
             return null;
         }
@@ -194,6 +203,11 @@ class WorkflowCommand extends Model
      */
     public function validationErrors(): array
     {
+        $protectedSignal = $this->protectedSignal();
+        if ($protectedSignal !== null) {
+            return $protectedSignal['validation_errors'];
+        }
+
         $payload = $this->payloadData();
         $errors = is_array($payload) ? ($payload['validation_errors'] ?? null) : null;
 
@@ -522,6 +536,30 @@ class WorkflowCommand extends Model
     }
 
     /**
+     * @internal
+     * @return array{version: int, name: string, intent_key_id: string,
+     *     validation_errors: array<string, list<string>>, diagnostics?: array<string, int|string>}|null
+     */
+    public function protectedSignal(): ?array
+    {
+        if ($this->command_type !== CommandType::Signal) {
+            return null;
+        }
+
+        $metadata = $this->commandContext()['protected_signal'] ?? null;
+        if ($metadata === null) {
+            return null;
+        }
+        if (! is_array($metadata) || ! is_int($metadata['version'] ?? null)
+            || ! is_string($metadata['name'] ?? null) || ! is_string($metadata['intent_key_id'] ?? null)
+            || ! is_array($metadata['validation_errors'] ?? null)) {
+            throw new PayloadProtectionException('payload_envelope_unsupported');
+        }
+
+        return $metadata;
+    }
+
+    /**
      * @param array<string, mixed> $attributes
      * @return array<string, mixed>
      */
@@ -586,6 +624,32 @@ class WorkflowCommand extends Model
      */
     private function payloadData(): ?array
     {
+        $protectedSignal = $this->protectedSignal();
+        if ($protectedSignal !== null) {
+            $arguments = [];
+            if ($this->payload !== null) {
+                $namespace = $this->run()
+                    ->value('namespace');
+                $namespace = is_string($namespace) ? $namespace : null;
+                $codec = $this->payload_codec ?? 'avro';
+                $arguments = RunPayloadProtection::signalArguments(
+                    $protectedSignal['version'],
+                    $namespace,
+                    $codec,
+                    $this->payload,
+                );
+            } elseif ($this->status !== CommandStatus::Rejected) {
+                throw new PayloadProtectionException('payload_protection_required');
+            }
+
+            return [
+                'name' => $protectedSignal['name'],
+                'arguments' => $arguments,
+                'validation_errors' => $protectedSignal['validation_errors'],
+                ...($protectedSignal['diagnostics'] ?? []),
+            ];
+        }
+
         if ($this->payload === null) {
             return null;
         }

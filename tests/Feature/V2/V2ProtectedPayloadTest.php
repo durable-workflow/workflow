@@ -11,6 +11,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\Fixtures\V2\TestProtectedPayloadActivity;
 use Tests\Fixtures\V2\TestProtectedPayloadWorkflow;
+use Tests\Fixtures\V2\TestProtectedSignalWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\Avro;
 use Workflow\Serializers\AvroBinaryValue;
@@ -20,6 +21,7 @@ use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\PayloadProtectionKeys;
+use Workflow\V2\Enums\CommandType;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -27,6 +29,7 @@ use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowCommand;
+use Workflow\V2\Support\CommandIntent;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\ExternalPayloadStorage;
 use Workflow\V2\Support\LocalFilesystemExternalPayloadStorage;
@@ -313,6 +316,147 @@ final class V2ProtectedPayloadTest extends TestCase
         self::assertSame(0, WorkflowCommand::query()->count());
     }
 
+    #[DataProvider('storageModes')]
+    public function testProtectedSignalRetainsItsCiphertextAndRequestIdentity(bool $offload): void
+    {
+        if ($offload) {
+            $this->useExternalStorage();
+        }
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-signal', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start();
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        $root = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $this->app->call([new RunWorkflowTask($root->id), 'handle']);
+
+        $invalid = $stub->withRequestId('invalid')
+            ->attemptSignalWithArguments('wake', [
+                'message' => self::INPUT,
+                'quantity' => self::INPUT,
+            ]);
+        self::assertSame('invalid_signal_arguments', $invalid->rejectionReason());
+        $rejected = $run->commands()
+            ->findOrFail($invalid->commandId());
+        self::assertNull($rejected->payload);
+        self::assertNull($run->signals()->where('workflow_command_id', $rejected->id)->sole()->arguments);
+        self::assertStringNotContainsString(self::INPUT, json_encode($rejected->context, JSON_THROW_ON_ERROR));
+
+        $sender = $stub->withRequestId('wake-1');
+        $receipt = $sender->attemptSignalWithArguments('wake', [
+            'message' => self::INPUT,
+            'quantity' => PHP_INT_MIN,
+        ]);
+        self::assertTrue($receipt->accepted());
+        $command = $run->commands()
+            ->findOrFail($receipt->commandId());
+        $sealed = $command->payload;
+        $this->assertProtectedBytes($sealed, $offload);
+        $expected = [self::INPUT, PHP_INT_MIN, null];
+        self::assertSame($expected, $command->payloadArguments());
+        self::assertSame('wake', $command->targetName());
+        self::assertNotSame(CommandIntent::digest(CommandType::Signal, 'wake', $expected), $command->intent_digest);
+        self::assertSame('old', $command->protectedSignal()['intent_key_id']);
+        $signal = $run->signals()
+            ->where('workflow_command_id', $command->id)
+            ->sole();
+        self::assertSame($sealed, $signal->arguments);
+        self::assertSame($expected, $signal->signalArguments());
+        $received = $run->historyEvents()
+            ->where('event_type', HistoryEventType::SignalReceived->value)->sole();
+        self::assertSame(
+            ExternalPayloads::resolveStoredPayload($sealed, 'avro', self::TENANT),
+            ExternalPayloads::payloadBlob($received->payload['arguments'], 'avro', self::TENANT),
+        );
+
+        $this->installKeys('new');
+        $again = $sender->attemptSignalWithArguments('wake', [
+            'quantity' => PHP_INT_MIN,
+            'message' => self::INPUT,
+        ]);
+        self::assertSame($receipt->commandId(), $again->commandId());
+        self::assertTrue($again->retained() && $again->intentVerified());
+        $conflict = $sender->attemptSignalWithArguments('wake', [
+            'message' => self::INPUT,
+            'quantity' => 1,
+        ]);
+        self::assertTrue($conflict->requestIdConflict());
+        self::assertSame(3, $run->commands()->count());
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        $applied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::SignalApplied->value)->sole();
+        self::assertSame($received->payload['arguments'], $applied->payload['arguments']);
+        self::assertArrayNotHasKey('value', $applied->payload);
+
+        $this->app->forgetInstance(WorkflowContinuationCache::class);
+        ExternalPayloadStorage::flushVerifiedCache();
+        $this->travel(2)
+            ->seconds();
+        $timer = $run->tasks()
+            ->where('task_type', TaskType::Timer->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunTimerTask($timer->id), 'handle']);
+        $resume = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($resume->id), 'handle']);
+        self::assertSame($expected, $stub->refresh()->output());
+        self::assertSame($applied->payload, $applied->fresh()->payload);
+        self::assertTrue($sender->attemptSignalWithArguments('wake', [
+            'message' => self::INPUT,
+            'quantity' => PHP_INT_MIN,
+        ])->retained());
+    }
+
+    public function testOversizedProtectedSignalRetainsOnlyTypedRejectionAndKeyedIntent(): void
+    {
+        $this->installKeys('old');
+        $stub = WorkflowStub::make(TestProtectedSignalWorkflow::class, 'protected-signal-limit', self::TENANT)
+            ->withPayloadProtection();
+        $stub->start();
+        $run = $stub->refresh()
+            ->run();
+        self::assertNotNull($run);
+        config([
+            'workflows.v2.structural_limits.payload_size_bytes' => 256,
+        ]);
+
+        $sender = $stub->withRequestId('oversized-wake');
+        $arguments = [
+            'message' => str_repeat(self::INPUT, 60),
+            'quantity' => 1,
+        ];
+        $first = $sender->attemptSignalWithArguments('wake', $arguments);
+        self::assertSame('structural_limit_exceeded', $first->rejectionReason());
+        $diagnostics = $first->payloadValues(
+            ['structural_limit_kind', 'structural_limit_value', 'structural_limit_configured']
+        );
+        self::assertSame('payload_size', $diagnostics['structural_limit_kind']);
+        self::assertGreaterThan(256, $diagnostics['structural_limit_value']);
+        self::assertSame(256, $diagnostics['structural_limit_configured']);
+        $command = $run->commands()
+            ->findOrFail($first->commandId());
+        self::assertNull($command->payload);
+        self::assertNull($run->signals()->where('workflow_command_id', $command->id)->sole()->arguments);
+        self::assertStringNotContainsString(self::INPUT, json_encode($command->context, JSON_THROW_ON_ERROR));
+
+        $this->installKeys('new');
+        self::assertTrue($sender->attemptSignalWithArguments('wake', $arguments)->retained());
+        $arguments['quantity'] = 2;
+        self::assertTrue($sender->attemptSignalWithArguments('wake', $arguments)->requestIdConflict());
+        self::assertSame(2, $run->commands()->count());
+
+        $this->installKeys('new', retainOld: false);
+        $this->expectException(PayloadProtectionException::class);
+        $this->expectExceptionMessage('payload_key_unavailable');
+        $sender->attemptSignalWithArguments('wake', $arguments);
+    }
+
     public function testUnsupportedIntakeCannotRecordArgumentsOnAProtectedRun(): void
     {
         $this->installKeys('old');
@@ -321,7 +465,7 @@ final class V2ProtectedPayloadTest extends TestCase
         $stub->start(self::INPUT);
 
         foreach ([
-            static fn () => $stub->signal('wake', self::INPUT),
+            static fn () => $stub->attemptSignalWithStart('wake', [self::INPUT], self::INPUT),
             static fn () => $stub->attemptUpdate('change', self::INPUT),
         ] as $operation) {
             try {
@@ -344,12 +488,14 @@ final class V2ProtectedPayloadTest extends TestCase
         yield 'external' => [true];
     }
 
-    private function installKeys(string $active): void
+    private function installKeys(string $active, bool $retainOld = true): void
     {
         $keys = $this->createMock(PayloadProtectionKeys::class);
         $keys->method('forNamespace')
             ->with(self::TENANT)->willReturn(new PayloadProtection([
-                'old' => str_repeat('o', 32),
+                ...($retainOld ? [
+                    'old' => str_repeat('o', 32),
+                ] : []),
                 'new' => str_repeat('n', 32),
             ], $active, allowPlaintext: true));
         $this->app->instance(PayloadProtectionKeys::class, $keys);

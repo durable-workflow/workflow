@@ -1159,15 +1159,18 @@ final class FailedRunRedrivePlan
                 return 'mismatched_signal_receipt';
             }
 
-            // Every replay path resumes the wait with the application's value,
-            // so it must be recorded inline.
-            if (! array_key_exists('value', $applicationPayload)) {
+            // The replay input must be inline. Protected signals reuse the
+            // exact argument envelope from admission when the wait is applied.
+            $protected = RunPayloadProtection::version($run) !== null;
+            $appliedField = $protected ? 'arguments' : 'value';
+            if (! array_key_exists($appliedField, $applicationPayload)
+                || ($protected && $applicationPayload[$appliedField] !== ($receiptPayload['arguments'] ?? null))) {
                 return 'incomplete_signal_step';
             }
 
             if (
                 self::holdsExternalPayload($receiptPayload['arguments'] ?? null)
-                || self::holdsExternalPayload($applicationPayload['value'])
+                || self::holdsExternalPayload($applicationPayload[$appliedField])
             ) {
                 return 'external_signal_payload_not_supported';
             }
