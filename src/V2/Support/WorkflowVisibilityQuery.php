@@ -879,7 +879,7 @@ final class WorkflowVisibilityQuery
 
     private static function invalidLiteral(): object
     {
-        static $invalid;
+        static $invalid = null;
 
         return $invalid ??= new class() {
         };
