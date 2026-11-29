@@ -629,6 +629,31 @@ class PublishedPackageAdmissionTest(unittest.TestCase):
                 return textwrap.dedent(step.split("        run: |\n", 1)[1]).rstrip()
         self.fail(f"Missing executable release step {identity}")
 
+    def test_release_checks_use_the_owned_scratch_after_runner_context_is_applied(self) -> None:
+        source = workflow_job_source(RELEASE_VERIFICATION_WORKFLOW.read_text(), "published-package")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / "scripts/ci"
+            scripts.mkdir(parents=True)
+            owned = root / "owned"
+            owned.mkdir()
+            for name in ("check-packagist-release.sh", "check-platform-conformance-mirror.sh"):
+                with self.subTest(script=name):
+                    script = scripts / name
+                    script.write_text('#!/bin/sh\nprintf "%s\\n" "$RUNNER_TEMP"\n')
+                    script.chmod(0o755)
+                    line = next(
+                        line.split("run: ", 1)[1]
+                        for line in source.splitlines()
+                        if "run: " in line and line.endswith("scripts/ci/" + name)
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", line], cwd=root,
+                        env={"PATH": os.defpath, "RUNNER_TEMP": str(root), "TMPDIR": str(owned)},
+                        capture_output=True, text=True, check=True, timeout=5,
+                    )
+                    self.assertEqual(str(owned), result.stdout.strip())
+
     def environment(self, output: Path) -> dict[str, str]:
         return {
             "PATH": os.defpath,
