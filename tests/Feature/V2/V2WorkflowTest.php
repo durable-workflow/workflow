@@ -4442,7 +4442,9 @@ final class V2WorkflowTest extends TestCase
                 ++$executionLocks;
                 $response = fgets($sockets[0]);
             }
-            $this->assertSame(3, $failureWrites + $executionLocks);
+            // PostgreSQL can choose either victim again if both transactions retry.
+            $this->assertGreaterThanOrEqual(3, $failureWrites + $executionLocks);
+            $this->assertLessThanOrEqual(6, $failureWrites + $executionLocks);
             $this->assertContains($response, ["recorded\n", "stale_attempt\n"]);
             $this->assertSame($pid, pcntl_waitpid($pid, $status));
             $waited = true;
