@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "workflow-task-lease-owner-rejected-settlement",
+  "protocol_version": "1.23",
+  "bindings": [
+    "php"
+  ],
+  "consumers": [
+    "workflow-fiber-runner"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestGreetingWorkflow",
+    "arguments": [
+      "Lease-owner-rejection-preserves-history"
+    ],
+    "payload_codec": "avro"
+  },
+  "workflow_task_lease_owner_settlement": {
+    "advisory": "GHSA-jf6c-f6mj-wcp8",
+    "task_status": "leased",
+    "recorded_lease_owner": "owning-worker",
+    "rejected_lease_owner": "different-worker",
+    "rejected_operations": [
+      "heartbeat",
+      "fail",
+      "complete"
+    ],
+    "expected_mutation": "none",
+    "note": "A worker that does not own the lease cannot renew or settle the task. The rejected requests append no history, so the owning worker replays the unchanged first-run prefix and produces its original command."
+  },
+  "history": [
+    {
+      "id": "01m8dleaseowner00000000001x",
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-11-30T19:00:00.000000Z",
+      "payload": {
+        "workflow_class": "Tests\\Fixtures\\V2\\TestGreetingWorkflow",
+        "workflow_type": "test-greeting-workflow",
+        "workflow_instance_id": "01m8dleaseowner00000000002x",
+        "workflow_run_id": "01m8dleaseowner00000000003x",
+        "execution_timeout_seconds": null,
+        "run_timeout_seconds": null,
+        "execution_deadline_at": null,
+        "run_deadline_at": null
+      }
+    }
+  ],
+  "expected": {
+    "completed": false,
+    "result": null,
+    "commands": [
+      {
+        "type": "schedule_activity",
+        "activity_type": "Tests\\Fixtures\\V2\\TestGreetingActivity"
+      }
+    ]
+  }
+}
