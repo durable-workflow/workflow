@@ -1492,7 +1492,9 @@ jobs:
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/cache
-        key: ${{ github.event_name }}-workflow-unit-coverage-composer-2.10.3-${{ runner.os }}-${{ hashFiles('composer.json', 'composer.lock') }}
+        key: ${{ github.event_name }}-${{ runner.os }}-php-unit-coverage-composer-2.10.3-${{ hashFiles('composer.json', 'composer.lock') }}
+        restore-keys: |
+          ${{ github.event_name }}-${{ runner.os }}-php-unit-coverage-composer-2.10.3-
     - name: Verify Composer trust in the pinned runtime
       uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 

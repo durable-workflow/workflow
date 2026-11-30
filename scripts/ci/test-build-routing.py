@@ -455,6 +455,7 @@ class BuildWorkflowTrustTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.build = BUILD_WORKFLOW.read_text()
         cls.release_verification = RELEASE_VERIFICATION_WORKFLOW.read_text()
+        cls.unit_coverage_launcher = (ROOT / "scripts/ci/coverage-unit-php.sh").read_text()
         cls.workflow_sources = [
             path.read_text() for path in (ROOT / ".github/workflows").glob("*.yml")
         ]
@@ -529,7 +530,8 @@ class BuildWorkflowTrustTest(unittest.TestCase):
                 self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, producer))
 
         unit = self.job_source("coverage-unit")
-        self.assertIn("--coverage-clover=coverage.xml --testsuite unit", unit)
+        self.assertIn("run: bash scripts/ci/coverage-unit-php.sh run", unit)
+        self.assertIn("--coverage-clover=coverage.xml --testsuite unit", self.unit_coverage_launcher)
         self.assertIn("if-no-files-found: error", unit)
 
     def test_partial_coverage_does_not_add_unexecuted_file_line_maps(self) -> None:
@@ -543,9 +545,9 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         self.assertEqual(ET.tostring(full), ET.tostring(partial))
         mysql = self.job_source("feature-mysql")
         self.assertIn("--configuration phpunit.feature-coverage.xml", mysql)
-        unit = self.job_source("coverage-unit")
-        self.assertNotIn("--configuration", unit)
-        self.assertIn("--contract=resources/v2-unit-coverage-contract.json", unit)
+        self.assertNotIn("--configuration", self.job_source("coverage-unit"))
+        self.assertNotIn("--configuration", self.unit_coverage_launcher)
+        self.assertIn("--contract=resources/v2-unit-coverage-contract.json", self.unit_coverage_launcher)
 
     def test_pull_request_tracing_is_independent_and_required(self) -> None:
         self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, "pr-tracing"))
