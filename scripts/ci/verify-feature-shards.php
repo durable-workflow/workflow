@@ -165,6 +165,19 @@ function verify_gate_wiring(string $workflow, string $publicBoundaryWorkflow): v
     }
 
     $coverage = workflow_job_definition($workflow, 'coverage');
+    $ratchet = explode("    - name: Enforce the v2 coverage ratchet\n", $coverage, 2)[1] ?? '';
+    $ratchet = explode("\n    - name:", $ratchet, 2)[0];
+    if (
+        str_contains($coverage, 'shivammathur/setup-php@')
+        || ! str_contains($ratchet, 'docker run --rm --init --pull=always --platform linux/amd64 --network none --read-only')
+        || preg_match(
+            '~\n        docker\.io/library/php:[0-9]+\.[0-9]+\.[0-9]+-cli-bookworm@sha256:[a-f0-9]{64}\n'
+            . '        php scripts/ci/check-v2-coverage\.php\n~',
+            $ratchet,
+        ) !== 1
+    ) {
+        fail('Coverage aggregation requires the digest-pinned offline PHP container.');
+    }
     foreach (
         [
             'feature-shard dependency' => "    - feature-mysql\n",

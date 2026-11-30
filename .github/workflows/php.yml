@@ -1540,14 +1540,6 @@ jobs:
         persist-credentials: false
         ref: ${{ env.COVERAGE_COMMIT }}
 
-    - name: Disable APT download retries (CVE-2026-109518)
-      run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-    - name: Set up PHP for coverage aggregation
-      uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
-      with:
-        php-version: '8.3'
-        coverage: none
-
     - name: Download unit coverage from this run
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
       with:
@@ -1563,6 +1555,17 @@ jobs:
 
     - name: Enforce the v2 coverage ratchet
       run: >-
+        mkdir -p build/coverage &&
+        touch "$GITHUB_STEP_SUMMARY" &&
+        docker run --rm --init --pull=always --platform linux/amd64 --network none --read-only
+        --cpus 2 --memory 1g --pids-limit 32 --cap-drop ALL --security-opt no-new-privileges
+        --user "$(id -u):$(id -g)"
+        --name "workflow-coverage-ratchet-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        --mount "type=bind,src=$PWD,dst=/workspace,readonly"
+        --mount "type=bind,src=$PWD/build/coverage,dst=/workspace/build/coverage"
+        --mount "type=bind,src=$GITHUB_STEP_SUMMARY,dst=/step-summary"
+        --env COVERAGE_COMMIT --env GITHUB_STEP_SUMMARY=/step-summary --workdir /workspace
+        docker.io/library/php:8.3.37-cli-bookworm@sha256:ab657f49471efd8ec265ce14ee20a855e19aee3f3ed3c55910528dab9fa3ffd8
         php scripts/ci/check-v2-coverage.php
         --clover=coverage.xml
         --clover=build/feature-coverage/mysql-shard-0-coverage.xml
