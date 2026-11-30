@@ -285,7 +285,7 @@ jobs:
   laravel-upgrade:
     name: Laravel ${{ matrix.laravel }} / PHP ${{ matrix.php }} published upgrade
     needs: published-package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     strategy:
@@ -297,27 +297,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Disable APT download retries (CVE-2026-109518)
-        run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
+      - name: Select Ubuntu's Python 3.12
+        run: |
+          /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+          echo /usr/bin >> "$GITHUB_PATH"
+      - name: Select authenticated dependency trust
+        uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
         with:
-          php-version: ${{ matrix.php }}
-          tools: composer
+          clients: python,composer,curl,git
+      - name: Prepare the pinned upgrade runtime
+        run: bash scripts/ci/published-upgrade-php.sh setup "${{ matrix.php }}"
+      - name: Verify Composer trust before the published journey
+        uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
       - name: Run the published-package upgrade journey
         env:
           LARAVEL_VERSION: ${{ matrix.laravel }}
-          WORKFLOW_V2_VERSION: ${{ needs.published-package.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.published-package.outputs.release_tag }}
           WORKFLOW_SQLITE_TIMER_QUALIFICATION: ${{ inputs.sqlite_timer_qualification && '1' || '0' }}
-          WORKFLOW_QUEUE_QUALIFICATION_EVIDENCE: ${{ github.workspace }}/sqlite-queue-qualification.json
-        run: scripts/ci/laravel-embedded-upgrade-smoke.sh
+        run: bash scripts/ci/published-upgrade-php.sh laravel
 
       - name: Retain two-worker outcomes including failures
         if: always() && inputs.sqlite_timer_qualification
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: sqlite-queue-job-${{ strategy.job-index }}-php-${{ matrix.php }}
-          path: sqlite-queue-qualification.json
+          path: ${{ env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE }}/work/sqlite-queue-qualification.json
           if-no-files-found: error
           retention-days: 90
 
@@ -345,8 +350,8 @@ jobs:
         uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
         with:
           clients: python,composer,curl,git
-      - name: Prepare the pinned compensation runtime
-        run: bash scripts/ci/published-compensation-php.sh setup "${{ matrix.php }}"
+      - name: Prepare the pinned upgrade runtime
+        run: bash scripts/ci/published-upgrade-php.sh setup "${{ matrix.php }}"
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -354,7 +359,7 @@ jobs:
         env:
           LARAVEL_VERSION: ${{ matrix.laravel }}
           RELEASE_TAG: ${{ needs.published-package.outputs.release_tag }}
-        run: bash scripts/ci/published-compensation-php.sh journey
+        run: bash scripts/ci/published-upgrade-php.sh compensation
 
   state-machine-upgrade:
     name: Laravel ${{ matrix.laravel }} / PHP ${{ matrix.php }} published state machine upgrade
