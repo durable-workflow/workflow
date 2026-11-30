@@ -11,7 +11,7 @@ select_image() {
         8.2) image=docker.io/library/php:8.2.36-cli-bookworm@sha256:0a5ed0098915c11e1db8729b81bdb9a1bf12a998cc5e5b2f9a640afb6104dbe1 ;;
         8.3) ;; # The published-package runtime from the common launcher.
         8.4) image=docker.io/library/php:8.4.28-cli-bookworm@sha256:85da896b3eeb8bcd83fe612e51a529b7d5983a1fab92ef5f63c7ac6e2842fc46 ;;
-        *) echo 'Unsupported PHP minor in the published compensation matrix.' >&2; exit 2 ;;
+        *) echo 'Unsupported PHP minor in the published upgrade matrix.' >&2; exit 2 ;;
     esac
 }
 
@@ -20,10 +20,10 @@ download() {
     check_hash "$3" "$2"
 }
 
-if [[ "${0##*/}" == published-compensation-php.sh && "${1:-}" == setup ]]; then
+if [[ "${0##*/}" == published-upgrade-php.sh && "${1:-}" == setup ]]; then
     [[ "$#" == 2 ]]
     select_image "$2"
-    state="$(mktemp -d "${RUNNER_TEMP:?}/workflow-compensation.XXXXXX")"
+    state="$(mktemp -d "${RUNNER_TEMP:?}/workflow-published-upgrade.XXXXXX")"
     mkdir "$state/bin" "$state/tools" "$state/work" "$state/work/home" "$state/work/cache" "$state/work/tmp"
     printf '%s\n' "$2" > "$state/php-minor"
     download https://getcomposer.org/download/2.10.3/composer.phar "$state/tools/composer.phar" "$composer_sha256"
@@ -38,7 +38,7 @@ if [[ "${0##*/}" == published-compensation-php.sh && "${1:-}" == setup ]]; then
     ln -s "$(realpath -- "$0")" "$state/bin/composer"
     docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image"
     {
-        printf '%s=%s\n' WORKFLOW_COMPENSATION_PHP_STATE "$state"
+        printf '%s=%s\n' WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE "$state"
         printf '%s=%s\n' COMPOSER_HOME "$state/work/home"
         printf '%s=%s\n' COMPOSER_CACHE_DIR "$state/work/cache"
         printf '%s=%s\n' TMPDIR "$state/work/tmp"
@@ -47,8 +47,8 @@ if [[ "${0##*/}" == published-compensation-php.sh && "${1:-}" == setup ]]; then
     exit
 fi
 
-state="${WORKFLOW_COMPENSATION_PHP_STATE:?}"
-[[ "$state" == "${RUNNER_TEMP:?}"/workflow-compensation.* && -d "$state" && -O "$state" && ! -L "$state" ]]
+state="${WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE:?}"
+[[ "$state" == "${RUNNER_TEMP:?}"/workflow-published-upgrade.* && -d "$state" && -O "$state" && ! -L "$state" ]]
 select_image "$(cat "$state/php-minor")"
 verify_tools
 bundle="${COMPOSER_CAFILE:?}"
@@ -73,24 +73,33 @@ case "${0##*/}" in
         container verify none "${mounts[@]}" --workdir /source --entrypoint php "$image" \
             /tools/verify-composer.php /tools/composer.phar /source
         ;;
-    published-compensation-php.sh)
-        [[ "$#" == 1 && "$1" == journey && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ \
+    published-upgrade-php.sh)
+        [[ "$#" == 1 && ( "$1" == compensation || "$1" == laravel ) && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ \
             && "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+        timer_qualification="${WORKFLOW_SQLITE_TIMER_QUALIFICATION:-0}"
+        [[ "$timer_qualification" == 0 || "$timer_qualification" == 1 ]]
         check_hash "$guard_sha256" "$guard"
-        container journey bridge "${mounts[@]}" --env LARAVEL_VERSION --env "WORKFLOW_CANDIDATE_VERSION=$RELEASE_TAG" \
+        container journey bridge "${mounts[@]}" --env LARAVEL_VERSION --env RELEASE_TAG \
+            --env "WORKFLOW_SQLITE_TIMER_QUALIFICATION=$timer_qualification" \
+            --env "WORKFLOW_QUEUE_QUALIFICATION_EVIDENCE=$state/work/sqlite-queue-qualification.json" \
             --workdir /source --entrypoint /bin/bash "$image" -euc '
                 php -r '\''printf("PHP %s\n", PHP_VERSION);'\''
-                if php -r '\''exit(version_compare(getenv("WORKFLOW_CANDIDATE_VERSION"), "2.30.1", "<") ? 0 : 1);'\''; then
-                    printf "Release %s predates the whole-rollback preflight; nothing to qualify.\n" "$WORKFLOW_CANDIDATE_VERSION"
-                    exit
-                fi
                 composer() {
                     php /tools/verify-composer.php /tools/composer.phar "$PWD" >/dev/null || return
                     /tools/composer "$@"
                 }
                 export -f composer
-                exec /bin/bash /source/scripts/ci/compensation-scope-upgrade-smoke.sh
-            '
+                if [ "$1" = compensation ]; then
+                    if php -r '\''exit(version_compare(getenv("RELEASE_TAG"), "2.30.1", "<") ? 0 : 1);'\''; then
+                        printf "Release %s predates the whole-rollback preflight; nothing to qualify.\n" "$RELEASE_TAG"
+                        exit
+                    fi
+                    export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
+                    exec /bin/bash /source/scripts/ci/compensation-scope-upgrade-smoke.sh
+                fi
+                export WORKFLOW_V2_VERSION="$RELEASE_TAG"
+                exec /bin/bash /source/scripts/ci/laravel-embedded-upgrade-smoke.sh
+            ' bash "$1"
         ;;
     *) exit 2 ;;
 esac
