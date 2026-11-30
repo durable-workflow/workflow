@@ -33,7 +33,7 @@ $workflowContents = read_file($workflow);
 verify_gate_wiring($workflowContents, read_file($publicBoundaryWorkflow));
 
 foreach ($profiles as $profile => $job) {
-    verify_workflow_job($workflowContents, $job, $profile);
+    verify_workflow_job($workflowContents, $job, $profile, $root);
     verify_weight_profile($weights, $profile, $expectedFiles);
     verify_split_inventory($splitter, $featureDirectory, $weightsFile, $profile, $expectedFiles, $root);
 }
@@ -98,13 +98,16 @@ function read_file(string $path): string
     return $contents;
 }
 
-function verify_workflow_job(string $workflow, string $job, string $profile): void
+function verify_workflow_job(string $workflow, string $job, string $profile, string $root): void
 {
     $jobDefinition = workflow_job_definition($workflow, $job);
     $expectedMatrix = implode(', ', range(0, FEATURE_SHARDS[$profile] - 1));
-    $requirements = [
+    $jobRequirements = [
         'repository preflight dependency' => 'needs: preflight',
         'complete shard matrix' => "shard: [{$expectedMatrix}]",
+    ];
+    $execution = $jobDefinition;
+    $executionRequirements = [
         'splitter shard count' => '--shards=' . FEATURE_SHARDS[$profile],
         'weight profile' => "--weight-profile={$profile}",
     ];
@@ -112,15 +115,20 @@ function verify_workflow_job(string $workflow, string $job, string $profile): vo
     // requests, so a feature test cannot pass a PR and fail only after
     // merge (#1095).
     if ($profile === 'mysql') {
-        $requirements['target-branch routing'] = "github.event_name != 'pull_request'";
-        $requirements['PCOV coverage driver'] = 'coverage: pcov';
-        $requirements['per-shard Clover report'] = '--coverage-clover "build/test-results/mysql-shard-${{ matrix.shard }}-coverage.xml"';
-        $requirements['partial execution trace'] = '--log-events-text "build/test-results/mysql-shard-${{ matrix.shard }}-events.log"';
+        $jobRequirements['target-branch routing'] = "github.event_name != 'pull_request'";
+        $jobRequirements['pinned coverage launcher'] = 'run: bash scripts/ci/coverage-mysql-php.sh run';
+        $execution = read_file($root . '/scripts/ci/coverage-mysql-php.sh');
+        $executionRequirements['PCOV coverage driver'] = 'php -d pcov.enabled=1';
+        $executionRequirements['per-shard Clover report'] = '--coverage-clover "build/test-results/mysql-shard-$shard-coverage.xml"';
+        $executionRequirements['partial execution trace'] = '--log-events-text "build/test-results/mysql-shard-$shard-events.log"';
+        $executionRequirements['dashboard bounds'] = 'php vendor/bin/phpunit tests/Unit/V2/OperatorDashboardReadBoundsTest.php --fail-on-warning';
     }
 
-    foreach ($requirements as $description => $needle) {
-        if (! str_contains($jobDefinition, $needle)) {
-            fail("Build workflow job [{$job}] is missing {$description} [{$needle}].");
+    foreach ([[$jobDefinition, $jobRequirements], [$execution, $executionRequirements]] as [$source, $requirements]) {
+        foreach ($requirements as $description => $needle) {
+            if (! str_contains($source, $needle)) {
+                fail("Build workflow job [{$job}] is missing {$description} [{$needle}].");
+            }
         }
     }
 }
@@ -165,6 +173,19 @@ function verify_gate_wiring(string $workflow, string $publicBoundaryWorkflow): v
     }
 
     $coverage = workflow_job_definition($workflow, 'coverage');
+    $ratchet = explode("    - name: Enforce the v2 coverage ratchet\n", $coverage, 2)[1] ?? '';
+    $ratchet = explode("\n    - name:", $ratchet, 2)[0];
+    if (
+        str_contains($coverage, 'shivammathur/setup-php@')
+        || ! str_contains($ratchet, 'docker run --rm --init --pull=always --platform linux/amd64 --network none --read-only')
+        || preg_match(
+            '~\n        docker\.io/library/php:[0-9]+\.[0-9]+\.[0-9]+-cli-bookworm@sha256:[a-f0-9]{64}\n'
+            . '        php scripts/ci/check-v2-coverage\.php\n~',
+            $ratchet,
+        ) !== 1
+    ) {
+        fail('Coverage aggregation requires the digest-pinned offline PHP container.');
+    }
     foreach (
         [
             'feature-shard dependency' => "    - feature-mysql\n",

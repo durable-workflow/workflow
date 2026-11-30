@@ -126,6 +126,7 @@ class FeatureShardRoutingTest(unittest.TestCase):
             FEATURE_SHARD_VERIFIER,
             FEATURE_SHARD_SPLITTER,
             PR_TEST_SELECTOR,
+            ROOT / "scripts/ci/coverage-mysql-php.sh",
         ):
             relative = source.relative_to(ROOT)
             destination = self.root / relative
@@ -249,16 +250,32 @@ class FeatureShardRoutingTest(unittest.TestCase):
                 self.assertIn("Coverage job is missing feature report merge input", verification.stderr)
 
     def test_timeout_diagnostics_must_retain_the_partial_execution_trace(self) -> None:
-        workflow = self.root / ".github/workflows/php.yml"
-        source = workflow.read_text()
-        trace = '          --log-events-text "build/test-results/mysql-shard-${{ matrix.shard }}-events.log" \\\n'
-        self.assertIn(trace, source)
-        workflow.write_text(source.replace(trace, "", 1))
+        launcher = self.root / "scripts/ci/coverage-mysql-php.sh"
+        source = launcher.read_text()
+        trace = next(line for line in source.splitlines(keepends=True) if "--log-events-text " in line)
+        launcher.write_text(source.replace(trace, "", 1))
 
         verification = self.run_php("scripts/ci/verify-feature-shards.php", check=False)
 
         self.assertNotEqual(0, verification.returncode)
         self.assertIn("partial execution trace", verification.stderr)
+
+    def test_coverage_aggregation_requires_its_pinned_php_container(self) -> None:
+        workflow = self.root / ".github/workflows/php.yml"
+        source = workflow.read_text()
+        coverage = workflow_job_source(source, "coverage")
+        image = next(line for line in coverage.splitlines() if "docker.io/library/php:" in line)
+        ratchet = "    - name: Enforce the v2 coverage ratchet\n"
+        invalid_jobs = {
+            "mutable image": coverage.replace(image, image.split("@sha256:", 1)[0], 1),
+            "unbound installer": coverage.replace(ratchet, "    - uses: shivammathur/setup-php@v2\n\n" + ratchet, 1),
+        }
+        for mutation, invalid in invalid_jobs.items():
+            with self.subTest(mutation=mutation):
+                workflow.write_text(source.replace(coverage, invalid, 1))
+                verification = self.run_php("scripts/ci/verify-feature-shards.php", check=False)
+                self.assertNotEqual(0, verification.returncode)
+                self.assertIn("digest-pinned offline PHP container", verification.stderr)
 
     def test_external_coverage_consumers_require_all_mysql_reports(self) -> None:
         workflow = self.root / ".github/workflows/php.yml"
@@ -438,6 +455,8 @@ class BuildWorkflowTrustTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.build = BUILD_WORKFLOW.read_text()
         cls.release_verification = RELEASE_VERIFICATION_WORKFLOW.read_text()
+        cls.unit_coverage_launcher = (ROOT / "scripts/ci/coverage-unit-php.sh").read_text()
+        cls.mysql_coverage_launcher = (ROOT / "scripts/ci/coverage-mysql-php.sh").read_text()
         cls.workflow_sources = [
             path.read_text() for path in (ROOT / ".github/workflows").glob("*.yml")
         ]
@@ -512,7 +531,8 @@ class BuildWorkflowTrustTest(unittest.TestCase):
                 self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, producer))
 
         unit = self.job_source("coverage-unit")
-        self.assertIn("--coverage-clover=coverage.xml --testsuite unit", unit)
+        self.assertIn("run: bash scripts/ci/coverage-unit-php.sh run", unit)
+        self.assertIn("--coverage-clover=coverage.xml --testsuite unit", self.unit_coverage_launcher)
         self.assertIn("if-no-files-found: error", unit)
 
     def test_partial_coverage_does_not_add_unexecuted_file_line_maps(self) -> None:
@@ -525,10 +545,11 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         partial.find("coverage").set("includeUncoveredFiles", "true")
         self.assertEqual(ET.tostring(full), ET.tostring(partial))
         mysql = self.job_source("feature-mysql")
-        self.assertIn("--configuration phpunit.feature-coverage.xml", mysql)
-        unit = self.job_source("coverage-unit")
-        self.assertNotIn("--configuration", unit)
-        self.assertIn("--contract=resources/v2-unit-coverage-contract.json", unit)
+        self.assertIn("run: bash scripts/ci/coverage-mysql-php.sh run", mysql)
+        self.assertIn("--configuration phpunit.feature-coverage.xml", self.mysql_coverage_launcher)
+        self.assertNotIn("--configuration", self.job_source("coverage-unit"))
+        self.assertNotIn("--configuration", self.unit_coverage_launcher)
+        self.assertIn("--contract=resources/v2-unit-coverage-contract.json", self.unit_coverage_launcher)
 
     def test_pull_request_tracing_is_independent_and_required(self) -> None:
         self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, "pr-tracing"))
