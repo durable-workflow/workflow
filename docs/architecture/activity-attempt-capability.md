@@ -47,6 +47,22 @@ A fresh, valid attempt can admit another effect key in the same execution. Cance
 
 An admission records permission at commit time. Process loss before the provider call or before acknowledgement leads to reconciliation of the same provider operation. Outcome acknowledgement belongs to the consumer’s existing authenticated receipt compare-and-set. Match the authenticated consumer registration and the stored namespace, instance, run, execution, receipt, provider operation identity, and intent digest before recording the outcome digest. The same authorization can record a truthful late outcome after claim expiry. An identical acknowledgement is idempotent. A divergent acknowledgement conflicts and preserves the original outcome. Acknowledgement cannot create an admission. [`V2ActivityEffectOutcomeContractTest`](../../tests/Feature/V2/V2ActivityEffectOutcomeContractTest.php) exercises the test-only registered consumer’s compare-and-set against a seeded committed receipt. A production consumer needs its exact existing authorization and receipt path reviewed separately. A provider that cannot resolve uncertainty or enforce idempotency requires application recovery for that effect.
 
+### Retention qualification
+
+[`WorkflowRunRetentionCleanup::pruneRun()`](../../src/V2/Support/WorkflowRunRetentionCleanup.php)
+retains the terminal run and sets `details_pruned_at` after deleting engine
+history in its transaction. Qualify the receipt hold and the transition to
+an unavailable marker on the same writer as that boundary. A failed prune
+keeps the prior committed receipt or marker available to its authorized reader.
+
+| Starting state and action | Required result |
+| --- | --- |
+| A terminal run has a reserved or indeterminate receipt. Invoke canonical pruning after the attempt expires. | The run retains the receipt details and authenticated reconciliation still works. The expired attempt has no new admission authority. |
+| An already resolved receipt reaches detail retirement while its original scope can still be restored. | The transaction retains an unavailable marker for the exact scope digest. Repeating the same key in that scope returns unavailable. |
+| Canonical pruning has retired a run and its resolved receipt details. Retry the original key and then a different key against that run. | Both requests are unavailable. The retained run has `details_pruned_at`. A receipt marker can be removed only after the original scope is irrevocably ineligible and reconciliation has ended. |
+| Restore the original scope from a retained export while its receipt detail is unavailable. | The original receipt binding or its unavailable marker carries forward. If neither can be established, admission for the restored scope remains unavailable. |
+| Start a redrive successor or a new logical instance and submit the same key from its own valid claim. | The new run or instance has its own scope. Its admission cannot return the original scope's receipt. |
+
 ## Renewal and rollout
 
 A heartbeat or maintenance renewal can extend normal activity execution. It leaves the original proof expiry fixed. V1 issues a proof through the queued claim path only, so a same-owner renewal may keep the activity running after that proof can no longer admit effects. An owner change, replacement, cancellation, or closed attempt invalidates the old verifier under the canonical locks and cannot restore it later. A replacement claim mints fresh proof bytes and leaves existing receipts attached to the original logical execution and effect keys. A restart uses the normal retry and claim path without recovering the original proof.
