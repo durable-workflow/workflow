@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 use Workflow\V2\Activity;
@@ -105,6 +107,78 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
 
         self::assertSame(TaskStatus::Ready, $task->refresh()->status);
         self::assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
+    }
+
+    public static function claimProcessLoss(): iterable
+    {
+        yield 'before root commit' => [false];
+        yield 'after root commit' => [true];
+    }
+
+    #[DataProvider('claimProcessLoss')]
+    public function testColdWorkerSeesOnlyCommittedClaimAfterProcessLoss(bool $commit): void
+    {
+        if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
+            $this->markTestSkipped('Separate processes and signals are required.');
+        }
+
+        $task = $this->scheduleActivity();
+        $database = $task->getConnection();
+        if ($database->getDriverName() === 'sqlite' && $database->getDatabaseName() === ':memory:') {
+            $this->markTestSkipped('Separate connections require a file-backed SQLite database.');
+        }
+
+        self::assertSame(0, $database->transactionLevel());
+        $connectionName = $database->getName();
+        DB::purge($connectionName);
+        $pid = pcntl_fork();
+        self::assertNotSame(-1, $pid, 'Could not start the claim worker.');
+
+        if ($pid === 0) {
+            $writer = DB::connection($connectionName);
+            $writer->beginTransaction();
+            [$claim] = ActivityTaskClaimer::claim($task->id, 'first-worker');
+            if ($claim === null || $writer->transactionLevel() !== 1) {
+                exit(1);
+            }
+            if ($commit) {
+                $writer->commit();
+            }
+
+            posix_kill(getmypid(), SIGKILL);
+            exit(2);
+        }
+
+        $deadline = hrtime(true) + 10_000_000_000;
+        do {
+            $finished = pcntl_waitpid($pid, $status, WNOHANG);
+            if ($finished === 0) {
+                usleep(10_000);
+            }
+        } while ($finished === 0 && hrtime(true) < $deadline);
+
+        if ($finished === 0) {
+            posix_kill($pid, SIGKILL);
+            pcntl_waitpid($pid, $status);
+            self::fail('Claim worker did not reach the process-loss cut.');
+        }
+
+        self::assertSame($pid, $finished);
+        self::assertTrue(pcntl_wifsignaled($status));
+        self::assertSame(SIGKILL, pcntl_wtermsig($status));
+        self::assertSame($commit ? TaskStatus::Leased : TaskStatus::Ready, $task->refresh()->status);
+        self::assertSame($commit ? 1 : 0, ActivityAttempt::query()->where('workflow_task_id', $task->id)->count());
+
+        $cold = ActivityTaskClaimer::claimDetailed($task->id, 'cold-worker');
+        if ($commit) {
+            self::assertNull($cold['claim']);
+            self::assertSame('task_not_ready', $cold['reason']);
+            self::assertSame('first-worker', $task->refresh()->lease_owner);
+        } else {
+            self::assertNotNull($cold['claim']);
+            self::assertSame(1, $cold['claim']->attempt->attempt_number);
+            self::assertSame('cold-worker', $task->refresh()->lease_owner);
+        }
     }
 
     protected function startQueueWorkersAutomatically(): bool
