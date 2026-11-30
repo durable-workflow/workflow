@@ -4,13 +4,23 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Closure;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 use Workflow\V2\Activity;
 use function Workflow\V2\activity;
+use Workflow\V2\ActivityEffectCapability;
+use Workflow\V2\ActivityEffectOutcomes;
+use Workflow\V2\ActivityEffectReceipt;
+use Workflow\V2\ActivityEffectResult;
+use Workflow\V2\Contracts\ActivityEffectOutcomeAuthorizer;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -18,8 +28,10 @@ use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\ActivityEffectWriter;
 use Workflow\V2\Support\ActivityOptions;
 use Workflow\V2\Support\ActivityTaskClaimer;
+use Workflow\V2\Support\WorkflowRunRetentionCleanup;
 use Workflow\V2\Workflow;
 use Workflow\V2\WorkflowStub;
 
@@ -32,6 +44,259 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         Queue::fake();
         config()
             ->set('workflows.v2.task_dispatch_mode', 'poll');
+    }
+
+    protected function tearDown(): void
+    {
+        TestEffectAdmissionRetryActivity::$duringHandler = null;
+        parent::tearDown();
+    }
+
+    public function testQueuedEffectReservationSurvivesRetryAndExpiresWithTheHandler(): void
+    {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        $first = $this->scheduleActivity();
+        $results = [];
+        $escaped = null;
+        TestEffectAdmissionRetryActivity::$duringHandler = static function (
+            TestEffectAdmissionRetryActivity $activity
+        ) use (&$results, &$escaped): void {
+            $capability = $activity->effectCapability();
+            self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+            self::assertNull((clone $activity)->effectCapability());
+            try {
+                serialize($capability);
+                self::fail('An activity effect handle must not serialize.');
+            } catch (LogicException $failure) {
+                self::assertStringContainsString('cannot be serialized', $failure->getMessage());
+            }
+            self::assertSame(0, DB::connection()->transactionLevel());
+            self::assertSame('unavailable', DB::transaction(
+                static fn (): ActivityEffectResult => $capability->admit('nested', null)
+            )->status);
+
+            $results[] = $capability->admit('send', ['reservation', 1]);
+            self::assertSame('reconcile', $capability->admit('send', ['reservation', 1])->status);
+            self::assertSame('conflict', $capability->admit('send', ['reservation', 2])->status);
+            $escaped = $capability;
+        };
+        $this->app->call([new RunActivityTask($first->id), 'handle']);
+        self::assertInstanceOf(ActivityEffectCapability::class, $escaped);
+        self::assertSame('unavailable', $escaped->admit('outside-handler', null)->status);
+
+        $retry = $this->readyTask($first->workflow_run_id, TaskType::Activity);
+        self::assertNotSame($first->id, $retry->id);
+        $this->travel(2)
+            ->seconds();
+        $this->app->call([new RunActivityTask($retry->id), 'handle']);
+
+        self::assertSame(['granted', 'reconcile'], array_column($results, 'status'));
+        self::assertEquals($results[0]->receipt, $results[1]->receipt);
+        self::assertSame(1, DB::table(ActivityEffectWriter::TABLE)->count());
+        $row = DB::table(ActivityEffectWriter::TABLE)->first();
+        self::assertSame($first->id, $row->workflow_task_id);
+        self::assertSame($results[0]->receipt?->providerOperationId, $row->provider_operation_id);
+
+        $attempt = ActivityAttempt::query()->where('workflow_task_id', $first->id)->sole();
+        self::assertMatchesRegularExpression(
+            '/^[a-f0-9]{64}$/D',
+            $attempt->getRawOriginal('effect_capability_verifier')
+        );
+        self::assertArrayNotHasKey('effect_capability_verifier', $attempt->toArray());
+        self::assertArrayNotHasKey('effect_capability_expires_at', $attempt->toArray());
+    }
+
+    public function testReceiptDecisionIsUnavailableUntilCommitIsAcknowledged(): void
+    {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        $task = $this->scheduleActivity();
+        $beforeCommit = false;
+        $afterCommit = false;
+        $decisions = [];
+        DB::listen(static function (QueryExecuted $query) use (&$beforeCommit): void {
+            if ($beforeCommit && str_starts_with(strtolower($query->sql), 'insert into')
+                && str_contains($query->sql, ActivityEffectWriter::TABLE)) {
+                $beforeCommit = false;
+                throw new RuntimeException('Fixture lost the transaction before commit.');
+            }
+        });
+        DB::connection()->getEventDispatcher()?->listen(
+            TransactionCommitted::class,
+            static function () use (&$afterCommit): void {
+                if ($afterCommit) {
+                    $afterCommit = false;
+                    throw new RuntimeException('Fixture lost the acknowledgement after commit.');
+                }
+            },
+        );
+        TestEffectAdmissionRetryActivity::$duringHandler = static function (
+            TestEffectAdmissionRetryActivity $activity
+        ) use (&$beforeCommit, &$afterCommit, &$decisions): void {
+            $capability = $activity->effectCapability();
+            self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+            $beforeCommit = true;
+            try {
+                $capability->admit('rolled-back', null);
+                self::fail('The rollback must not return an admission.');
+            } catch (RuntimeException $failure) {
+                self::assertSame('Fixture lost the transaction before commit.', $failure->getMessage());
+            }
+            self::assertSame(0, DB::table(ActivityEffectWriter::TABLE)->count());
+            $decisions[] = $capability->admit('rolled-back', null)->status;
+
+            $afterCommit = true;
+            try {
+                $capability->admit('lost-acknowledgement', null);
+                self::fail('A lost commit acknowledgement must not return a first grant.');
+            } catch (RuntimeException $failure) {
+                self::assertSame('Fixture lost the acknowledgement after commit.', $failure->getMessage());
+            }
+            self::assertSame(2, DB::table(ActivityEffectWriter::TABLE)->count());
+            $decisions[] = $capability->admit('lost-acknowledgement', null)->status;
+        };
+
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        self::assertSame(['granted', 'reconcile'], $decisions);
+    }
+
+    public function testCurrentRunAndRestoredReceiptBindingAreRequired(): void
+    {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        $task = $this->scheduleActivity();
+        $decisions = [];
+        TestEffectAdmissionRetryActivity::$duringHandler = static function (
+            TestEffectAdmissionRetryActivity $activity
+        ) use (&$decisions): void {
+            $capability = $activity->effectCapability();
+            self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+            $run = DB::table('workflow_runs')->where('id', $activity->runId());
+            $instance = DB::table('workflow_instances')->where('id', $activity->workflowId());
+
+            $instance->update([
+                'current_run_id' => null,
+            ]);
+            $decisions[] = $capability->admit('wrong-current-run', null)->status;
+            $instance->update([
+                'current_run_id' => $activity->runId(),
+            ]);
+
+            $run->update([
+                'cancellation_requested_at' => now(),
+            ]);
+            $decisions[] = $capability->admit('cancelled-run', null)->status;
+            $run->update([
+                'cancellation_requested_at' => null,
+            ]);
+
+            $decisions[] = $capability->admit('retained-receipt', null)->status;
+            $run->update([
+                'import_id' => (string) Str::ulid(),
+            ]);
+            $decisions[] = $capability->admit('retained-receipt', null)->status;
+            $decisions[] = $capability->admit('missing-imported-receipt', null)->status;
+        };
+
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        self::assertSame(['unavailable', 'unavailable', 'granted', 'reconcile', 'unavailable'], $decisions);
+        self::assertSame(1, DB::table(ActivityEffectWriter::TABLE)->count());
+    }
+
+    public function testAuthenticatedOutcomeAndUnresolvedReceiptRetention(): void
+    {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        $task = $this->scheduleActivity();
+        $receipts = [];
+        TestEffectAdmissionRetryActivity::$duringHandler = static function (
+            TestEffectAdmissionRetryActivity $activity
+        ) use (&$receipts): void {
+            $capability = $activity->effectCapability();
+            self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+            $receipts = [
+                $capability->admit('settled', 'first')
+->receipt,
+                $capability->admit('unresolved', 'second')
+->receipt,
+            ];
+        };
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        [$settled, $unresolved] = $receipts;
+        self::assertInstanceOf(ActivityEffectReceipt::class, $settled);
+        self::assertInstanceOf(ActivityEffectReceipt::class, $unresolved);
+        $accepted = hash('sha256', 'provider-accepted');
+        self::assertSame('unavailable', ActivityEffectOutcomes::acknowledge($settled, $accepted)->status);
+        $this->app->instance(
+            ActivityEffectOutcomeAuthorizer::class,
+            new class() implements ActivityEffectOutcomeAuthorizer {
+                public function allows(ActivityEffectReceipt $receipt, string $operation): bool
+                {
+                    return $receipt->consumer === 'fixture-booking';
+                }
+            }
+        );
+        self::assertSame('reconcile', ActivityEffectOutcomes::lookup($settled)->status);
+        $different = new ActivityEffectReceipt(
+            $settled->namespace,
+            $settled->instanceId,
+            $settled->consumer,
+            $settled->runId,
+            $settled->executionId,
+            $settled->receiptId,
+            str_repeat('a', 64),
+            $settled->intentDigest,
+        );
+        self::assertSame('unavailable', ActivityEffectOutcomes::acknowledge($different, $accepted)->status);
+        self::assertSame('recorded', ActivityEffectOutcomes::acknowledge($settled, $accepted)->status);
+        self::assertSame($accepted, ActivityEffectOutcomes::acknowledge($settled, $accepted)->outcomeDigest);
+        self::assertSame(
+            'conflict',
+            ActivityEffectOutcomes::acknowledge($settled, hash('sha256', 'different'))->status
+        );
+
+        $this->travel(2)
+            ->seconds();
+        $retry = $this->readyTask($task->workflow_run_id, TaskType::Activity);
+        $this->app->call([new RunActivityTask($retry->id), 'handle']);
+        $workflowTask = $this->readyTask($task->workflow_run_id, TaskType::Workflow);
+        $this->app->call([new RunWorkflowTask($workflowTask->id), 'handle']);
+        WorkflowRunRetentionCleanup::pruneRun($task->workflow_run_id);
+
+        self::assertSame('unavailable', ActivityEffectOutcomes::lookup($settled)->status);
+        self::assertSame('reconcile', ActivityEffectOutcomes::lookup($unresolved)->status);
+        self::assertSame(1, DB::table(ActivityEffectWriter::TABLE)
+            ->where('workflow_run_id', $task->workflow_run_id)
+            ->where('state', 'unavailable')
+            ->whereNull('intent_digest')
+            ->whereNull('receipt_id')
+            ->count());
+    }
+
+    public function testHeartbeatDoesNotExtendTheOriginalProofExpiry(): void
+    {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        config()
+            ->set('workflows.v2.activity_task_lease_seconds', 10);
+        $task = $this->scheduleActivity();
+        $decisions = [];
+        TestEffectAdmissionRetryActivity::$duringHandler = function (
+            TestEffectAdmissionRetryActivity $activity
+        ) use (&$decisions, $task): void {
+            $capability = $activity->effectCapability();
+            self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+            $attempt = ActivityAttempt::query()->where('workflow_task_id', $task->id)->sole();
+            $expiresAt = $attempt->effect_capability_expires_at;
+            self::assertIsInt($expiresAt);
+            $this->travelTo(now()->setTimestamp($expiresAt - 2));
+            $activity->heartbeat();
+            self::assertGreaterThan($expiresAt, $task->refresh()->lease_expires_at?->getTimestamp());
+            self::assertSame($expiresAt, $attempt->refresh()->effect_capability_expires_at);
+            $decisions[] = $capability->admit('before-original-expiry', null)->status;
+            $this->travelTo(now()->setTimestamp($expiresAt));
+            $decisions[] = $capability->admit('at-original-expiry', null)->status;
+        };
+
+        $this->app->call([new RunActivityTask($task->id), 'handle']);
+        self::assertSame(['granted', 'unavailable'], $decisions);
+        self::assertSame(1, DB::table(ActivityEffectWriter::TABLE)->count());
     }
 
     public function testQueuedRetryChangesThePhysicalTaskAndKeepsTheExecution(): void
@@ -64,6 +329,7 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
 
     public function testPublicMetadataBindingCanMatchRealClaimSelectors(): void
     {
+        config()->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
         $task = $this->scheduleActivity();
         [$claim] = ActivityTaskClaimer::claim($task->id);
         self::assertNotNull($claim);
@@ -75,6 +341,8 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         self::assertSame($claim->run->id, $constructed->runId());
         self::assertSame($claim->execution->id, $constructed->activityId());
         self::assertSame($claim->attempt->id, $constructed->attemptId());
+        self::assertNull($constructed->effectCapability());
+        self::assertNull($claim->attempt->getRawOriginal('effect_capability_verifier'));
         self::assertArrayNotHasKey('effect_capability_verifier', $claim->attempt->toArray());
         self::assertSame([
             'workflow_task_id' => $task->id,
@@ -215,8 +483,17 @@ final class TestEffectAdmissionRetryWorkflow extends Workflow
 
 final class TestEffectAdmissionRetryActivity extends Activity
 {
+    /**
+     * @var (Closure(self): void)|null
+     */
+    public static ?Closure $duringHandler = null;
+
     public function handle(): string
     {
+        if (self::$duringHandler !== null) {
+            (self::$duringHandler)($this);
+        }
+
         if ($this->attemptCount() === 1) {
             throw new RuntimeException('Retry the contract fixture.');
         }

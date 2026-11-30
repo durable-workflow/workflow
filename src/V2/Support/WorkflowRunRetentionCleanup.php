@@ -86,6 +86,7 @@ final class WorkflowRunRetentionCleanup
 
             self::assertPrunable($lockedRun);
 
+            ActivityEffectWriter::retireResolvedReceipts($lockedRun);
             $report = self::emptyReport();
 
             $report['activity_attempts_deleted'] = self::deleteByRun(

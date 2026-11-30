@@ -48,3 +48,44 @@ Legacy activity jobs that start after their workflow has completed or failed
 retain the original captured lease and outcome handling. They receive no new
 renewal authority. An activity retained by the runtime's explicit abandon policy
 can renew only within that policy's original recorded deadlines.
+
+## Activity effect admission
+
+Embedded V2 applications can opt in to experimental effect admission after
+running the activity effect migration. Set `DW_V2_ACTIVITY_EFFECT_CONSUMER` to
+the application's stable consumer registration. The registration can contain
+up to 128 ASCII letters, digits, periods, underscores, colons or hyphens.
+
+The queued activity's `effectCapability()` returns a handle during its real
+handler invocation. The handle's `admit($key, $intent)` method checks the
+live claim in its own storage transaction and returns a committed decision.
+An activity's identifier getters describe the attempt. Only the handle
+provides effect-admission authority. The handle expires at the original
+proof deadline even when heartbeat renewal extends the ordinary lease.
+
+- `granted` returns the reservation and provider operation identity. Use that
+  identity with the provider's idempotency or fencing mechanism.
+- `reconcile` returns the original receipt. Check the same operation's
+  outcome before deciding whether the provider can safely retry it.
+- `recorded` returns the original receipt and the recorded outcome digest.
+- `conflict` means the key was already reserved with a different intent.
+- `unavailable` means the engine could not establish authority for admission.
+
+Use the same effect key and typed intent across retries of the original
+activity. Keys contain 1 to 256 bytes. For composite intents, use PHP lists
+and explicit `AvroMapValue` maps. Use `AvroBinaryValue` for bytes.
+
+The application's authenticated consumer can call
+`ActivityEffectOutcomes::lookup($receipt)` and
+`ActivityEffectOutcomes::acknowledge($receipt, $outcomeDigest)` after binding
+its `ActivityEffectOutcomeAuthorizer`. The binding must authorize the exact
+consumer and receipt scope. Acknowledgement accepts a lowercase SHA-256
+outcome digest. An identical acknowledgement returns the recorded outcome,
+and a divergent acknowledgement leaves the original outcome in place.
+
+Canonical pruning retains unresolved receipts for reconciliation and
+replaces resolved receipt details with a marker. A restored run can recover
+an existing receipt from its original scope. Its imported workflow history
+alone cannot establish that an absent receipt is safe to admit.
+
+[Activity attempt capability contract](../architecture/activity-attempt-capability.md)
