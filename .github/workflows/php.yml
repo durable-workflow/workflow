@@ -989,7 +989,7 @@ jobs:
   feature-mysql:
     needs: preflight
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 26
 
     strategy:
@@ -999,7 +999,7 @@ jobs:
 
     services:
       mysql:
-        image: mysql
+        image: mysql@sha256:9092489f49fb59c4ba6c1425c6a59f71f864f24bf4339a5a26b718adc7a8b343
         env:
           MYSQL_ROOT_PASSWORD: password
         # Keep disposable test data on tmpfs so schema setup and committed-row
@@ -1010,7 +1010,7 @@ jobs:
         - 3306
 
       redis:
-        image: redis
+        image: redis@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
         ports:
         - 6379
 
@@ -1020,123 +1020,44 @@ jobs:
           fetch-depth: 10
           persist-credentials: false
 
-    - name: Disable APT download retries (CVE-2026-109518)
-      run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-    - name: Set up PHP coverage driver
-      uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
-      with:
-        php-version: '8.3'
-        coverage: pcov
-
-    - name: Cache Composer packages
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
-      with:
-        path: vendor
-        key: ${{ github.event_name }}-${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
-        restore-keys: |
-          ${{ github.event_name }}-${{ runner.os }}-php-
-
-    - name: Install dependencies
-      run: composer install --prefer-dist --no-progress
-
-    - name: Resolve service endpoints and export test defaults
-      env:
-        MYSQL_PUBLISHED_PORT: ${{ job.services.mysql.ports['3306'] }}
-        REDIS_PUBLISHED_PORT: ${{ job.services.redis.ports['6379'] }}
+    - name: Select Ubuntu's Python 3.12
       run: |
-        resolve_service() {
-          service="$1"
-          container_port="$2"
-          published_port="$3"
-          prefix="$4"
-
-          if getent hosts "$service" > /dev/null 2>&1; then
-            echo "${prefix}_HOST=${service}"
-            echo "${prefix}_PORT=${container_port}"
-          elif [ -n "$published_port" ]; then
-            echo "${prefix}_HOST=127.0.0.1"
-            echo "${prefix}_PORT=${published_port}"
-          else
-            echo "::error::Unable to resolve ${service} or determine its published port" >&2
-            exit 1
-          fi
-        }
-
-        {
-          resolve_service mysql 3306 "$MYSQL_PUBLISHED_PORT" DB
-          resolve_service redis 6379 "$REDIS_PUBLISHED_PORT" REDIS
-          echo "APP_KEY=base64:i3g6f+dV8FfsIkcxqd7gbiPn2oXk5r00sTmdD6V5utI="
-          echo "DB_DATABASE=testbench"
-          echo "DB_USERNAME=root"
-          echo "DB_PASSWORD=password"
-          echo "QUEUE_FAILED_DRIVER=null"
-          echo "REDIS_PASSWORD="
-          # Testbench defaults cache to array (per-process, in-memory). The V2
-          # TaskWatchdog throttle set by Tests\TestCase::setUp needs to be
-          # visible to the two queue:work worker processes so their wake()
-          # poll short-circuits — array cache means the workers never see the
-          # test's throttle and runPass races the test's DB state (originally
-          # diagnosed as the #427 PG "hang" and the MySQL Mode-B flakes).
-          # The local docker stack uses tests/.env.feature which already sets
-          # CACHE_DRIVER=redis for the same reason; mirror it here.
-          echo "CACHE_DRIVER=redis"
-          echo "CACHE_STORE=redis"
-        } >> "$GITHUB_ENV"
-
-    - name: Create MySQL database
-      run: >-
-        mysql
-        -e 'SET GLOBAL innodb_flush_log_at_trx_commit=2; SET GLOBAL sync_binlog=0; SET GLOBAL max_connections=500; CREATE DATABASE testbench'
-        -h"$DB_HOST" -uroot -ppassword -P "$DB_PORT"
+        /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+        echo /usr/bin >> "$GITHUB_PATH"
+    - name: Select authenticated dependency trust
+      uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
+      with:
+        clients: python,composer,curl,git
+    - name: Prepare the pinned MySQL coverage runtime
+      run: bash scripts/ci/prepare-mysql-coverage-php.sh
+    - name: Cache Composer package downloads
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/cache
+        key: ${{ github.event_name }}-${{ runner.os }}-php-mysql-coverage-composer-2.10.3-${{ hashFiles('composer.json', 'composer.lock') }}
+        restore-keys: |
+          ${{ github.event_name }}-${{ runner.os }}-php-mysql-coverage-composer-2.10.3-
+    - name: Verify Composer trust in the pinned runtime
+      uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
     - name: Run feature test suite (MySQL shard ${{ matrix.shard }})
       id: mysql_suite
       timeout-minutes: 22
-      run: |
-        mkdir -p build/test-results
-        php scripts/ci/split-feature-tests.php \
-          --dir=tests/Feature \
-          --shard=${{ matrix.shard }} \
-          --shards=30 \
-          --weights=.github/feature-test-timings.json \
-          --weight-profile=mysql \
-          --summary="build/test-results/mysql-shard-${{ matrix.shard }}-summary.txt" \
-          > /tmp/mysql-shard-files
-        cat /tmp/mysql-shard-files
-        cp /tmp/mysql-shard-files "build/test-results/mysql-shard-${{ matrix.shard }}-files.txt"
-        # Unit coverage includes every source file. Shards contribute collected
-        # PCOV data only: static maps for unloaded files can disagree with PCOV.
-        started_at=$(date +%s)
-        set +e
-        timeout --foreground --kill-after=10s 20m xargs -a /tmp/mysql-shard-files \
-          vendor/bin/phpunit --configuration phpunit.feature-coverage.xml --testdox --testsuite feature \
-          --coverage-clover "build/test-results/mysql-shard-${{ matrix.shard }}-coverage.xml" \
-          --log-events-text "build/test-results/mysql-shard-${{ matrix.shard }}-events.log" \
-          --log-events-verbose-text "build/test-results/mysql-shard-${{ matrix.shard }}-events-timed.log" \
-          --with-telemetry \
-          --log-junit "build/test-results/mysql-shard-${{ matrix.shard }}.xml"
-        status=$?
-        elapsed=$(( $(date +%s) - started_at ))
-        set -e
-        printf 'mysql shard=%s exit=%s elapsed_seconds=%s\n' '${{ matrix.shard }}' "$status" "$elapsed" \
-          | tee "build/test-results/mysql-shard-${{ matrix.shard }}-elapsed.txt"
-        if [ -f "build/test-results/mysql-shard-${{ matrix.shard }}.xml" ]; then
-          php scripts/ci/summarize-junit-times.php \
-            --input="build/test-results/mysql-shard-${{ matrix.shard }}.xml" \
-            --output="build/test-results/mysql-shard-${{ matrix.shard }}-timing.md" \
-            --csv="build/test-results/mysql-shard-${{ matrix.shard }}-timing.csv"
-        fi
-        exit "$status"
       env:
-        DB_CONNECTION: mysql
-        QUEUE_CONNECTION: redis
-        XDEBUG_MODE: off
+        WORKFLOW_MYSQL_NETWORK: ${{ job.services.mysql.network }}
+        WORKFLOW_REDIS_NETWORK: ${{ job.services.redis.network }}
+        WORKFLOW_MYSQL_SHARD: ${{ matrix.shard }}
+        APP_KEY: base64:i3g6f+dV8FfsIkcxqd7gbiPn2oXk5r00sTmdD6V5utI=
+        DB_PASSWORD: password
+      run: bash scripts/ci/coverage-mysql-php.sh run
 
     - name: Emit MySQL shard diagnostics
       if: ${{ always() }}
       env:
         SUITE_OUTCOME: ${{ steps.mysql_suite.outcome }}
       run: |
+        if [ -z "${WORKFLOW_COVERAGE_UNIT_PHP_STATE:-}" ]; then exit 0; fi
+        cd "$WORKFLOW_COVERAGE_UNIT_PHP_STATE/work/project"
         cat "build/test-results/mysql-shard-${{ matrix.shard }}-elapsed.txt" 2>/dev/null || true
         cat "build/test-results/mysql-shard-${{ matrix.shard }}-timing.md" 2>/dev/null || true
         if [ "$SUITE_OUTCOME" != "success" ]; then
@@ -1150,22 +1071,14 @@ jobs:
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
       with:
         name: feature-timing-mysql-${{ matrix.shard }}
-        path: build/test-results/mysql-shard-${{ matrix.shard }}*
-
-    - name: Verify bounded dashboard reads on MySQL
-      if: ${{ matrix.shard == 0 }}
-      run: vendor/bin/phpunit tests/Unit/V2/OperatorDashboardReadBoundsTest.php --fail-on-warning
-      env:
-        DB_CONNECTION: mysql
-        QUEUE_CONNECTION: redis
-        XDEBUG_MODE: off
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/project/build/test-results/mysql-shard-${{ matrix.shard }}*
 
     - name: Upload laravel.log if MySQL tests fail
       if: ${{ github.server_url == 'https://github.com' && (failure() || steps.mysql_suite.outcome == 'failure') }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
       with:
         name: laravel-log-mysql-${{ matrix.shard }}
-        path: vendor/orchestra/testbench-core/laravel/storage/logs/laravel.log
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/project/vendor/orchestra/testbench-core/laravel/storage/logs/laravel.log
 
   # Runs on pull requests too, so a feature test cannot pass the PR and fail
   # only after merge (#1095). MySQL keeps the coverage-collecting shards.
