@@ -306,7 +306,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/published-upgrade-php.sh setup "${{ matrix.php }}" laravel
+        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" laravel
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -315,7 +315,7 @@ jobs:
           LARAVEL_VERSION: ${{ matrix.laravel }}
           RELEASE_TAG: ${{ needs.published-package.outputs.release_tag }}
           WORKFLOW_SQLITE_TIMER_QUALIFICATION: ${{ inputs.sqlite_timer_qualification && '1' || '0' }}
-        run: bash scripts/ci/published-upgrade-php.sh laravel
+        run: bash scripts/ci/upgrade-php.sh laravel
 
       - name: Retain two-worker outcomes including failures
         if: always() && inputs.sqlite_timer_qualification
@@ -351,7 +351,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/published-upgrade-php.sh setup "${{ matrix.php }}" compensation
+        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" compensation
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -359,7 +359,7 @@ jobs:
         env:
           LARAVEL_VERSION: ${{ matrix.laravel }}
           RELEASE_TAG: ${{ needs.published-package.outputs.release_tag }}
-        run: bash scripts/ci/published-upgrade-php.sh compensation
+        run: bash scripts/ci/upgrade-php.sh compensation
 
   state-machine-upgrade:
     name: Laravel ${{ matrix.laravel }} / PHP ${{ matrix.php }} published state machine upgrade
@@ -402,7 +402,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/published-upgrade-php.sh setup "${{ matrix.php }}" state-machine
+        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" state-machine
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -410,6 +410,6 @@ jobs:
         env:
           LARAVEL_VERSION: ${{ matrix.laravel }}
           RELEASE_TAG: ${{ needs.published-package.outputs.release_tag }}
-          WORKFLOW_MYSQL_NETWORK: ${{ job.services.mysql.network }}
+          WORKFLOW_DATABASE_NETWORK: ${{ job.services.mysql.network }}
           WORKFLOW_REDIS_NETWORK: ${{ job.services.redis.network }}
-        run: bash scripts/ci/published-upgrade-php.sh state-machine
+        run: bash scripts/ci/upgrade-php.sh state-machine
