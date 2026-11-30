@@ -98,7 +98,7 @@ jobs:
       with:
         clients: python,composer,curl,git
     - name: Prepare the pinned upgrade runtime
-      run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" state-machine-mysql
+      run: bash scripts/ci/upgrade-php.sh prepare "${{ matrix.php }}" state-machine-mysql
     - name: Verify Composer trust before the source journey
       uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -147,7 +147,7 @@ jobs:
       with:
         clients: python,composer,curl,git
     - name: Prepare the pinned upgrade runtime
-      run: bash scripts/ci/upgrade-php.sh setup 8.3 state-machine-pgsql
+      run: bash scripts/ci/upgrade-php.sh prepare 8.3 state-machine-pgsql
     - name: Verify Composer trust before the source journey
       uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 

@@ -22,7 +22,7 @@ download() {
 
 database_driver() {
     case "$1" in
-        laravel|compensation) ;;
+        laravel|laravel-source|compensation|compensation-source) ;;
         state-machine|state-machine-mysql) printf 'mysql\n' ;;
         state-machine-pgsql) printf 'pgsql\n' ;;
         *) echo 'Unsupported upgrade mode.' >&2; return 2 ;;
@@ -85,7 +85,7 @@ build_state_machine_extensions() {
         ' bash "$driver"
 }
 
-if [[ "${0##*/}" == upgrade-php.sh && "${1:-}" == setup ]]; then
+if [[ "${0##*/}" == upgrade-php.sh && "${1:-}" == prepare ]]; then
     [[ "$#" == 3 ]]
     select_image "$2"
     driver="$(database_driver "$3")"
@@ -156,12 +156,14 @@ case "${0##*/}" in
         ;;
     upgrade-php.sh)
         [[ "$#" == 1 && "$1" == "$mode" && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ ]]
-        if [[ "$mode" == state-machine-* ]]; then
-            candidate_environment=(--env WORKFLOW_CANDIDATE_PATH=/source)
-        else
-            [[ "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-            candidate_environment=(--env RELEASE_TAG)
-        fi
+        case "$mode" in
+            laravel-source) candidate_environment=(--env WORKFLOW_V2_PATH=/source) ;;
+            compensation-source|state-machine-mysql|state-machine-pgsql)
+                candidate_environment=(--env WORKFLOW_CANDIDATE_PATH=/source) ;;
+            *)
+                [[ "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+                candidate_environment=(--env RELEASE_TAG) ;;
+        esac
         network=bridge
         service_environment=()
         if [[ -n "$driver" ]]; then
@@ -190,12 +192,14 @@ case "${0##*/}" in
                     /tools/composer "$@"
                 }
                 export -f composer
-                if [ "$1" = compensation ]; then
-                    if php -r '\''exit(version_compare(getenv("RELEASE_TAG"), "2.30.1", "<") ? 0 : 1);'\''; then
-                        printf "Release %s predates the whole-rollback preflight; nothing to qualify.\n" "$RELEASE_TAG"
-                        exit
+                if [ "$1" = compensation ] || [ "$1" = compensation-source ]; then
+                    if [ "$1" = compensation ]; then
+                        if php -r '\''exit(version_compare(getenv("RELEASE_TAG"), "2.30.1", "<") ? 0 : 1);'\''; then
+                            printf "Release %s predates the whole-rollback preflight; nothing to qualify.\n" "$RELEASE_TAG"
+                            exit
+                        fi
+                        export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
                     fi
-                    export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
                     exec /bin/bash /source/scripts/ci/compensation-scope-upgrade-smoke.sh
                 fi
                 if [ "$1" = state-machine ]; then
@@ -209,7 +213,9 @@ case "${0##*/}" in
                     php -r '\''if (!in_array(getenv("DB_CONNECTION"), PDO::getAvailableDrivers(), true) || phpversion("redis") !== "6.3.0") exit(1);'\''
                     exec /bin/bash /source/scripts/ci/state-machine-upgrade-smoke.sh
                 fi
-                export WORKFLOW_V2_VERSION="$RELEASE_TAG"
+                if [ "$1" = laravel ]; then
+                    export WORKFLOW_V2_VERSION="$RELEASE_TAG"
+                fi
                 exec /bin/bash /source/scripts/ci/laravel-embedded-upgrade-smoke.sh
             ' bash "$1"
         ;;
