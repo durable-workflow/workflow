@@ -1029,7 +1029,7 @@ jobs:
       with:
         clients: python,composer,curl,git
     - name: Prepare the pinned MySQL coverage runtime
-      run: bash scripts/ci/coverage-mysql-php.sh prepare
+      run: bash scripts/ci/prepare-mysql-coverage-php.sh
     - name: Cache Composer package downloads
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
