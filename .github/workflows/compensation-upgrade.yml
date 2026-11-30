@@ -12,6 +12,8 @@ on:
       - 'src/V2/Compensation/**'
       - 'scripts/ci/compensation-scope-upgrade-smoke.sh'
       - 'scripts/ci/upgrade-journey-lib.sh'
+      - 'scripts/ci/upgrade-php.sh'
+      - 'scripts/ci/release-php-container-common.sh'
       - 'scripts/ci/laravel-embedded-upgrade-matrix.php'
       - 'resources/laravel-embedded-upgrade-contract.json'
       - '.github/workflows/compensation-upgrade.yml'
@@ -27,7 +29,7 @@ concurrency:
 jobs:
   matrix:
     name: Derive bounded Laravel source qualification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       laravel_source_matrix: ${{ steps.laravel-matrix.outputs.matrix }}
@@ -37,7 +39,9 @@ jobs:
         persist-credentials: false
 
     - name: Validate the journey script syntax
-      run: bash -n scripts/ci/compensation-scope-upgrade-smoke.sh
+      run: |
+        bash -n scripts/ci/compensation-scope-upgrade-smoke.sh
+        bash -n scripts/ci/upgrade-php.sh
 
     - name: Derive bounded Laravel source qualification
       id: laravel-matrix
@@ -48,7 +52,7 @@ jobs:
   compensation-upgrade-source:
     name: Laravel ${{ matrix.laravel }} / PHP ${{ matrix.php }} compensation scope upgrade
     needs: matrix
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     strategy:
@@ -60,15 +64,20 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Disable APT download retries (CVE-2026-109518)
-      run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-    - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
+    - name: Select Ubuntu's Python 3.12
+      run: |
+        /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+        echo /usr/bin >> "$GITHUB_PATH"
+    - name: Select authenticated dependency trust
+      uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
       with:
-        php-version: ${{ matrix.php }}
-        tools: composer
+        clients: python,composer,curl,git
+    - name: Prepare the pinned upgrade runtime
+      run: bash scripts/ci/upgrade-php.sh prepare "${{ matrix.php }}" compensation-source
+    - name: Verify Composer trust before the source journey
+      uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
     - name: Run the published 2.28.1 to source compensation journey
       env:
         LARAVEL_VERSION: ${{ matrix.laravel }}
-        WORKFLOW_CANDIDATE_PATH: ${{ github.workspace }}
-      run: scripts/ci/compensation-scope-upgrade-smoke.sh
+      run: bash scripts/ci/upgrade-php.sh compensation-source

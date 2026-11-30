@@ -306,7 +306,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" laravel
+        run: bash scripts/ci/upgrade-php.sh prepare "${{ matrix.php }}" laravel
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -351,7 +351,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" compensation
+        run: bash scripts/ci/upgrade-php.sh prepare "${{ matrix.php }}" compensation
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
@@ -402,7 +402,7 @@ jobs:
         with:
           clients: python,composer,curl,git
       - name: Prepare the pinned upgrade runtime
-        run: bash scripts/ci/upgrade-php.sh setup "${{ matrix.php }}" state-machine
+        run: bash scripts/ci/upgrade-php.sh prepare "${{ matrix.php }}" state-machine
       - name: Verify Composer trust before the published journey
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
