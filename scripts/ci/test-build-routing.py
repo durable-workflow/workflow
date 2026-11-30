@@ -260,6 +260,23 @@ class FeatureShardRoutingTest(unittest.TestCase):
         self.assertNotEqual(0, verification.returncode)
         self.assertIn("partial execution trace", verification.stderr)
 
+    def test_coverage_aggregation_requires_its_pinned_php_container(self) -> None:
+        workflow = self.root / ".github/workflows/php.yml"
+        source = workflow.read_text()
+        coverage = workflow_job_source(source, "coverage")
+        image = next(line for line in coverage.splitlines() if "docker.io/library/php:" in line)
+        ratchet = "    - name: Enforce the v2 coverage ratchet\n"
+        invalid_jobs = {
+            "mutable image": coverage.replace(image, image.split("@sha256:", 1)[0], 1),
+            "unbound installer": coverage.replace(ratchet, "    - uses: shivammathur/setup-php@v2\n\n" + ratchet, 1),
+        }
+        for mutation, invalid in invalid_jobs.items():
+            with self.subTest(mutation=mutation):
+                workflow.write_text(source.replace(coverage, invalid, 1))
+                verification = self.run_php("scripts/ci/verify-feature-shards.php", check=False)
+                self.assertNotEqual(0, verification.returncode)
+                self.assertIn("digest-pinned offline PHP container", verification.stderr)
+
     def test_external_coverage_consumers_require_all_mysql_reports(self) -> None:
         workflow = self.root / ".github/workflows/php.yml"
         source = workflow.read_text()
