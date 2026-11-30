@@ -20,12 +20,44 @@ download() {
     check_hash "$3" "$2"
 }
 
+build_state_machine_extensions() {
+    local redis_commit=df4fab2de7fc327c54c94a13af2b9542e4fbd720
+    local redis_sha256=79ecabd899e50a6efa56d9fc28a987a25d78deecc32fdd0fa9840b1b3d83740e
+    download "https://codeload.github.com/phpredis/phpredis/tar.gz/$redis_commit" "$state/phpredis.tar.gz" "$redis_sha256"
+    mkdir "$state/extensions"
+    container extensions none \
+        --mount "type=bind,src=$state/phpredis.tar.gz,dst=/phpredis.tar.gz,readonly" \
+        --mount "type=bind,src=$state/extensions,dst=/extensions" \
+        --tmpfs /build:rw,exec,nosuid,nodev,size=128m,mode=1777 \
+        --workdir /build --entrypoint /bin/bash "$image" -euc '
+            mkdir pdo_mysql redis
+            tar -xJf /usr/src/php.tar.xz -C pdo_mysql --strip-components=3 --wildcards "php-*/ext/pdo_mysql/*"
+            tar -xzf /phpredis.tar.gz -C redis --strip-components=1 --no-same-owner
+            (
+                cd pdo_mysql
+                phpize
+                ./configure --with-pdo-mysql=mysqlnd
+                make -j1
+                install -m 0444 modules/pdo_mysql.so /extensions/pdo_mysql.so
+            )
+            (
+                cd redis
+                phpize
+                ./configure --enable-redis
+                make -j1
+                install -m 0444 modules/redis.so /extensions/redis.so
+            )
+            printf "%s\n" "extension=/extensions/pdo_mysql.so" "extension=/extensions/redis.so" > /extensions/state-machine.ini
+        '
+}
+
 if [[ "${0##*/}" == published-upgrade-php.sh && "${1:-}" == setup ]]; then
-    [[ "$#" == 2 ]]
+    [[ "$#" == 3 && ( "$3" == laravel || "$3" == compensation || "$3" == state-machine ) ]]
     select_image "$2"
     state="$(mktemp -d "${RUNNER_TEMP:?}/workflow-published-upgrade.XXXXXX")"
     mkdir "$state/bin" "$state/tools" "$state/work" "$state/work/home" "$state/work/cache" "$state/work/tmp"
     printf '%s\n' "$2" > "$state/php-minor"
+    printf '%s\n' "$3" > "$state/upgrade-mode"
     download https://getcomposer.org/download/2.10.3/composer.phar "$state/tools/composer.phar" "$composer_sha256"
     download https://security.debian.org/debian-security/pool/updates/main/u/unzip/unzip_6.0-28+deb12u1_amd64.deb \
         "$state/unzip.deb" "$unzip_package_sha256"
@@ -37,6 +69,9 @@ if [[ "${0##*/}" == published-upgrade-php.sh && "${1:-}" == setup ]]; then
     ln -s "$(realpath -- "$0")" "$state/bin/php"
     ln -s "$(realpath -- "$0")" "$state/bin/composer"
     docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image"
+    if [[ "$3" == state-machine ]]; then
+        build_state_machine_extensions
+    fi
     {
         printf '%s=%s\n' WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE "$state"
         printf '%s=%s\n' COMPOSER_HOME "$state/work/home"
@@ -50,6 +85,8 @@ fi
 state="${WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE:?}"
 [[ "$state" == "${RUNNER_TEMP:?}"/workflow-published-upgrade.* && -d "$state" && -O "$state" && ! -L "$state" ]]
 select_image "$(cat "$state/php-minor")"
+mode="$(cat "$state/upgrade-mode")"
+[[ "$mode" == laravel || "$mode" == compensation || "$mode" == state-machine ]]
 verify_tools
 bundle="${COMPOSER_CAFILE:?}"
 check_hash "${DW_CI_CA_SHA256:?}" "$bundle"
@@ -64,6 +101,12 @@ mounts=(--mount "type=bind,src=$root,dst=/source,readonly"
     --env "RUNNER_TEMP=$state/work" --env DW_CI_CA_SHA256 --env SSL_CERT_FILE --env CURL_CA_BUNDLE
     --env GIT_SSL_CAINFO --env COMPOSER_CAFILE --env SSL_CERT_DIR --env GIT_SSL_CAPATH --env COMPOSER_CAPATH)
 
+if [[ "$mode" == state-machine ]]; then
+    [[ -d "$state/extensions" ]]
+    mounts+=(--mount "type=bind,src=$state/extensions,dst=/extensions,readonly"
+        --env PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/extensions)
+fi
+
 guard="$state/tools/verify-composer.php"
 case "${0##*/}" in
     php)
@@ -74,12 +117,24 @@ case "${0##*/}" in
             /tools/verify-composer.php /tools/composer.phar /source
         ;;
     published-upgrade-php.sh)
-        [[ "$#" == 1 && ( "$1" == compensation || "$1" == laravel ) && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ \
+        [[ "$#" == 1 && "$1" == "$mode" \
+            && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ \
             && "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+        network=bridge
+        service_environment=()
+        if [[ "$mode" == state-machine ]]; then
+            network="${WORKFLOW_MYSQL_NETWORK:?}"
+            if [[ "$network" != "${WORKFLOW_REDIS_NETWORK:?}" \
+                || ! "$network" =~ ^(github_network_[a-f0-9]{32}|[a-f0-9]{64})$ ]]; then
+                echo 'State machine qualification requires one job service network.' >&2
+                exit 2
+            fi
+            service_environment=(--env DB_CONNECTION=mysql --env DB_HOST=mysql --env REDIS_HOST=redis)
+        fi
         timer_qualification="${WORKFLOW_SQLITE_TIMER_QUALIFICATION:-0}"
         [[ "$timer_qualification" == 0 || "$timer_qualification" == 1 ]]
         check_hash "$guard_sha256" "$guard"
-        container journey bridge "${mounts[@]}" --env LARAVEL_VERSION --env RELEASE_TAG \
+        container journey "$network" "${mounts[@]}" "${service_environment[@]}" --env LARAVEL_VERSION --env RELEASE_TAG \
             --env "WORKFLOW_SQLITE_TIMER_QUALIFICATION=$timer_qualification" \
             --env "WORKFLOW_QUEUE_QUALIFICATION_EVIDENCE=$state/work/sqlite-queue-qualification.json" \
             --workdir /source --entrypoint /bin/bash "$image" -euc '
@@ -96,6 +151,15 @@ case "${0##*/}" in
                     fi
                     export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
                     exec /bin/bash /source/scripts/ci/compensation-scope-upgrade-smoke.sh
+                fi
+                if [ "$1" = state-machine ]; then
+                    if php -r '\''exit(version_compare(getenv("RELEASE_TAG"), "2.33.0", "<=") ? 0 : 1);'\''; then
+                        printf "Release %s is not newer than the 2.33.0 baseline; nothing to qualify.\n" "$RELEASE_TAG"
+                        exit
+                    fi
+                    php -r '\''if (!in_array("mysql", PDO::getAvailableDrivers(), true) || phpversion("redis") !== "6.3.0") exit(1);'\''
+                    export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
+                    exec /bin/bash /source/scripts/ci/state-machine-upgrade-smoke.sh
                 fi
                 export WORKFLOW_V2_VERSION="$RELEASE_TAG"
                 exec /bin/bash /source/scripts/ci/laravel-embedded-upgrade-smoke.sh
