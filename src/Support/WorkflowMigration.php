@@ -134,7 +134,8 @@ abstract class WorkflowMigration extends Migration
     protected function withSchemaLockBudget(callable $operation): mixed
     {
         $connection = $this->schemaConnection();
-        $driver = $connection->getDriverName();
+        // Laravel previews record queries without reading session settings.
+        $driver = $connection->pretending() ? null : $connection->getDriverName();
 
         if (in_array($driver, ['mysql', 'mariadb'], true)) {
             $previous = (int) ((array) $connection->selectOne(
