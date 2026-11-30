@@ -8,6 +8,7 @@ root="$(cd "$(dirname "$(realpath -- "$0")")/../.." && pwd -P)"
 # shellcheck source=scripts/ci/release-php-container-common.sh
 source "$root/scripts/ci/release-php-container-common.sh"
 guard_sha256=d7eea290e04e4eef382cc977584a736b1781b18994c5f462f600c0c47e8c5371
+git_sha256=2540879925a6881e3877ff7e3330746ba3027b04edf16a3a12dccd1644c4f32d
 
 download() {
     curl --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 45 "$1" -o "$2"
@@ -23,6 +24,12 @@ if [[ "${0##*/}" == coverage-unit-php.sh && "${1:-}" == prepare ]]; then
         "$state/unzip.deb" "$unzip_package_sha256"
     dpkg-deb --extract "$state/unzip.deb" "$state/unzip-extract"
     install -m 0555 "$state/unzip-extract/usr/bin/unzip" "$state/tools/unzip"
+    # The unit suite starts local Git repositories to verify audit and source boundaries.
+    download https://deb.debian.org/debian/pool/main/g/git/git_2.39.5-0%2bdeb12u3_amd64.deb \
+        "$state/git.deb" 637a85ddd6247fab13bdd0592f2f39aff04ce4dbf0655d3ab553ac359a38ce6f
+    dpkg-deb --extract "$state/git.deb" "$state/git-extract"
+    install -m 0555 "$state/git-extract/usr/bin/git" "$state/tools/git"
+    check_hash "$git_sha256" "$state/tools/git"
     verify_tools
     chmod 0555 "$state/tools/composer.phar"
     ln -s "$(realpath -- "$0")" "$state/bin/php"
@@ -45,7 +52,11 @@ if [[ "${0##*/}" == coverage-unit-php.sh && "${1:-}" == prepare ]]; then
                 (cd "$module"; phpize; ./configure "--enable-$module"; make -j1
                     install -m 0444 "modules/$module.so" "/extensions/$module.so")
             done
-            printf "%s\n" extension=/extensions/pcov.so extension=/extensions/redis.so > /extensions/coverage.ini
+            tar -xJf /usr/src/php.tar.xz --strip-components=2 php-8.3.37/ext/pcntl
+            (cd pcntl; phpize; ./configure --enable-pcntl; make -j1
+                install -m 0444 modules/pcntl.so /extensions/pcntl.so)
+            printf "%s\n" extension=/extensions/pcov.so extension=/extensions/redis.so \
+                extension=/extensions/pcntl.so > /extensions/coverage.ini
         '
     # Distribution archives omit tests. Start from the tracked job checkout.
     git -C "$root" ls-files -z | tar -C "$root" --null -T - -cf - | tar -xf - -C "$state/work/project"
@@ -62,6 +73,7 @@ fi
 state="${WORKFLOW_COVERAGE_UNIT_PHP_STATE:?}"
 [[ "$state" == "${RUNNER_TEMP:?}"/workflow-unit-coverage.* && -d "$state" && -O "$state" && ! -L "$state" ]]
 verify_tools
+check_hash "$git_sha256" "$state/tools/git"
 bundle="${COMPOSER_CAFILE:?}"
 check_hash "${DW_CI_CA_SHA256:?}" "$bundle"
 roots="${COMPOSER_CAPATH:?}"
@@ -116,8 +128,10 @@ coverage_container unit "$network" \
     --env DB_CONNECTION=sqlite --env DB_DATABASE=/dev/shm/workflow-coverage.sqlite \
     --env QUEUE_CONNECTION=sync --env QUEUE_FAILED_DRIVER=null --env XDEBUG_MODE=off \
     --entrypoint /bin/bash "$image" -euc '
+        git --version
         php -r '\''printf("PHP %s / PCOV %s / Redis %s\n", PHP_VERSION, phpversion("pcov"), phpversion("redis"));
-            exit(extension_loaded("pdo_sqlite") && phpversion("pcov") === "1.0.12" && phpversion("redis") === "6.3.0" ? 0 : 1);'\''
+            exit(extension_loaded("pdo_sqlite") && function_exists("pcntl_alarm") && function_exists("posix_kill")
+                && phpversion("pcov") === "1.0.12" && phpversion("redis") === "6.3.0" ? 0 : 1);'\''
         touch "$DB_DATABASE"
         export TMPDIR=/dev/shm
         php scripts/ci/run-with-resource-metrics.php --output=build/test-results/coverage-resource-metrics.md \
