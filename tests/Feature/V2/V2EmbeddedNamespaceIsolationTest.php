@@ -621,6 +621,7 @@ final class V2EmbeddedNamespaceIsolationTest extends TestCase
             ['POST', "/webhooks/workflow-tasks/{$task->id}/execute", [], []],
             [
                 'POST', "/webhooks/workflow-tasks/{$task->id}/complete", [
+                    'lease_owner' => 'app-a-worker',
                     'commands' => [[
                         'type' => 'complete_workflow',
                     ]],
@@ -628,9 +629,12 @@ final class V2EmbeddedNamespaceIsolationTest extends TestCase
                     'X-Durable-Workflow-Protocol-Version' => '2.0',
                 ]],
             ['POST', "/webhooks/workflow-tasks/{$task->id}/fail", [
+                'lease_owner' => 'app-a-worker',
                 'failure' => 'foreign failure',
             ], []],
-            ['POST', "/webhooks/workflow-tasks/{$task->id}/heartbeat", [], []],
+            ['POST', "/webhooks/workflow-tasks/{$task->id}/heartbeat", [
+                'lease_owner' => 'app-a-worker',
+            ], []],
         ] as [$method, $path, $payload, $headers]) {
             $this->json($method, $path, $payload, $headers)
                 ->assertNotFound();
