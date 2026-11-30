@@ -20,6 +20,7 @@ use Tests\Fixtures\V2\TestUpdateWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowTaskBridge as WorkflowTaskBridgeContract;
 use Workflow\V2\Enums\RunStatus;
@@ -3072,6 +3073,7 @@ final class V2WebhookWorkflowTest extends TestCase
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
+            'lease_owner' => 'server-complete-worker',
             'commands' => [
                 [
                     'type' => 'schedule_activity',
@@ -3127,6 +3129,7 @@ final class V2WebhookWorkflowTest extends TestCase
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
+            'lease_owner' => 'server-metadata-worker',
             'commands' => [
                 [
                     'type' => 'record_side_effect',
@@ -3212,6 +3215,7 @@ final class V2WebhookWorkflowTest extends TestCase
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
+            'lease_owner' => 'server-terminal-worker',
             'commands' => [
                 [
                     'type' => 'complete_workflow',
@@ -3241,6 +3245,7 @@ final class V2WebhookWorkflowTest extends TestCase
     public function testWorkflowTaskCompleteWebhookReturns422ForEmptyCommands(): void
     {
         $response = $this->postJson('/webhooks/workflow-tasks/some-task/complete', [
+            'lease_owner' => 'server-worker',
             'commands' => [],
         ], [
             'X-Durable-Workflow-Protocol-Version' => WorkerProtocolVersion::VERSION,
@@ -3257,10 +3262,10 @@ final class V2WebhookWorkflowTest extends TestCase
         $commands = [[
             'type' => 'complete_workflow',
         ]];
-        $bridge = Mockery::mock(ProtocolAwareWorkflowTaskBridge::class);
-        $bridge->shouldReceive('completeForProtocol')
+        $bridge = Mockery::mock(LeaseAwareWorkflowTaskBridge::class);
+        $bridge->shouldReceive('completeForLease')
             ->once()
-            ->with('protocol-task', $commands, $protocolVersion)
+            ->with('protocol-task', 'server-worker', $commands, $protocolVersion)
             ->andReturn([
                 'completed' => true,
                 'task_id' => 'protocol-task',
@@ -3273,6 +3278,7 @@ final class V2WebhookWorkflowTest extends TestCase
 
         $this->withHeader('X-Durable-Workflow-Protocol-Version', $protocolVersion)
             ->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+                'lease_owner' => 'server-worker',
                 'commands' => $commands,
             ])
             ->assertOk()
@@ -3348,6 +3354,25 @@ final class V2WebhookWorkflowTest extends TestCase
             ->assertJsonPath('reason', 'protocol_aware_completion_unavailable');
     }
 
+    public function testWorkflowTaskCompleteWebhookFailsClosedWithoutTheLeaseAwareRole(): void
+    {
+        $bridge = Mockery::mock(ProtocolAwareWorkflowTaskBridge::class);
+        $bridge->shouldNotReceive('completeForProtocol');
+        $this->app->instance(WorkflowTaskBridgeContract::class, $bridge);
+
+        $this->withHeader('X-Durable-Workflow-Protocol-Version', WorkerProtocolVersion::VERSION)
+            ->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+                'lease_owner' => 'server-worker',
+                'commands' => [[
+                    'type' => 'complete_workflow',
+                ]],
+            ])
+            ->assertStatus(501)
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('task_id', 'protocol-task')
+            ->assertJsonPath('reason', 'lease_aware_completion_unavailable');
+    }
+
     public function testWorkflowTaskCompleteWebhookReturns422ForInvalidOpenWaitTimeouts(): void
     {
         $cases = [
@@ -3367,6 +3392,7 @@ final class V2WebhookWorkflowTest extends TestCase
                 'X-Durable-Workflow-Protocol-Version',
                 WorkerProtocolVersion::VERSION,
             )->postJson("/webhooks/workflow-tasks/invalid-timeout-{$label}/complete", [
+                'lease_owner' => 'server-worker',
                 'commands' => [$command],
             ]);
 
@@ -3379,7 +3405,9 @@ final class V2WebhookWorkflowTest extends TestCase
 
     public function testWorkflowTaskCompleteWebhookReturns422ForMissingCommands(): void
     {
-        $response = $this->postJson('/webhooks/workflow-tasks/some-task/complete', [], [
+        $response = $this->postJson('/webhooks/workflow-tasks/some-task/complete', [
+            'lease_owner' => 'server-worker',
+        ], [
             'X-Durable-Workflow-Protocol-Version' => WorkerProtocolVersion::VERSION,
         ]);
 
@@ -3405,7 +3433,12 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+            'lease_owner' => 'server-failure-worker',
+        ])->assertOk();
+
         $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
+            'lease_owner' => 'server-failure-worker',
             'failure' => 'Worker crashed during replay',
         ]);
 
@@ -3439,7 +3472,12 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+            'lease_owner' => 'server-structured-failure-worker',
+        ])->assertOk();
+
         $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
+            'lease_owner' => 'server-structured-failure-worker',
             'failure' => [
                 'message' => 'History too large',
                 'class' => 'RuntimeException',
@@ -3461,6 +3499,7 @@ final class V2WebhookWorkflowTest extends TestCase
     public function testWorkflowTaskFailWebhookReturns404ForMissingTask(): void
     {
         $response = $this->postJson('/webhooks/workflow-tasks/nonexistent-task-id/fail', [
+            'lease_owner' => 'server-worker',
             'failure' => 'Something broke',
         ]);
 
@@ -3471,6 +3510,38 @@ final class V2WebhookWorkflowTest extends TestCase
             ->assertJsonPath('reason', 'task_not_found');
     }
 
+    public function testWorkflowTaskFailWebhookRejectsAnUnleasedTask(): void
+    {
+        config()->set('queue.default', 'redis');
+        config()
+            ->set('queue.connections.redis.driver', 'redis');
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'wf-task-fail-unleased');
+        $workflow->start('Taylor');
+
+        /** @var WorkflowTask $task */
+        $task = WorkflowTask::query()
+            ->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->firstOrFail();
+
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
+            'lease_owner' => 'server-worker',
+            'failure' => 'forged failure',
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('recorded', false)
+            ->assertJsonPath('reason', 'task_not_leased');
+
+        $this->assertDatabaseHas('workflow_tasks', [
+            'id' => $task->id,
+            'status' => TaskStatus::Ready->value,
+            'last_error' => null,
+        ]);
+    }
+
     public function testWorkflowTaskFailWebhookReturns422ForMissingFailureField(): void
     {
         $response = $this->postJson('/webhooks/workflow-tasks/some-task/fail', []);
@@ -3478,6 +3549,88 @@ final class V2WebhookWorkflowTest extends TestCase
         $response
             ->assertStatus(422)
             ->assertJsonValidationErrors(['failure']);
+    }
+
+    public function testWorkflowTaskSettlementWebhooksRejectAWorkerThatDoesNotOwnTheLease(): void
+    {
+        config()->set('queue.default', 'redis');
+        config()
+            ->set('queue.connections.redis.driver', 'redis');
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'wf-task-lease-owner-enforcement');
+        $workflow->start('Taylor');
+
+        /** @var WorkflowTask $task */
+        $task = WorkflowTask::query()
+            ->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->firstOrFail();
+
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+            'lease_owner' => 'owning-worker',
+        ])->assertOk();
+
+        $taskBefore = $task->fresh()
+            ->getRawOriginal();
+        $runBefore = WorkflowRun::query()->findOrFail($workflow->runId())->getRawOriginal();
+        $historyCountBefore = WorkflowHistoryEvent::query()
+            ->where('workflow_run_id', $workflow->runId())
+            ->count();
+
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat", [
+            'lease_owner' => 'different-worker',
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('renewed', false)
+            ->assertJsonPath('reason', 'lease_owner_mismatch');
+
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
+            'lease_owner' => 'different-worker',
+            'failure' => 'forged failure',
+        ])
+            ->assertStatus(409)
+            ->assertJsonPath('recorded', false)
+            ->assertJsonPath('reason', 'lease_owner_mismatch');
+
+        $this->withHeader('X-Durable-Workflow-Protocol-Version', WorkerProtocolVersion::VERSION)
+            ->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
+                'lease_owner' => 'different-worker',
+                'commands' => [[
+                    'type' => 'complete_workflow',
+                ]],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('reason', 'lease_owner_mismatch');
+
+        $this->assertSame($taskBefore, $task->fresh()->getRawOriginal());
+        $this->assertSame($runBefore, WorkflowRun::query()->findOrFail($workflow->runId())->getRawOriginal());
+        $this->assertSame(
+            $historyCountBefore,
+            WorkflowHistoryEvent::query()->where('workflow_run_id', $workflow->runId())->count(),
+        );
+    }
+
+    public function testWorkflowTaskFailureAndHeartbeatWebhooksFailClosedWithoutTheLeaseAwareRole(): void
+    {
+        $this->app->instance(WorkflowTaskBridgeContract::class, Mockery::mock(WorkflowTaskBridgeContract::class));
+
+        $this->postJson('/webhooks/workflow-tasks/missing-task/fail', [
+            'lease_owner' => 'server-worker',
+            'failure' => 'worker failed',
+        ])
+            ->assertStatus(501)
+            ->assertJsonPath('recorded', false)
+            ->assertJsonPath('reason', 'lease_aware_failure_unavailable');
+
+        $this->postJson('/webhooks/workflow-tasks/missing-task/heartbeat', [
+            'lease_owner' => 'server-worker',
+        ])
+            ->assertStatus(501)
+            ->assertJsonPath('renewed', false)
+            ->assertJsonPath('reason', 'lease_aware_heartbeat_unavailable');
     }
 
     public function testWorkflowTaskHeartbeatWebhookExtendsLease(): void
@@ -3501,7 +3654,9 @@ final class V2WebhookWorkflowTest extends TestCase
             'lease_owner' => 'server-heartbeat-worker',
         ])->assertOk();
 
-        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat");
+        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat", [
+            'lease_owner' => 'server-heartbeat-worker',
+        ]);
 
         $response
             ->assertOk()
@@ -3515,7 +3670,9 @@ final class V2WebhookWorkflowTest extends TestCase
 
     public function testWorkflowTaskHeartbeatWebhookReturns404ForMissingTask(): void
     {
-        $response = $this->postJson('/webhooks/workflow-tasks/nonexistent-task-id/heartbeat');
+        $response = $this->postJson('/webhooks/workflow-tasks/nonexistent-task-id/heartbeat', [
+            'lease_owner' => 'server-worker',
+        ]);
 
         $response
             ->assertStatus(404)
@@ -3541,7 +3698,9 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat");
+        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat", [
+            'lease_owner' => 'server-worker',
+        ]);
 
         $response
             ->assertStatus(409)

@@ -174,6 +174,10 @@ Guarantees:
   schedule rows, namespace rows, or worker registration rows except
   through the registration/heartbeat surfaces already dedicated to
   it.
+- Remote workflow-task completion, failure, and heartbeat requests MUST
+  return the non-empty `lease_owner` issued by the successful claim. The
+  server compares that owner while holding the task row lock and refuses a
+  stale or unrelated worker before changing task, run, or history state.
 - The execution plane depends on the control plane and the matching
   role as upstream services. If either is unreachable, the execution
   plane backs off the Phase 3 wake channels and surfaces

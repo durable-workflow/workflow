@@ -36,6 +36,7 @@ use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\CooperativeWorkflowTaskBridge;
 use Workflow\V2\Contracts\HistoryProjectionMaintenanceRole;
 use Workflow\V2\Contracts\HistoryProjectionRole;
+use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\LongPollWakeStore;
 use Workflow\V2\Contracts\MatchingRole;
 use Workflow\V2\Contracts\OperatorObservabilityRepository;
@@ -130,6 +131,7 @@ final class WorkflowServiceProvider extends ServiceProvider
         $this->app->alias(WorkflowTaskBridge::class, PreparedLocalActivityTaskBridge::class);
         $this->app->alias(WorkflowTaskBridge::class, PreparedLocalActivityGroupTaskBridge::class);
         $this->app->alias(WorkflowTaskBridge::class, ProtocolAwareWorkflowTaskBridge::class);
+        $this->app->alias(WorkflowTaskBridge::class, LeaseAwareWorkflowTaskBridge::class);
 
         $this->app->singleton(ActivityTaskBridge::class, DefaultActivityTaskBridge::class);
 

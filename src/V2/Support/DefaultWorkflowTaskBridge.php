@@ -19,9 +19,9 @@ use Workflow\Serializers\Serializer;
 use Workflow\V2\Contracts\CancellationScopeAdmission;
 use Workflow\V2\Contracts\CooperativeWorkflowTaskBridge;
 use Workflow\V2\Contracts\HistoryProjectionRole;
+use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\PreparedCancellationScopeTaskBridge;
 use Workflow\V2\Contracts\PreparedLocalActivityGroupTaskBridge;
-use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ServiceControlPlane;
 use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Enums\ActivityAttemptStatus;
@@ -59,7 +59,7 @@ use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
 use Workflow\V2\Models\WorkflowUpdate;
 
-final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, PreparedLocalActivityGroupTaskBridge, CancellationScopeAdmission, PreparedCancellationScopeTaskBridge, ProtocolAwareWorkflowTaskBridge
+final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, PreparedLocalActivityGroupTaskBridge, CancellationScopeAdmission, PreparedCancellationScopeTaskBridge, LeaseAwareWorkflowTaskBridge
 {
     public const POLL_BATCH_CAP = 100;
 
@@ -657,9 +657,17 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         ];
     }
 
-    public function fail(string $taskId, Throwable|array|string $failure, ?string $codec = null): array
-    {
-        return ConfiguredV2Models::connection()->transaction(static function () use ($taskId, $failure): array {
+    public function fail(
+        string $taskId,
+        Throwable|array|string $failure,
+        ?string $codec = null,
+        ?string $requiredLeaseOwner = null,
+    ): array {
+        return ConfiguredV2Models::connection()->transaction(static function () use (
+            $taskId,
+            $failure,
+            $requiredLeaseOwner,
+        ): array {
             /** @var WorkflowTask|null $task */
             $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
                 ->lockForUpdate()
@@ -683,11 +691,30 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 ];
             }
 
-            if (! in_array($task->status, [TaskStatus::Ready, TaskStatus::Leased], true)) {
+            if ($requiredLeaseOwner !== null && $task->status !== TaskStatus::Leased) {
+                return [
+                    'recorded' => false,
+                    'task_id' => $taskId,
+                    'reason' => 'task_not_leased',
+                    'next_task_id' => null,
+                ];
+            }
+
+            if ($requiredLeaseOwner === null
+                && ! in_array($task->status, [TaskStatus::Ready, TaskStatus::Leased], true)) {
                 return [
                     'recorded' => false,
                     'task_id' => $taskId,
                     'reason' => 'task_not_active',
+                    'next_task_id' => null,
+                ];
+            }
+
+            if ($requiredLeaseOwner !== null && $task->lease_owner !== $requiredLeaseOwner) {
+                return [
+                    'recorded' => false,
+                    'task_id' => $taskId,
+                    'reason' => 'lease_owner_mismatch',
                     'next_task_id' => null,
                 ];
             }
@@ -733,6 +760,15 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'next_task_id' => null,
             ];
         });
+    }
+
+    public function failForLease(
+        string $taskId,
+        string $leaseOwner,
+        Throwable|array|string $failure,
+        ?string $codec = null,
+    ): array {
+        return $this->fail($taskId, $failure, $codec, $leaseOwner);
     }
 
     /**
@@ -849,9 +885,12 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         });
     }
 
-    public function heartbeat(string $taskId): array
+    public function heartbeat(string $taskId, ?string $requiredLeaseOwner = null): array
     {
-        return ConfiguredV2Models::connection()->transaction(function () use ($taskId): array {
+        return ConfiguredV2Models::connection()->transaction(function () use (
+            $taskId,
+            $requiredLeaseOwner,
+        ): array {
             /** @var WorkflowTask|null $task */
             $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
                 ->lockForUpdate()
@@ -880,6 +919,19 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     'run_closed_at' => null,
                     'task_status' => $task->status->value,
                     'reason' => $task->status !== TaskStatus::Leased ? 'task_not_leased' : 'task_not_workflow',
+                ];
+            }
+
+            if ($requiredLeaseOwner !== null && $task->lease_owner !== $requiredLeaseOwner) {
+                return [
+                    'renewed' => false,
+                    'task_id' => $taskId,
+                    'lease_expires_at' => $task->lease_expires_at?->toJSON(),
+                    'run_status' => null,
+                    'run_closed_reason' => null,
+                    'run_closed_at' => null,
+                    'task_status' => $task->status->value,
+                    'reason' => 'lease_owner_mismatch',
                 ];
             }
 
@@ -922,6 +974,11 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'reason' => null,
             ];
         });
+    }
+
+    public function heartbeatForLease(string $taskId, string $leaseOwner): array
+    {
+        return $this->heartbeat($taskId, $leaseOwner);
     }
 
     public function status(string $taskId): array
@@ -1269,8 +1326,12 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         return $this->completeForProtocol($taskId, $commands, WorkerProtocolVersion::VERSION);
     }
 
-    public function completeForProtocol(string $taskId, array $commands, string $protocolVersion): array
-    {
+    public function completeForProtocol(
+        string $taskId,
+        array $commands,
+        string $protocolVersion,
+        ?string $requiredLeaseOwner = null,
+    ): array {
         if (! WorkerProtocolVersion::isWellFormed($protocolVersion)) {
             return [
                 'completed' => false,
@@ -1329,7 +1390,13 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         // charged as it is written, and a refusal rolls everything back,
         // leaving the task's lease as it was.
         try {
-            return self::meteredTransaction(function () use ($taskId, $parsed, $commands, $protocolVersion): array {
+            return self::meteredTransaction(function () use (
+                $taskId,
+                $parsed,
+                $commands,
+                $protocolVersion,
+                $requiredLeaseOwner,
+            ): array {
                 /** @var WorkflowTask|null $task */
                 $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
                     ->lockForUpdate()
@@ -1370,6 +1437,17 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                         'run_status' => null,
                         'created_task_ids' => [],
                         'reason' => 'task_not_leased',
+                    ];
+                }
+
+                if ($requiredLeaseOwner !== null && $task->lease_owner !== $requiredLeaseOwner) {
+                    return [
+                        'completed' => false,
+                        'task_id' => $taskId,
+                        'workflow_run_id' => $task->workflow_run_id,
+                        'run_status' => null,
+                        'created_task_ids' => [],
+                        'reason' => 'lease_owner_mismatch',
                     ];
                 }
 
@@ -1627,6 +1705,15 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'message' => $refusal->getMessage(),
             ];
         }
+    }
+
+    public function completeForLease(
+        string $taskId,
+        string $leaseOwner,
+        array $commands,
+        string $protocolVersion,
+    ): array {
+        return $this->completeForProtocol($taskId, $commands, $protocolVersion, $leaseOwner);
     }
 
     /**

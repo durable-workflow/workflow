@@ -15,6 +15,7 @@ use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
 use Workflow\Serializers\PayloadProtectionException;
+use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Contracts\WorkflowTaskBridge as WorkflowTaskBridgeContract;
@@ -241,7 +242,11 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
 
-            return self::workflowTaskFailResponse($taskId, self::resolveWorkflowTaskFailure($request->all()));
+            return self::workflowTaskFailResponse(
+                $taskId,
+                self::resolveWorkflowTaskFailure($request->all()),
+                self::resolveRequiredWorkflowLeaseOwner($request->all()),
+            );
         })->name('workflows.v2.workflow-tasks.fail');
 
         Route::post("{$basePath}/workflow-tasks/{taskId}/heartbeat", static function (
@@ -250,7 +255,10 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
 
-            return self::workflowTaskHeartbeatResponse($taskId);
+            return self::workflowTaskHeartbeatResponse(
+                $taskId,
+                self::resolveRequiredWorkflowLeaseOwner($request->all()),
+            );
         })->name('workflows.v2.workflow-tasks.heartbeat');
 
         Route::post("{$basePath}/instances/{workflowId}/runs/{runId}/queries/{query}", static function (
@@ -1106,6 +1114,22 @@ final class Webhooks
 
     /**
      * @param array<string, mixed> $payload
+     */
+    private static function resolveRequiredWorkflowLeaseOwner(array $payload): string
+    {
+        $leaseOwner = self::resolveWorkflowLeaseOwner($payload);
+
+        if ($leaseOwner === null) {
+            throw ValidationException::withMessages([
+                'lease_owner' => ['The lease_owner field must be a non-empty string up to 255 characters.'],
+            ]);
+        }
+
+        return $leaseOwner;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
      * @return list<array{type: string, ...}>
      */
     private static function resolveWorkflowTaskCommands(array $payload): array
@@ -1251,8 +1275,16 @@ final class Webhooks
             );
         }
 
+        if (! $bridge instanceof LeaseAwareWorkflowTaskBridge) {
+            return response()->json(
+                self::protocolCompletionRefusal($taskId, 'lease_aware_completion_unavailable'),
+                501,
+            );
+        }
+
+        $leaseOwner = self::resolveRequiredWorkflowLeaseOwner($request->all());
         $commands = self::resolveWorkflowTaskCommands($request->all());
-        $payload = $bridge->completeForProtocol($taskId, $commands, $protocolVersion);
+        $payload = $bridge->completeForLease($taskId, $leaseOwner, $commands, $protocolVersion);
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,
@@ -1289,11 +1321,21 @@ final class Webhooks
     /**
      * @param array<string, mixed>|string $failure
      */
-    private static function workflowTaskFailResponse(string $taskId, array|string $failure)
+    private static function workflowTaskFailResponse(string $taskId, array|string $failure, string $leaseOwner)
     {
         self::guardTaskInScope($taskId);
 
-        $payload = self::workflowTaskBridge()->fail($taskId, $failure);
+        $bridge = self::workflowTaskBridge();
+        if (! $bridge instanceof LeaseAwareWorkflowTaskBridge) {
+            return response()->json([
+                'recorded' => false,
+                'task_id' => $taskId,
+                'reason' => 'lease_aware_failure_unavailable',
+                'next_task_id' => null,
+            ], 501);
+        }
+
+        $payload = $bridge->failForLease($taskId, $leaseOwner, $failure);
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,
@@ -1303,11 +1345,25 @@ final class Webhooks
         return response()->json($payload, $status);
     }
 
-    private static function workflowTaskHeartbeatResponse(string $taskId)
+    private static function workflowTaskHeartbeatResponse(string $taskId, string $leaseOwner)
     {
         self::guardTaskInScope($taskId);
 
-        $payload = self::workflowTaskBridge()->heartbeat($taskId);
+        $bridge = self::workflowTaskBridge();
+        if (! $bridge instanceof LeaseAwareWorkflowTaskBridge) {
+            return response()->json([
+                'renewed' => false,
+                'task_id' => $taskId,
+                'lease_expires_at' => null,
+                'run_status' => null,
+                'run_closed_reason' => null,
+                'run_closed_at' => null,
+                'task_status' => null,
+                'reason' => 'lease_aware_heartbeat_unavailable',
+            ], 501);
+        }
+
+        $payload = $bridge->heartbeatForLease($taskId, $leaseOwner);
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,

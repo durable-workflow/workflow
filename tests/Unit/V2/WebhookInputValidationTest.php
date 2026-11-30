@@ -177,15 +177,43 @@ final class WebhookInputValidationTest extends TestCase
         }
 
         $leaseMessage = 'The lease_owner field must be a non-empty string up to 255 characters.';
+        $invalidLeaseOwners = [
+            'non-string' => 42,
+            'blank' => '',
+            'whitespace' => '  ',
+            'overlong Unicode' => str_repeat('é', 256),
+        ];
         foreach (['workflow-tasks', 'activity-tasks'] as $kind) {
             $claim = '/validation/' . $kind . '/{task}/claim';
-            foreach ([
-                'non-string' => 42,
-                'blank' => '',
-                'whitespace' => '  ',
-                'overlong Unicode' => str_repeat('é', 256),
-            ] as $name => $owner) {
+            foreach ($invalidLeaseOwners as $name => $owner) {
                 yield $kind . ' lease owner ' . $name => ['POST', $claim, [
+                    'lease_owner' => $owner,
+                ], 'lease_owner', $leaseMessage];
+            }
+        }
+
+        foreach ([
+            'complete' => [
+                'commands' => [[
+                    'type' => 'complete_workflow',
+                ]],
+            ],
+            'fail' => [
+                'failure' => 'worker failed',
+            ],
+            'heartbeat' => [],
+        ] as $settlement => $validPayload) {
+            $path = '/validation/workflow-tasks/{task}/' . $settlement;
+            yield $settlement . ' lease owner missing' => [
+                'POST',
+                $path,
+                $validPayload,
+                'lease_owner',
+                $leaseMessage,
+            ];
+            foreach ($invalidLeaseOwners as $name => $owner) {
+                yield $settlement . ' lease owner ' . $name => ['POST', $path, [
+                    ...$validPayload,
                     'lease_owner' => $owner,
                 ], 'lease_owner', $leaseMessage];
             }
@@ -195,7 +223,9 @@ final class WebhookInputValidationTest extends TestCase
         yield 'commands required' => [
             'POST',
             $complete,
-            [],
+            [
+                'lease_owner' => 'validation-worker',
+            ],
             'commands',
             'The commands field is required and must be an array.',
         ];
@@ -206,10 +236,12 @@ final class WebhookInputValidationTest extends TestCase
             ],
         ] as $name => $commands) {
             yield 'commands ' . $name => ['POST', $complete, [
+                'lease_owner' => 'validation-worker',
                 'commands' => $commands,
             ], 'commands', 'The commands field must be an array of command objects.'];
         }
         yield 'empty command list' => ['POST', $complete, [
+            'lease_owner' => 'validation-worker',
             'commands' => [],
         ], 'commands', 'At least one command must be provided.'];
         foreach ([
@@ -222,6 +254,7 @@ final class WebhookInputValidationTest extends TestCase
             ],
         ] as $name => $command) {
             yield 'commands with preceding valid entry and ' . $name => ['POST', $complete, [
+                'lease_owner' => 'validation-worker',
                 'commands' => [[
                     'type' => 'complete_workflow',
                     'result' => 42,

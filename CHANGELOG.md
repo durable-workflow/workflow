@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 2.46.1 - 2026-11-30
+
+- External V2 workflow-task completion, failure, and heartbeat requests must
+  return the `lease_owner` issued by the successful claim. The server verifies
+  that owner while holding the task row lock and rejects stale or unrelated
+  workers without changing task or run state. Existing trusted in-process
+  bridge calls retain their original contract. (GHSA-jf6c-f6mj-wcp8)
+
 ## 2.46.0 - 2026-11-29
 
 - Embedded V2 applications can opt into authenticated payload protection with

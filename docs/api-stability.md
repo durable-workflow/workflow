@@ -541,13 +541,16 @@ floor; the scheduled execution semantics require 1.21.
 The stable two-argument `WorkflowTaskBridge::complete()` method remains
 unchanged. External hosts that offer workflow-task completion must require an
 authenticated, supported worker protocol and use the optional
-`ProtocolAwareWorkflowTaskBridge::completeForProtocol()` role. They must check
-that the configured bridge implements that role before advertising completion
-support. Missing, malformed, noncanonical, different-major, and future-minor versions fail
-closed. Supported protocols below 1.21 retain the pre-1.21 inline
-service-operation path and therefore cannot create `ServiceOperationScheduled`.
-The built-in `WorkflowExecutor` runs at the package's current protocol and
-supplies scheduler authority explicitly.
+`LeaseAwareWorkflowTaskBridge::completeForLease()` role. This role extends
+`ProtocolAwareWorkflowTaskBridge` and requires the non-empty lease owner from
+the successful claim, which the bridge compares while holding the task row
+lock. External failure and heartbeat paths use the same role. Hosts must check
+that the configured bridge implements it before advertising remote settlement
+support. Missing lease ownership, malformed, noncanonical, different-major,
+and future-minor versions fail closed. Supported protocols below 1.21 retain
+the pre-1.21 inline service-operation path and therefore cannot create
+`ServiceOperationScheduled`. The built-in `WorkflowExecutor` runs at the
+package's current protocol and supplies scheduler authority explicitly.
 
 Terminal service-call result envelopes remain intact in workflow history so
 inline results replay through the same Avro payload contract as scheduled results.
