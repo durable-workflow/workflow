@@ -11,7 +11,7 @@ select_image() {
         8.2) image=docker.io/library/php:8.2.36-cli-bookworm@sha256:0a5ed0098915c11e1db8729b81bdb9a1bf12a998cc5e5b2f9a640afb6104dbe1 ;;
         8.3) ;; # The published-package runtime from the common launcher.
         8.4) image=docker.io/library/php:8.4.28-cli-bookworm@sha256:85da896b3eeb8bcd83fe612e51a529b7d5983a1fab92ef5f63c7ac6e2842fc46 ;;
-        *) echo 'Unsupported PHP minor in the published upgrade matrix.' >&2; exit 2 ;;
+        *) echo 'Unsupported PHP minor in the upgrade matrix.' >&2; exit 2 ;;
     esac
 }
 
@@ -20,25 +20,59 @@ download() {
     check_hash "$3" "$2"
 }
 
+database_driver() {
+    case "$1" in
+        laravel|compensation) ;;
+        state-machine|state-machine-mysql) printf 'mysql\n' ;;
+        state-machine-pgsql) printf 'pgsql\n' ;;
+        *) echo 'Unsupported upgrade mode.' >&2; return 2 ;;
+    esac
+}
+
+stage_libpq() {
+    local pool=https://security.debian.org/debian-security/pool/updates/main/p/postgresql-15
+    download "$pool/libpq-dev_15.20-0+deb12u1_amd64.deb" "$state/libpq-dev.deb" \
+        7b30c074c9372fda5aa822de5d8d9a31c527c8f24c96d5ed5fc2983e065fcd9d
+    download "$pool/libpq5_15.20-0+deb12u1_amd64.deb" "$state/libpq5.deb" \
+        ac8a72cc33453f75ac605b4f6b8f9febae303b9d9a61255a042a87a7f69ac5c7
+    dpkg-deb --extract "$state/libpq-dev.deb" "$state/libpq-packages"
+    dpkg-deb --extract "$state/libpq5.deb" "$state/libpq-packages"
+    mkdir -p "$state/libpq/lib"
+    cp -R "$state/libpq-packages/usr/include/postgresql" "$state/libpq/include"
+    install -m 0444 "$state/libpq-packages/usr/lib/x86_64-linux-gnu/libpq.so.5" "$state/libpq/lib/libpq.so.5"
+    ln -s libpq.so.5 "$state/libpq/lib/libpq.so"
+}
+
 build_state_machine_extensions() {
     local redis_commit=df4fab2de7fc327c54c94a13af2b9542e4fbd720
     local redis_sha256=79ecabd899e50a6efa56d9fc28a987a25d78deecc32fdd0fa9840b1b3d83740e
+    local -a database_mount=()
+    if [[ "$driver" == pgsql ]]; then
+        stage_libpq
+        database_mount=(--mount "type=bind,src=$state/libpq,dst=/libpq,readonly")
+    fi
     download "https://codeload.github.com/phpredis/phpredis/tar.gz/$redis_commit" "$state/phpredis.tar.gz" "$redis_sha256"
     mkdir "$state/extensions"
-    container extensions none \
+    container extensions none "${database_mount[@]}" \
         --mount "type=bind,src=$state/phpredis.tar.gz,dst=/phpredis.tar.gz,readonly" \
         --mount "type=bind,src=$state/extensions,dst=/extensions" \
         --tmpfs /build:rw,exec,nosuid,nodev,size=128m,mode=1777 \
         --workdir /build --entrypoint /bin/bash "$image" -euc '
-            mkdir pdo_mysql redis
-            tar -xJf /usr/src/php.tar.xz -C pdo_mysql --strip-components=3 --wildcards "php-*/ext/pdo_mysql/*"
+            extension=pdo_$1
+            case "$1" in
+                mysql) configure=--with-pdo-mysql=mysqlnd ;;
+                pgsql) configure=--with-pdo-pgsql=/libpq ;;
+                *) exit 2 ;;
+            esac
+            mkdir "$extension" redis
+            tar -xJf /usr/src/php.tar.xz -C "$extension" --strip-components=3 --wildcards "php-*/ext/$extension/*"
             tar -xzf /phpredis.tar.gz -C redis --strip-components=1 --no-same-owner
             (
-                cd pdo_mysql
+                cd "$extension"
                 phpize
-                ./configure --with-pdo-mysql=mysqlnd
+                ./configure "$configure"
                 make -j1
-                install -m 0444 modules/pdo_mysql.so /extensions/pdo_mysql.so
+                install -m 0444 "modules/$extension.so" "/extensions/$extension.so"
             )
             (
                 cd redis
@@ -47,13 +81,14 @@ build_state_machine_extensions() {
                 make -j1
                 install -m 0444 modules/redis.so /extensions/redis.so
             )
-            printf "%s\n" "extension=/extensions/pdo_mysql.so" "extension=/extensions/redis.so" > /extensions/state-machine.ini
-        '
+            printf "%s\n" "extension=/extensions/$extension.so" "extension=/extensions/redis.so" > /extensions/state-machine.ini
+        ' bash "$driver"
 }
 
-if [[ "${0##*/}" == published-upgrade-php.sh && "${1:-}" == setup ]]; then
-    [[ "$#" == 3 && ( "$3" == laravel || "$3" == compensation || "$3" == state-machine ) ]]
+if [[ "${0##*/}" == upgrade-php.sh && "${1:-}" == setup ]]; then
+    [[ "$#" == 3 ]]
     select_image "$2"
+    driver="$(database_driver "$3")"
     state="$(mktemp -d "${RUNNER_TEMP:?}/workflow-published-upgrade.XXXXXX")"
     mkdir "$state/bin" "$state/tools" "$state/work" "$state/work/home" "$state/work/cache" "$state/work/tmp"
     printf '%s\n' "$2" > "$state/php-minor"
@@ -69,7 +104,7 @@ if [[ "${0##*/}" == published-upgrade-php.sh && "${1:-}" == setup ]]; then
     ln -s "$(realpath -- "$0")" "$state/bin/php"
     ln -s "$(realpath -- "$0")" "$state/bin/composer"
     docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image"
-    if [[ "$3" == state-machine ]]; then
+    if [[ -n "$driver" ]]; then
         build_state_machine_extensions
     fi
     {
@@ -86,7 +121,7 @@ state="${WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE:?}"
 [[ "$state" == "${RUNNER_TEMP:?}"/workflow-published-upgrade.* && -d "$state" && -O "$state" && ! -L "$state" ]]
 select_image "$(cat "$state/php-minor")"
 mode="$(cat "$state/upgrade-mode")"
-[[ "$mode" == laravel || "$mode" == compensation || "$mode" == state-machine ]]
+driver="$(database_driver "$mode")"
 verify_tools
 bundle="${COMPOSER_CAFILE:?}"
 check_hash "${DW_CI_CA_SHA256:?}" "$bundle"
@@ -101,10 +136,13 @@ mounts=(--mount "type=bind,src=$root,dst=/source,readonly"
     --env "RUNNER_TEMP=$state/work" --env DW_CI_CA_SHA256 --env SSL_CERT_FILE --env CURL_CA_BUNDLE
     --env GIT_SSL_CAINFO --env COMPOSER_CAFILE --env SSL_CERT_DIR --env GIT_SSL_CAPATH --env COMPOSER_CAPATH)
 
-if [[ "$mode" == state-machine ]]; then
+if [[ -n "$driver" ]]; then
     [[ -d "$state/extensions" ]]
     mounts+=(--mount "type=bind,src=$state/extensions,dst=/extensions,readonly"
         --env PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/extensions)
+fi
+if [[ "$driver" == pgsql ]]; then
+    mounts+=(--mount "type=bind,src=$state/libpq,dst=/libpq,readonly" --env LD_LIBRARY_PATH=/libpq/lib)
 fi
 
 guard="$state/tools/verify-composer.php"
@@ -116,25 +154,33 @@ case "${0##*/}" in
         container verify none "${mounts[@]}" --workdir /source --entrypoint php "$image" \
             /tools/verify-composer.php /tools/composer.phar /source
         ;;
-    published-upgrade-php.sh)
-        [[ "$#" == 1 && "$1" == "$mode" \
-            && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ \
-            && "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+    upgrade-php.sh)
+        [[ "$#" == 1 && "$1" == "$mode" && "${LARAVEL_VERSION:?}" =~ ^(12|13)\.\*$ ]]
+        if [[ "$mode" == state-machine-* ]]; then
+            candidate_environment=(--env WORKFLOW_CANDIDATE_PATH=/source)
+        else
+            [[ "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            candidate_environment=(--env RELEASE_TAG)
+        fi
         network=bridge
         service_environment=()
-        if [[ "$mode" == state-machine ]]; then
-            network="${WORKFLOW_MYSQL_NETWORK:?}"
+        if [[ -n "$driver" ]]; then
+            network="${WORKFLOW_DATABASE_NETWORK:?}"
             if [[ "$network" != "${WORKFLOW_REDIS_NETWORK:?}" \
                 || ! "$network" =~ ^(github_network_[a-f0-9]{32}|[a-f0-9]{64})$ ]]; then
                 echo 'State machine qualification requires one job service network.' >&2
                 exit 2
             fi
-            service_environment=(--env DB_CONNECTION=mysql --env DB_HOST=mysql --env REDIS_HOST=redis)
+            database_host=mysql
+            if [[ "$driver" == pgsql ]]; then
+                database_host=postgres
+            fi
+            service_environment=(--env "DB_CONNECTION=$driver" --env "DB_HOST=$database_host" --env REDIS_HOST=redis)
         fi
         timer_qualification="${WORKFLOW_SQLITE_TIMER_QUALIFICATION:-0}"
         [[ "$timer_qualification" == 0 || "$timer_qualification" == 1 ]]
         check_hash "$guard_sha256" "$guard"
-        container journey "$network" "${mounts[@]}" "${service_environment[@]}" --env LARAVEL_VERSION --env RELEASE_TAG \
+        container journey "$network" "${mounts[@]}" "${service_environment[@]}" "${candidate_environment[@]}" --env LARAVEL_VERSION \
             --env "WORKFLOW_SQLITE_TIMER_QUALIFICATION=$timer_qualification" \
             --env "WORKFLOW_QUEUE_QUALIFICATION_EVIDENCE=$state/work/sqlite-queue-qualification.json" \
             --workdir /source --entrypoint /bin/bash "$image" -euc '
@@ -157,8 +203,10 @@ case "${0##*/}" in
                         printf "Release %s is not newer than the 2.33.0 baseline; nothing to qualify.\n" "$RELEASE_TAG"
                         exit
                     fi
-                    php -r '\''if (!in_array("mysql", PDO::getAvailableDrivers(), true) || phpversion("redis") !== "6.3.0") exit(1);'\''
                     export WORKFLOW_CANDIDATE_VERSION="$RELEASE_TAG"
+                fi
+                if [ -n "${DB_CONNECTION:-}" ]; then
+                    php -r '\''if (!in_array(getenv("DB_CONNECTION"), PDO::getAvailableDrivers(), true) || phpversion("redis") !== "6.3.0") exit(1);'\''
                     exec /bin/bash /source/scripts/ci/state-machine-upgrade-smoke.sh
                 fi
                 export WORKFLOW_V2_VERSION="$RELEASE_TAG"
