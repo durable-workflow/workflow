@@ -1458,7 +1458,7 @@ jobs:
   coverage-unit:
     needs: preflight
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       unit_artifact_id: ${{ steps.unit_coverage.outputs.artifact-id }}
 
@@ -1467,7 +1467,7 @@ jobs:
 
     services:
       redis:
-        image: redis
+        image: redis@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
         ports:
         - 6379
 
@@ -1478,91 +1478,38 @@ jobs:
           persist-credentials: false
           ref: ${{ env.COVERAGE_COMMIT }}
 
-    - name: Disable APT download retries (CVE-2026-109518)
-      run: echo 'Acquire::Retries "0";' | sudo tee /etc/apt/apt.conf.d/99-no-retries >/dev/null
-    - name: Set up PHP coverage driver
-      uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # v2
+    - name: Select Ubuntu's Python 3.12
+      run: |
+        /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+        echo /usr/bin >> "$GITHUB_PATH"
+    - name: Select authenticated dependency trust
+      uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
       with:
-        php-version: '8.3'
-        coverage: pcov
-
-    - name: Cache Composer packages
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        clients: python,composer,curl,git
+    - name: Prepare the pinned unit coverage runtime
+      run: bash scripts/ci/coverage-unit-php.sh prepare
+    - name: Cache Composer package downloads
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
-        path: vendor
-        key: ${{ github.event_name }}-${{ runner.os }}-php-${{ hashFiles('**/composer.lock') }}
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/cache
+        key: ${{ github.event_name }}-${{ runner.os }}-php-unit-coverage-composer-2.10.3-${{ hashFiles('composer.json', 'composer.lock') }}
         restore-keys: |
-          ${{ github.event_name }}-${{ runner.os }}-php-
+          ${{ github.event_name }}-${{ runner.os }}-php-unit-coverage-composer-2.10.3-
+    - name: Verify Composer trust in the pinned runtime
+      uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
 
-    - name: Install dependencies
-      run: composer install --prefer-dist --no-progress
-
-    - name: Create SQLite database on fast temporary storage
-      run: |
-        if [ -d /dev/shm ] && [ -w /dev/shm ]; then
-          temporary_root=/dev/shm
-        else
-          temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-        fi
-        run_token="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
-        coverage_db="${temporary_root}/workflow-coverage-${run_token}.sqlite"
-        touch "$coverage_db"
-        echo "COVERAGE_DB_PATH=$coverage_db" >> "$GITHUB_ENV"
-        echo "TMPDIR=$temporary_root" >> "$GITHUB_ENV"
-
-    - name: Resolve service endpoint and export coverage test defaults
+    - name: Collect unit coverage and verify the production source inventory
       env:
-        REDIS_PUBLISHED_PORT: ${{ job.services.redis.ports['6379'] }}
-      run: |
-        resolve_service() {
-          service="$1"
-          container_port="$2"
-          published_port="$3"
-          prefix="$4"
-
-          if getent hosts "$service" > /dev/null 2>&1; then
-            echo "${prefix}_HOST=${service}"
-            echo "${prefix}_PORT=${container_port}"
-          elif [ -n "$published_port" ]; then
-            echo "${prefix}_HOST=127.0.0.1"
-            echo "${prefix}_PORT=${published_port}"
-          else
-            echo "::error::Unable to resolve ${service} or determine its published port" >&2
-            exit 1
-          fi
-        }
-
-        {
-          resolve_service redis 6379 "$REDIS_PUBLISHED_PORT" REDIS
-          echo "APP_KEY=base64:i3g6f+dV8FfsIkcxqd7gbiPn2oXk5r00sTmdD6V5utI="
-          echo "REDIS_PASSWORD="
-          echo "QUEUE_FAILED_DRIVER=null"
-        } >> "$GITHUB_ENV"
-
-    - name: Code Coverage
-      run: >-
-        php scripts/ci/run-with-resource-metrics.php
-        --output=build/test-results/coverage-resource-metrics.md
-        -- php vendor/bin/phpunit --testdox
-        --coverage-clover=coverage.xml --testsuite unit
-      env:
-        DB_CONNECTION: sqlite
-        DB_DATABASE: ${{ env.COVERAGE_DB_PATH }}
-        QUEUE_CONNECTION: sync
-        XDEBUG_MODE: off
-
-    - name: Require the complete unit source inventory
-      run: >-
-        php scripts/ci/check-v2-coverage.php
-        --contract=resources/v2-unit-coverage-contract.json
-        --output=build/coverage/unit-coverage-summary.json
+        WORKFLOW_REDIS_NETWORK: ${{ job.services.redis.network }}
+        APP_KEY: base64:i3g6f+dV8FfsIkcxqd7gbiPn2oXk5r00sTmdD6V5utI=
+      run: bash scripts/ci/coverage-unit-php.sh run
 
     - name: Retain unit coverage for the combined gate
       id: unit_coverage
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
       with:
         name: unit-coverage
-        path: coverage.xml
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/project/coverage.xml
         if-no-files-found: error
         retention-days: 1
 
@@ -1571,11 +1518,7 @@ jobs:
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
       with:
         name: coverage-resource-metrics
-        path: build/test-results/coverage-resource-metrics.md
-
-    - name: Remove SQLite database from tmpfs
-      if: ${{ always() }}
-      run: rm -f "$COVERAGE_DB_PATH" "$COVERAGE_DB_PATH-journal" "$COVERAGE_DB_PATH-wal" "$COVERAGE_DB_PATH-shm"
+        path: ${{ env.WORKFLOW_COVERAGE_UNIT_PHP_STATE }}/work/project/build/test-results/coverage-resource-metrics.md
 
   # Only aggregation needs the MySQL results. Collect unit coverage in parallel.
   coverage:
