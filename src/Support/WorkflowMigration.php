@@ -134,6 +134,10 @@ abstract class WorkflowMigration extends Migration
     protected function withSchemaLockBudget(callable $operation): mixed
     {
         $connection = $this->schemaConnection();
+        if ($connection->pretending()) {
+            return $operation();
+        }
+
         $driver = $connection->getDriverName();
 
         if (in_array($driver, ['mysql', 'mariadb'], true)) {
