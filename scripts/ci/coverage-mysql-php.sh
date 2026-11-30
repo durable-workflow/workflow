@@ -57,7 +57,8 @@ feature_container tests "$network" \
     --env CACHE_DRIVER=redis --env CACHE_STORE=redis --env QUEUE_CONNECTION=redis --env QUEUE_FAILED_DRIVER=null --env XDEBUG_MODE=off \
     --entrypoint /bin/bash "$image" -euc '
         php -r '\''printf("PHP %s / PCOV %s / Redis %s\n", PHP_VERSION, phpversion("pcov"), phpversion("redis"));
-            exit(extension_loaded("pdo_mysql") && phpversion("pcov") === "1.0.12" && phpversion("redis") === "6.3.0" ? 0 : 1);'\''
+            exit(extension_loaded("pdo_mysql") && function_exists("pcntl_signal") && function_exists("posix_kill")
+                && phpversion("pcov") === "1.0.12" && phpversion("redis") === "6.3.0" ? 0 : 1);'\''
         php -r '\''$database = new PDO("mysql:host=mysql;port=3306", "root", getenv("DB_PASSWORD"));
             $database->exec("SET GLOBAL innodb_flush_log_at_trx_commit=2");
             $database->exec("SET GLOBAL sync_binlog=0");
@@ -81,7 +82,7 @@ feature_container tests "$network" \
             --with-telemetry --log-junit "build/test-results/mysql-shard-$shard.xml" || status=$?
         printf "mysql shard=%s exit=%s elapsed_seconds=%s\n" "$shard" "$status" "$(( $(date +%s) - started_at ))" \
             | tee "build/test-results/mysql-shard-$shard-elapsed.txt"
-        if [ -f "build/test-results/mysql-shard-$shard.xml" ]; then
+        if [ -s "build/test-results/mysql-shard-$shard.xml" ]; then
             php scripts/ci/summarize-junit-times.php --input="build/test-results/mysql-shard-$shard.xml" \
                 --output="build/test-results/mysql-shard-$shard-timing.md" --csv="build/test-results/mysql-shard-$shard-timing.csv"
         fi
