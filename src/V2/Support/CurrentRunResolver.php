@@ -155,6 +155,57 @@ final class CurrentRunResolver
     }
 
     /**
+     * Resolve among runs that are not all stored yet, so a history import
+     * can judge its effect before writing (#1361). Stored runs contribute
+     * their WorkflowStarted claims; planned runs supply theirs.
+     *
+     * @internal
+     *
+     * @param EloquentCollection<int, WorkflowRun> $runs every run of one instance, stored or planned
+     * @param array<string, list<string>> $plannedPredecessors planned run ID => predecessor IDs its WorkflowStarted events name
+     */
+    public static function resolveAmong(EloquentCollection $runs, array $plannedPredecessors): ?WorkflowRun
+    {
+        $runIds = $runs->pluck('id')
+            ->filter(static fn (mixed $id): bool => is_string($id))
+            ->values()
+            ->all();
+        $runIdLookup = array_fill_keys($runIds, true);
+        $claims = [];
+
+        if (count($runIds) >= 2) {
+            $storedIds = array_values(array_diff($runIds, array_keys($plannedPredecessors)));
+            ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
+                ->whereIn('workflow_run_id', $storedIds)
+                ->where('event_type', HistoryEventType::WorkflowStarted->value)
+                ->orderBy('workflow_run_id')
+                ->get(['workflow_run_id', 'payload'])
+                ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
+                    $continuedFromRunId = self::continuedFromRunId($event);
+                    if ($continuedFromRunId !== null && isset($runIdLookup[$continuedFromRunId])) {
+                        $claims[$continuedFromRunId][] = $event->workflow_run_id;
+                    }
+                });
+            foreach ($plannedPredecessors as $runId => $predecessorIds) {
+                foreach ($predecessorIds as $predecessorId) {
+                    if (isset($runIdLookup[$predecessorId])) {
+                        $claims[$predecessorId][] = $runId;
+                    }
+                }
+            }
+        }
+
+        $tailId = self::lineageTailId($runs, $claims);
+
+        /** @var WorkflowRun|null $resolved */
+        $resolved = $tailId === null
+            ? self::orderedRuns($runs)->first()
+            : $runs->first(static fn (WorkflowRun $run): bool => $run->id === $tailId);
+
+        return $resolved;
+    }
+
+    /**
      * The pointer repair never moves away from a live run: that run would stay
      * open outside every current-run check (#1355). Callers hold the instance
      * and resolved its runs for update, so the pointed run cannot close meanwhile.
@@ -289,6 +340,15 @@ final class CurrentRunResolver
                 $claims[$continuedFromRunId][] = $event->workflow_run_id;
             });
 
+        return self::lineageTailId($runs, $claims);
+    }
+
+    /**
+     * @param EloquentCollection<int, WorkflowRun> $runs
+     * @param array<string, list<string>> $claims predecessor ID => IDs of the runs that name it
+     */
+    private static function lineageTailId(EloquentCollection $runs, array $claims): ?string
+    {
         // Engine paths give a run at most one successor. When inconsistent
         // data names several, choose one explicitly rather than by row order:
         // a live run first, then the usual run order (#1359).

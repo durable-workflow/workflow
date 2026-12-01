@@ -114,12 +114,8 @@ trait HistoryImportLiveRunScenarios
         $this->assertInstanceOf(WorkflowRun::class, $live);
         $before = $this->liveRunStateSnapshot();
 
-        $report = $this->importLiveRunBundle($bundle);
-
-        $this->assertSame('rejected', $report['status'], json_encode($report, JSON_THROW_ON_ERROR));
-        $this->assertSame(['target.live_current_run'], array_column($report['eligibility']['errors'], 'rule'));
-        $this->assertSame(0, array_sum($report['rows']));
-        $this->assertSame($before, $this->liveRunStateSnapshot());
+        // The dry run judges the write's re-resolution too (#1361).
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.live_current_run', $live->id, $before);
         $instance = WorkflowInstance::query()->findOrFail($live->workflow_instance_id);
         $this->assertSame($live->id, $instance->current_run_id);
         $this->assertSame($live->id, CurrentRunResolver::forInstance($instance)?->id);
@@ -247,13 +243,74 @@ trait HistoryImportLiveRunScenarios
         ]);
         $before = $this->liveRunStateSnapshot();
 
-        $report = $this->importLiveRunBundle($bundle);
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.current_run_missing', $missingRunId, $before);
+    }
 
-        $this->assertSame('rejected', $report['status']);
-        $this->assertSame(['target.current_run_missing'], array_column($report['eligibility']['errors'], 'rule'));
-        $this->assertStringContainsString($missingRunId, $report['eligibility']['errors'][0]['message']);
-        $this->assertSame(0, array_sum($report['rows']));
-        $this->assertSame($before, $this->liveRunStateSnapshot());
+    public function testImportRefusesAnInstanceWhosePointerNamesAnotherInstancesRun(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 2, status: RunStatus::Waiting);
+        $this->liveRunTarget($bundle, runNumber: null, status: RunStatus::Running);
+        $other = WorkflowInstance::query()->create([
+            'id' => 'live-run-other-' . Str::lower((string) Str::ulid()),
+            'workflow_class' => 'App\\Workflows\\LiveRunImportWorkflow',
+            'workflow_type' => 'orders.live-run-import',
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+            'run_count' => 1,
+        ]);
+        $foreign = $this->liveRunRow($other, 1, RunStatus::Completed);
+        WorkflowInstance::query()->whereKey($bundle['workflow']['instance_id'])->update([
+            'current_run_id' => $foreign->id,
+            'run_count' => 1,
+        ]);
+        $before = $this->liveRunStateSnapshot();
+
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.current_run_changed', 'Retry the import', $before);
+    }
+
+    public function testImportRefusesAClosedRunThatLeavesAHigherClosedRunResolved(): void
+    {
+        // Closed run 3 already outranks live current run 2, so adding closed
+        // run 1 leaves run resolution selecting run 3 (#1361).
+        $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Completed, successor: true);
+        $live = $this->liveRunTarget($bundle, runNumber: 2, status: RunStatus::Running);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+        $instance = WorkflowInstance::query()->findOrFail($live->workflow_instance_id);
+        $this->liveRunRow($instance, 3, RunStatus::Completed);
+        $before = $this->liveRunStateSnapshot();
+
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.live_current_run', $live->id, $before);
+    }
+
+    public function testALineageTailThatReusesAClosedRunNumberIsRefusedAsDisplacingTheLiveRun(): void
+    {
+        // The bundle reuses closed run 1's number and continues from live run
+        // 3. The target rule answers before the run-number constraint, in the
+        // dry run and the write, as the native Server does (#1361).
+        $liveRunId = (string) Str::ulid();
+        $bundle = $this->liveRunSourceBundle(
+            runNumber: 1,
+            status: RunStatus::Completed,
+            successor: true,
+            continuedFromRunId: $liveRunId,
+        );
+        $live = $this->liveRunTarget($bundle, runNumber: 3, status: RunStatus::Running, runId: $liveRunId);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+        $this->liveRunRow(WorkflowInstance::query()->findOrFail($live->workflow_instance_id), 1, RunStatus::Completed);
+        $before = $this->liveRunStateSnapshot();
+
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.live_current_run', $live->id, $before);
+    }
+
+    public function testImportRefusesALiveRunThatRunResolutionWouldNotSelect(): void
+    {
+        // A live run imported as current beside a higher closed run would be
+        // the pointer's run while resolution selects the closed run (#1361).
+        $bundle = $this->liveRunSourceBundle(runNumber: 2, status: RunStatus::Waiting);
+        $closed = $this->liveRunTarget($bundle, runNumber: 3, status: RunStatus::Completed);
+        $this->assertInstanceOf(WorkflowRun::class, $closed);
+        $before = $this->liveRunStateSnapshot();
+
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.live_current_run', $closed->id, $before);
     }
 
     public function testImportRefusesWhenTheCurrentRunChangesWhileItLocks(): void
@@ -266,7 +323,10 @@ trait HistoryImportLiveRunScenarios
             // Act right after the import has locked the instance's runs and
             // before it locks the instance, as a concurrent start would.
             if ($raced || DB::transactionLevel() === 0
-                || preg_match('/run_number\W+status\W+from\W+workflow_runs/', $query->sql) !== 1) {
+                || preg_match(
+                    '/run_number\W+status\W+started_at\W+created_at\W+from\W+workflow_runs/',
+                    $query->sql
+                ) !== 1) {
                 return;
             }
             $raced = true;
@@ -320,6 +380,23 @@ trait HistoryImportLiveRunScenarios
 
         $this->assertSame($resolved->id, $instance->fresh()->current_run_id);
         $this->assertSame(2, (int) $instance->fresh()->run_count);
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     * @param array<string, list<array<string, mixed>>> $before
+     */
+    private function assertRefusedInDryRunAndWrite(array $bundle, string $rule, string $text, array $before): void
+    {
+        foreach ([true, false] as $dryRun) {
+            $report = $this->importLiveRunBundle($bundle, $dryRun);
+
+            $this->assertSame('rejected', $report['status'], json_encode($report, JSON_THROW_ON_ERROR));
+            $this->assertSame([$rule], array_column($report['eligibility']['errors'], 'rule'));
+            $this->assertStringContainsString($text, $report['eligibility']['errors'][0]['message']);
+            $this->assertSame(0, array_sum($report['rows']));
+            $this->assertSame($before, $this->liveRunStateSnapshot());
+        }
     }
 
     /**
