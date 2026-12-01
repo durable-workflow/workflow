@@ -144,12 +144,37 @@ final class CurrentRunResolver
             return;
         }
 
+        self::refuseLiveRunDisplacement($instance, $resolvedRunId);
+
         $instance->forceFill([
             'current_run_id' => $resolvedRunId,
             'run_count' => max($currentRunCount, $resolvedRunCount),
         ])->save();
 
         self::attachResolvedRun($instance, $run);
+    }
+
+    /**
+     * The pointer repair never moves away from a live run: that run would stay
+     * open outside every current-run check (#1355). Callers hold the instance
+     * and resolved its runs for update, so the pointed run cannot close meanwhile.
+     */
+    private static function refuseLiveRunDisplacement(WorkflowInstance $instance, ?string $resolvedRunId): void
+    {
+        $pointedRunId = $instance->current_run_id;
+
+        if (! is_string($pointedRunId) || $pointedRunId === $resolvedRunId) {
+            return;
+        }
+
+        /** @var WorkflowRun|null $pointed */
+        $pointed = self::ownedRunsQuery($instance)
+            ->whereKey($pointedRunId)
+            ->first(['id', 'workflow_instance_id', 'namespace', 'status']);
+
+        if ($pointed instanceof WorkflowRun && ! $pointed->status->isTerminal()) {
+            throw new LogicException('workflow_instance_current_run_live');
+        }
     }
 
     /**

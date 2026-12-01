@@ -1,0 +1,313 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use LogicException;
+use Workflow\Serializers\CodecRegistry;
+use Workflow\V2\Enums\HistoryEventType;
+use Workflow\V2\Enums\RunStatus;
+use Workflow\V2\Models\WorkflowHistoryEvent;
+use Workflow\V2\Models\WorkflowInstance;
+use Workflow\V2\Models\WorkflowRun;
+use Workflow\V2\Support\CurrentRunResolver;
+use Workflow\V2\Support\EmbeddedV2HistoryImport;
+use Workflow\V2\Support\HistoryExport;
+
+/**
+ * An instance has at most one live run, and it is the current run. History
+ * import and current-run pointer repair must not displace that run (#1355).
+ * Shared by the SQLite unit suite and the MySQL/PostgreSQL feature suites.
+ */
+trait HistoryImportLiveRunScenarios
+{
+    private const LIVE_RUN_NAMESPACE = 'live-run-import';
+
+    public function testImportRefusesToReplaceALiveCurrentRun(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 2, status: RunStatus::Waiting);
+        $live = $this->liveRunTarget($bundle, runNumber: 1, status: RunStatus::Running);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+        $before = $this->liveRunStateSnapshot();
+
+        $preview = $this->importLiveRunBundle($bundle, true);
+        $report = $this->importLiveRunBundle($bundle);
+
+        foreach ([$preview, $report] as $result) {
+            $this->assertSame('rejected', $result['status']);
+            $this->assertSame(['target.live_current_run'], array_column($result['eligibility']['errors'], 'rule'));
+            $this->assertStringContainsString($live->id, $result['eligibility']['errors'][0]['message']);
+            $this->assertSame(0, array_sum($result['rows']));
+        }
+        $this->assertSame($before, $this->liveRunStateSnapshot());
+        $this->assertSame(
+            $live->id,
+            WorkflowInstance::query()->findOrFail($live->workflow_instance_id)->current_run_id
+        );
+    }
+
+    public function testImportStillReplacesAClosedCurrentRun(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 2, status: RunStatus::Waiting);
+        $closed = $this->liveRunTarget($bundle, runNumber: 1, status: RunStatus::Completed);
+        $this->assertInstanceOf(WorkflowRun::class, $closed);
+
+        $report = $this->importLiveRunBundle($bundle);
+
+        $this->assertSame('imported', $report['status'], json_encode($report['eligibility'], JSON_THROW_ON_ERROR));
+        $instance = WorkflowInstance::query()->findOrFail($closed->workflow_instance_id);
+        $this->assertSame($bundle['workflow']['run_id'], $instance->current_run_id);
+        $this->assertSame(2, (int) $instance->run_count);
+    }
+
+    public function testImportMayAddAnOlderClosedRunBesideTheLiveCurrentRun(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Completed, successor: true);
+        $this->assertFalse($bundle['workflow']['is_current_run']);
+        $live = $this->liveRunTarget($bundle, runNumber: 2, status: RunStatus::Running);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+
+        $report = $this->importLiveRunBundle($bundle);
+
+        $this->assertSame('imported', $report['status'], json_encode($report['eligibility'], JSON_THROW_ON_ERROR));
+        $instance = WorkflowInstance::query()->findOrFail($live->workflow_instance_id);
+        $this->assertSame($live->id, $instance->current_run_id);
+        $this->assertSame(RunStatus::Running, $live->fresh()->status);
+        $this->assertSame($live->id, CurrentRunResolver::forInstance($instance)?->id);
+    }
+
+    public function testImportRefusesAClosedRunThatWouldOutrankTheLiveRun(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Completed, successor: true);
+        $this->assertFalse($bundle['workflow']['is_current_run']);
+        $live = $this->liveRunTarget($bundle, runNumber: 1, status: RunStatus::Pending);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+        $before = $this->liveRunStateSnapshot();
+
+        $report = $this->importLiveRunBundle($bundle);
+
+        $this->assertSame('rejected', $report['status']);
+        $this->assertSame(['target.live_current_run'], array_column($report['eligibility']['errors'], 'rule'));
+        $this->assertSame($before, $this->liveRunStateSnapshot());
+        $this->assertSame(
+            $live->id,
+            WorkflowInstance::query()->findOrFail($live->workflow_instance_id)->current_run_id
+        );
+    }
+
+    public function testImportRefusesWhenTheCurrentRunChangesWhileItLocks(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 2, status: RunStatus::Waiting);
+        $this->liveRunTarget($bundle, runNumber: null, status: RunStatus::Running);
+        $before = $this->liveRunStateSnapshot();
+        $raced = false;
+        DB::listen(static function ($query) use (&$raced, $bundle): void {
+            // Act right after the import has locked the instance's runs and
+            // before it locks the instance, as a concurrent start would.
+            if ($raced || DB::transactionLevel() === 0
+                || preg_match('/run_number\W+status\W+from\W+workflow_runs/', $query->sql) !== 1) {
+                return;
+            }
+            $raced = true;
+            $started = WorkflowRun::query()->create([
+                'id' => (string) Str::ulid(),
+                'workflow_instance_id' => $bundle['workflow']['instance_id'],
+                'run_number' => 1,
+                'workflow_class' => $bundle['workflow']['workflow_class'],
+                'workflow_type' => $bundle['workflow']['workflow_type'],
+                'namespace' => self::LIVE_RUN_NAMESPACE,
+                'status' => RunStatus::Pending->value,
+                'payload_codec' => CodecRegistry::defaultCodec(),
+            ]);
+            WorkflowInstance::query()->whereKey($bundle['workflow']['instance_id'])->update([
+                'current_run_id' => $started->id,
+                'run_count' => 1,
+            ]);
+        });
+
+        $report = $this->importLiveRunBundle($bundle);
+
+        $this->assertTrue($raced);
+        $this->assertSame('rejected', $report['status']);
+        $this->assertSame(['target.current_run_changed'], array_column($report['eligibility']['errors'], 'rule'));
+        $this->assertSame(0, array_sum($report['rows']));
+        $this->assertSame($before, $this->liveRunStateSnapshot());
+    }
+
+    public function testCurrentRunPointerRepairNeverMovesAwayFromALiveRun(): void
+    {
+        [$instance, $pointed, $resolved] = $this->inconsistentPointer(RunStatus::Running);
+        $this->assertSame($resolved->id, CurrentRunResolver::forInstance($instance)?->id);
+        $before = $this->liveRunStateSnapshot();
+
+        try {
+            CurrentRunResolver::syncPointer($instance, $resolved);
+            $this->fail('Pointer repair must not leave a live run outside the current-run checks.');
+        } catch (LogicException $error) {
+            $this->assertSame('workflow_instance_current_run_live', $error->getMessage());
+        }
+
+        $this->assertSame($before, $this->liveRunStateSnapshot());
+        $this->assertSame($pointed->id, $instance->fresh()->current_run_id);
+    }
+
+    public function testCurrentRunPointerRepairStillMovesAwayFromAClosedRun(): void
+    {
+        [$instance, , $resolved] = $this->inconsistentPointer(RunStatus::Failed);
+
+        CurrentRunResolver::syncPointer($instance, $resolved);
+
+        $this->assertSame($resolved->id, $instance->fresh()->current_run_id);
+        $this->assertSame(2, (int) $instance->fresh()->run_count);
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     * @return array<string, mixed>
+     */
+    private function importLiveRunBundle(array $bundle, bool $dryRun = false): array
+    {
+        return EmbeddedV2HistoryImport::import($bundle, [
+            'dry_run' => $dryRun,
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+        ]);
+    }
+
+    /**
+     * Export one run of a fresh source instance, then remove the source rows.
+     *
+     * @return array<string, mixed>
+     */
+    private function liveRunSourceBundle(int $runNumber, RunStatus $status, bool $successor = false): array
+    {
+        config()
+            ->set('workflows.v2.all_namespaces', true);
+        $instance = WorkflowInstance::query()->create([
+            'id' => 'live-run-import-' . Str::lower((string) Str::ulid()),
+            'workflow_class' => 'App\\Workflows\\LiveRunImportWorkflow',
+            'workflow_type' => 'orders.live-run-import',
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+            'run_count' => $runNumber + ($successor ? 1 : 0),
+            'started_at' => now()
+                ->subMinutes(10),
+        ]);
+        $run = $this->liveRunRow($instance, $runNumber, $status);
+        WorkflowHistoryEvent::record($run, HistoryEventType::WorkflowStarted, [
+            'workflow_class' => $instance->workflow_class,
+            'workflow_type' => $instance->workflow_type,
+        ]);
+        if ($status->isTerminal()) {
+            WorkflowHistoryEvent::record($run, HistoryEventType::WorkflowCompleted, [
+                'output' => null,
+            ]);
+        }
+        $current = $successor
+            ? $this->liveRunRow($instance, $runNumber + 1, RunStatus::Completed)
+            : $run;
+        $instance->forceFill([
+            'current_run_id' => $current->id,
+        ])->save();
+
+        $bundle = HistoryExport::forRun($run->fresh());
+
+        foreach (['workflow_history_events', 'workflow_runs', 'workflow_instances'] as $table) {
+            DB::table($table)->delete();
+        }
+
+        return $bundle;
+    }
+
+    /**
+     * Prepare the target instance with one existing run, or none for a null run number.
+     *
+     * @param array<string, mixed> $bundle
+     */
+    private function liveRunTarget(array $bundle, ?int $runNumber, RunStatus $status): ?WorkflowRun
+    {
+        $instance = WorkflowInstance::query()->create([
+            'id' => $bundle['workflow']['instance_id'],
+            'workflow_class' => $bundle['workflow']['workflow_class'],
+            'workflow_type' => $bundle['workflow']['workflow_type'],
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+            'run_count' => $runNumber ?? 0,
+        ]);
+
+        if ($runNumber === null) {
+            return null;
+        }
+
+        $run = $this->liveRunRow($instance, $runNumber, $status);
+        $instance->forceFill([
+            'current_run_id' => $run->id,
+        ])->save();
+
+        return $run;
+    }
+
+    /**
+     * The pointer names run 1 while run resolution selects the closed run 2.
+     *
+     * @return array{WorkflowInstance, WorkflowRun, WorkflowRun}
+     */
+    private function inconsistentPointer(RunStatus $pointedStatus): array
+    {
+        config()
+            ->set('workflows.v2.all_namespaces', true);
+        $instance = WorkflowInstance::query()->create([
+            'id' => 'live-run-pointer-' . Str::lower((string) Str::ulid()),
+            'workflow_class' => 'App\\Workflows\\LiveRunImportWorkflow',
+            'workflow_type' => 'orders.live-run-import',
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+            'run_count' => 2,
+        ]);
+        $pointed = $this->liveRunRow($instance, 1, $pointedStatus);
+        $resolved = $this->liveRunRow($instance, 2, RunStatus::Completed);
+        $instance->forceFill([
+            'current_run_id' => $pointed->id,
+        ])->save();
+
+        return [$instance->fresh(), $pointed, $resolved];
+    }
+
+    private function liveRunRow(WorkflowInstance $instance, int $runNumber, RunStatus $status): WorkflowRun
+    {
+        /** @var WorkflowRun $run */
+        $run = WorkflowRun::query()->create([
+            'id' => (string) Str::ulid(),
+            'workflow_instance_id' => $instance->id,
+            'run_number' => $runNumber,
+            'workflow_class' => $instance->workflow_class,
+            'workflow_type' => $instance->workflow_type,
+            'namespace' => self::LIVE_RUN_NAMESPACE,
+            'status' => $status->value,
+            'payload_codec' => CodecRegistry::defaultCodec(),
+            'started_at' => now()
+                ->subMinutes(10 - $runNumber),
+            'closed_at' => $status->isTerminal() ? now()
+                ->subMinutes(9 - $runNumber) : null,
+            'last_progress_at' => now()
+                ->subMinute(),
+        ]);
+
+        return $run;
+    }
+
+    /**
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function liveRunStateSnapshot(): array
+    {
+        $snapshot = [];
+        foreach (['workflow_instances', 'workflow_runs', 'workflow_history_events', 'workflow_tasks',
+            'workflow_run_summaries'] as $table) {
+            $snapshot[$table] = DB::table($table)->orderBy('id')->get()
+                ->map(static fn (object $row): array => (array) $row)
+                ->all();
+        }
+
+        return $snapshot;
+    }
+}
