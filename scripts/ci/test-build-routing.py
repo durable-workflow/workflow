@@ -353,6 +353,175 @@ class FeatureShardRoutingTest(unittest.TestCase):
         )
         self.assertEqual(unweighted_profile, timing_profile.read_bytes())
 
+    def select_for_changes(self, *changed: str) -> tuple[list[str], str]:
+        self.write("changed-files.txt", "".join(f"{file}\n" for file in changed))
+        self.run_php(
+            "scripts/ci/select-pr-tests.php",
+            "--config=.github/pr-test-selection.json",
+            "--weights=.github/feature-test-timings.json",
+            "--weight-profile=mysql",
+            "--changed-files=changed-files.txt",
+            "--output-dir=pr-selection",
+        )
+
+        return (
+            (self.root / "pr-selection/mysql-changed-files.txt").read_text().splitlines(),
+            (self.root / "pr-selection/summary.txt").read_text(),
+        )
+
+    def write_shared_helper_fixtures(self) -> None:
+        self.write(
+            "tests/Support/SharedScenarios.php",
+            "<?php\nnamespace Tests\\Support;\n\n"
+            "use Workflow\\V2\\Support\\HistoryImporter;\n\n"
+            "trait SharedScenarios\n{\n"
+            "    private function importer(): HistoryImporter { return new HistoryImporter(); }\n"
+            "}\n",
+        )
+        self.write(
+            "tests/Support/SharedScenariosExtra.php",
+            "<?php\nnamespace Tests\\Support;\n\ntrait SharedScenariosExtra {}\n",
+        )
+        # A helper in the same namespace uses the trait without an import.
+        self.write(
+            "tests/Support/ScenarioRunner.php",
+            "<?php\nnamespace Tests\\Support;\n\n"
+            "final class ScenarioRunner\n{\n    use SharedScenarios;\n}\n",
+        )
+        self.write(
+            "src/V2/Support/HistoryImporter.php",
+            "<?php\nnamespace Workflow\\V2\\Support;\n\nfinal class HistoryImporter {}\n",
+        )
+        self.write(
+            "src/V2/Support/Unreferenced.php",
+            "<?php\nnamespace Workflow\\V2\\Support;\n\nfinal class Unreferenced {}\n",
+        )
+        features = {
+            "tests/Feature/V2/TraitUserTest.php": (
+                "use Tests\\Support\\SharedScenarios;\n\n"
+                "final class TraitUserTest\n{\n    use SharedScenarios;\n}\n"
+            ),
+            "tests/Feature/V2/GroupImportUserTest.php": (
+                "use Tests\\Support\\{ScenarioRunner, SharedScenarios as Scenarios};\n\n"
+                "final class GroupImportUserTest\n{\n    use Scenarios;\n}\n"
+            ),
+            "tests/Feature/V2/RunnerUserTest.php": (
+                "final class RunnerUserTest\n{\n"
+                "    public function testRuns(): void { new \\Tests\\Support\\ScenarioRunner(); }\n"
+                "}\n"
+            ),
+            "tests/Feature/V2/SimilarNameTest.php": (
+                "use Tests\\Support\\SharedScenariosExtra;\n\n"
+                "final class SimilarNameTest\n{\n"
+                "    use SharedScenariosExtra;\n"
+                "    // Mentions SharedScenarios only as text in another namespace.\n"
+                "}\n"
+            ),
+            "tests/Feature/V2/DirectSourceUserTest.php": (
+                "use Workflow\\V2\\Support\\HistoryImporter;\n\n"
+                "final class DirectSourceUserTest\n{\n"
+                "    public function testImports(): void { new HistoryImporter(); }\n"
+                "}\n"
+            ),
+        }
+        for file, body in features.items():
+            self.write(file, "<?php\nnamespace Tests\\Feature\\V2;\n\n" + body)
+
+    def test_changed_support_trait_selects_the_feature_tests_that_use_it(self) -> None:
+        self.write_shared_helper_fixtures()
+
+        selected, summary = self.select_for_changes("tests/Support/SharedScenarios.php")
+
+        self.assertEqual(
+            [
+                "tests/Feature/V2/GroupImportUserTest.php",
+                "tests/Feature/V2/TraitUserTest.php",
+                "tests/Feature/V2/RunnerUserTest.php",
+            ],
+            selected,
+        )
+        self.assertIn(
+            "30.000 (conservative-default) tests/Feature/V2/TraitUserTest.php"
+            " (via tests/Support/SharedScenarios.php, 1 hop)",
+            summary,
+        )
+        self.assertIn(
+            "tests/Feature/V2/RunnerUserTest.php"
+            " (via tests/Support/SharedScenarios.php, 2 hops)",
+            summary,
+        )
+        self.assertNotIn("SimilarNameTest", summary)
+        self.assertNotIn("DirectSourceUserTest", summary)
+
+    def test_changed_source_class_selects_feature_tests_that_reference_it(self) -> None:
+        self.write_shared_helper_fixtures()
+
+        selected, _ = self.select_for_changes("src/V2/Support/HistoryImporter.php")
+
+        # Direct references rank before references through test support.
+        self.assertEqual(
+            [
+                "tests/Feature/V2/DirectSourceUserTest.php",
+                "tests/Feature/V2/GroupImportUserTest.php",
+                "tests/Feature/V2/TraitUserTest.php",
+                "tests/Feature/V2/RunnerUserTest.php",
+            ],
+            selected,
+        )
+
+    def test_unrelated_change_selects_no_extra_feature_tests(self) -> None:
+        self.write_shared_helper_fixtures()
+
+        selected, summary = self.select_for_changes(
+            "README.md",
+            "docs/configuration.md",
+            ".github/workflows/php.yml",
+            "src/V2/Support/Unreferenced.php",
+            "tests/Support/SharedScenariosMissing.php",
+        )
+
+        self.assertEqual([], selected)
+        self.assertIn("changed_feature_candidates=0\n", summary)
+        self.assertIn("changed_feature_selected_seconds=0.000\n", summary)
+
+    def test_affected_feature_selection_stays_within_the_time_budget(self) -> None:
+        self.write_shared_helper_fixtures()
+        profile_path = ".github/feature-test-timings.json"
+        document = json.loads((self.root / profile_path).read_text())
+        document["mysql"].update(
+            {
+                self.unseen_feature: 70.0,
+                "tests/Feature/V2/TraitUserTest.php": 40.0,
+                "tests/Feature/V2/GroupImportUserTest.php": 45.0,
+                "tests/Feature/V2/RunnerUserTest.php": 5.0,
+            }
+        )
+        self.write_json(profile_path, document)
+
+        selected, summary = self.select_for_changes(
+            self.unseen_feature,
+            "tests/Support/SharedScenarios.php",
+        )
+
+        # The directly changed test is selected first, then the cheapest
+        # direct trait user. The next direct user would exceed 120 s, so it
+        # is omitted while the cheaper transitive user still fits.
+        self.assertEqual(
+            [
+                self.unseen_feature,
+                "tests/Feature/V2/TraitUserTest.php",
+                "tests/Feature/V2/RunnerUserTest.php",
+            ],
+            selected,
+        )
+        self.assertIn("changed_feature_selected_seconds=115.000\n", summary)
+        self.assertIn("changed_feature_omitted=1\n", summary)
+        omitted = summary.split("changed-feature-omitted:\n", 1)[1]
+        self.assertIn("45.000 tests/Feature/V2/GroupImportUserTest.php", omitted)
+
+        weights = document["mysql"]
+        self.assertLessEqual(sum(weights[file] for file in selected), 120.0)
+
     def test_profile_entries_must_describe_discovered_tests(self) -> None:
         profile_path = ".github/feature-test-timings.json"
         document = json.loads((self.root / profile_path).read_text())

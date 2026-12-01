@@ -88,7 +88,7 @@ final class WorkflowFiberRunner
     private array $openConditionWaits = [];
 
     /**
-     * @var array<int, array{signal_name: string, result: mixed, recorded_at: CarbonInterface|null}>
+     * @var array<int, array{signal_name: string, result: mixed, recorded_at: CarbonInterface|null, timed_out: bool}>
      */
     private array $recordedSignalOutcomes = [];
 
@@ -866,7 +866,14 @@ final class WorkflowFiberRunner
 
                 if ($recorded !== null && $recorded['signal_name'] === $current->name) {
                     ++$this->sequence;
-                    $this->sendToWorkflow($recorded['result'], $recorded['recorded_at']);
+                    // Portable time (.github#215): a delivered signal keeps the
+                    // value read before the wait, whether the outcome is the
+                    // received or the later applied record. A timeout stays unavailable.
+                    $this->sendToWorkflow(
+                        $recorded['result'],
+                        $recorded['recorded_at'],
+                        replayClockV1: $recorded['timed_out'] ? null : $this->currentReplayClockV1(),
+                    );
 
                     continue;
                 }
@@ -2408,7 +2415,7 @@ final class WorkflowFiberRunner
 
     /**
      * @param list<array<string, mixed>> $historyEvents
-     * @return array<int, array{signal_name: string, result: mixed, recorded_at: CarbonInterface|null}>
+     * @return array<int, array{signal_name: string, result: mixed, recorded_at: CarbonInterface|null, timed_out: bool}>
      */
     private static function indexRecordedSignalOutcomes(
         array $historyEvents,
@@ -2462,6 +2469,7 @@ final class WorkflowFiberRunner
                     'signal_name' => $signalName,
                     'result' => null,
                     'recorded_at' => self::eventRecordedAt($event, $payload, ['fired_at']),
+                    'timed_out' => true,
                 ];
                 $resolvedKinds[$sequence] = 'timeout';
 
@@ -2505,6 +2513,7 @@ final class WorkflowFiberRunner
                 'result' => $result,
                 'recorded_at' => self::eventTime($payload['reused_recorded_at'] ?? null)
                     ?? self::eventRecordedAt($event, $payload),
+                'timed_out' => false,
             ];
             $resolvedKinds[$sequence] = $type === 'SignalApplied'
                 ? 'signal_applied'

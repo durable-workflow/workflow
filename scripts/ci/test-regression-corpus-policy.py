@@ -1790,6 +1790,60 @@ exit(0);
         self.assertEqual(1, counts["base"])
         self.assertEqual(2, counts["current"])
 
+    def same_protocol_replacement(self, revision: object | None) -> None:
+        replacement = self.replay_fixture("base-replay-case-revised")
+        replacement["expected"]["result"] = "revised"
+        replacement["supersedes"] = ["base-replay-case"]
+        if revision is not None:
+            replacement["fixture_revision"] = revision
+        self.write_json(
+            "tests/Fixtures/V2/ReplayRegression/base-revised.json",
+            replacement,
+        )
+
+    def test_same_protocol_supersession_requires_a_higher_fixture_revision(self) -> None:
+        self.same_protocol_replacement(None)
+        result = self.validate()
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn("at a lower fixture_revision of the same protocol version", result.stderr)
+
+        for invalid in (0, True, "2"):
+            self.same_protocol_replacement(invalid)
+            result = self.validate()
+            self.assertNotEqual(0, result.returncode, result.stdout)
+            self.assertIn("fixture_revision must be a positive integer", result.stderr)
+
+        self.same_protocol_replacement(2)
+        result = self.validate()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(2, json.loads(result.stdout)["counts"]["replay"]["current"])
+        self.assertTrue((self.root / "tests/Fixtures/V2/ReplayRegression/base.json").exists())
+
+    def test_a_mislabelled_protocol_version_is_corrected_with_a_revision_bump(self) -> None:
+        path = "tests/Fixtures/V2/ReplayRegression/base-revised.json"
+        mislabelled = self.replay_fixture("base-replay-case-revised", protocol_version="3")
+        mislabelled["expected"]["result"] = "revised"
+        mislabelled["supersedes"] = ["base-replay-case"]
+        self.write_json(path, mislabelled)
+        self.commit_current_as_base()
+
+        corrected = dict(mislabelled, protocol_version="2", fixture_revision=2)
+        self.write_json(path, corrected)
+        result = self.validate()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(2, json.loads(result.stdout)["counts"]["replay"]["current"])
+
+        for invalid in (
+            dict(corrected, expected=dict(corrected["expected"], result="changed")),
+            dict(mislabelled, protocol_version="2"),
+            dict(mislabelled, fixture_revision=2),
+        ):
+            self.write_json(path, invalid)
+            result = self.validate()
+            self.assertNotEqual(0, result.returncode, result.stdout)
+
     def test_codec_schema_relabel_cannot_manufacture_growth(self) -> None:
         (self.root / "src/Serializers/Json.php").write_text(
             "<?php\nreturn 'changed';\n",

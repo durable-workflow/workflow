@@ -73,10 +73,11 @@ foreach ($smokeTests as $smokeTest) {
     $fallbackTests[] = $smokeTest['test'];
 }
 
-$changedFeatureFiles = changed_feature_files($changedFilesPath);
+$changedFiles = changed_files($changedFilesPath);
+$affected = affected_feature_files($changedFiles);
 $candidates = [];
 
-foreach ($changedFeatureFiles as $file) {
+foreach ($affected['files'] as $file => $reason) {
     $weight = $weights[$file] ?? $unknownWeight;
 
     if ((! is_int($weight) && ! is_float($weight)) || $weight <= 0) {
@@ -87,12 +88,20 @@ foreach ($changedFeatureFiles as $file) {
         'file' => $file,
         'weight' => (float) $weight,
         'profiled' => array_key_exists($file, $weights),
+        'rank' => $reason['rank'],
+        'distance' => $reason['distance'],
+        'via' => $reason['via'],
     ];
 }
 
+// Changed test code outranks changed product code, and a closer reference
+// outranks a transitive one. Within one tier the cheapest files go first, so
+// the budget covers as many affected files as possible.
 usort(
     $candidates,
-    static fn (array $a, array $b): int => ($a['weight'] <=> $b['weight'])
+    static fn (array $a, array $b): int => ($a['rank'] <=> $b['rank'])
+        ?: ($a['distance'] <=> $b['distance'])
+        ?: ($a['weight'] <=> $b['weight'])
         ?: strcmp($a['file'], $b['file'])
 );
 
@@ -130,6 +139,8 @@ write_lines(
 $summary = [
     'selection=high-signal-fallback+bounded-changed-feature-tests',
     sprintf('unit_contract_files=%d', count($unitContracts)),
+    sprintf('changed_class_seeds=%d', $affected['seeds']),
+    sprintf('reference_files_scanned=%d', $affected['scanned']),
     sprintf('changed_feature_budget_seconds=%.3f', $budget),
     sprintf('changed_feature_selected_seconds=%.3f', $selectedWeight),
     sprintf('changed_feature_candidates=%d', count($candidates)),
@@ -150,23 +161,13 @@ foreach ($smokeTests as $smokeTest) {
 $summary[] = 'changed-feature-selected:';
 
 foreach ($selected as $candidate) {
-    $summary[] = sprintf(
-        '  %.3f%s %s',
-        $candidate['weight'],
-        $candidate['profiled'] ? '' : ' (conservative-default)',
-        $candidate['file']
-    );
+    $summary[] = candidate_summary($candidate);
 }
 
 $summary[] = 'changed-feature-omitted:';
 
 foreach ($omitted as $candidate) {
-    $summary[] = sprintf(
-        '  %.3f%s %s',
-        $candidate['weight'],
-        $candidate['profiled'] ? '' : ' (conservative-default)',
-        $candidate['file']
-    );
+    $summary[] = candidate_summary($candidate);
 }
 
 write_lines("{$outputDir}/summary.txt", $summary);
@@ -303,7 +304,7 @@ function assert_test_file(string $file, string $prefix): void
 /**
  * @return list<string>
  */
-function changed_feature_files(?string $path): array
+function changed_files(?string $path): array
 {
     if ($path === null || $path === '' || ! is_file($path)) {
         return [];
@@ -314,11 +315,7 @@ function changed_feature_files(?string $path): array
     foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $file) {
         $file = normalize_path(trim($file));
 
-        if (
-            str_starts_with($file, 'tests/Feature/')
-            && str_ends_with($file, 'Test.php')
-            && is_file($file)
-        ) {
+        if ($file !== '') {
             $files[$file] = true;
         }
     }
@@ -327,6 +324,266 @@ function changed_feature_files(?string $path): array
     sort($files, SORT_STRING);
 
     return $files;
+}
+
+/**
+ * PSR-4 roots whose classes can change what a feature test exercises. Test
+ * code (rank 0) outranks product code (rank 1) when the budget is short.
+ *
+ * @return array<string, array{namespace: string, rank: int}>
+ */
+function class_roots(): array
+{
+    return [
+        'tests/' => ['namespace' => 'Tests\\', 'rank' => 0],
+        'workbench/app/' => ['namespace' => 'Workbench\\App\\', 'rank' => 0],
+        'src/' => ['namespace' => 'Workflow\\', 'rank' => 1],
+    ];
+}
+
+function is_feature_test_file(string $file): bool
+{
+    return str_starts_with($file, 'tests/Feature/') && str_ends_with($file, 'Test.php');
+}
+
+/**
+ * @return array{class: string, rank: int}|null
+ */
+function class_for_file(string $file): ?array
+{
+    foreach (class_roots() as $prefix => $root) {
+        if (! str_starts_with($file, $prefix) || ! str_ends_with($file, '.php')) {
+            continue;
+        }
+
+        $segments = explode('/', substr($file, strlen($prefix), -4));
+
+        foreach ($segments as $segment) {
+            if (! preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $segment)) {
+                return null;
+            }
+        }
+
+        return [
+            'class' => $root['namespace'] . implode('\\', $segments),
+            'rank' => $root['rank'],
+        ];
+    }
+
+    return null;
+}
+
+/**
+ * Select feature tests affected by the changed files.
+ *
+ * A changed feature test selects itself. A changed class under tests/,
+ * workbench/app/, or src/ selects every feature test that references it,
+ * directly or through other test-support classes. References propagate only
+ * through test code, never through src/, so one product change cannot expand
+ * into the whole product dependency graph. The search reads each test-support
+ * file once and visits each class at most once, so it is bounded by the size
+ * of the test tree. The caller's time budget bounds what actually runs.
+ *
+ * @param list<string> $changedFiles
+ * @return array{
+ *     files: array<string, array{rank: int, distance: int, via: string}>,
+ *     seeds: int,
+ *     scanned: int
+ * }
+ */
+function affected_feature_files(array $changedFiles): array
+{
+    $files = [];
+    $seeds = [];
+
+    foreach ($changedFiles as $file) {
+        if (is_feature_test_file($file) && is_file($file)) {
+            $files[$file] = ['rank' => 0, 'distance' => 0, 'via' => $file];
+        }
+
+        $class = class_for_file($file);
+
+        if ($class !== null) {
+            $seeds[$class['rank']][$class['class']] = $file;
+        }
+    }
+
+    if ($seeds === []) {
+        return ['files' => $files, 'seeds' => 0, 'scanned' => 0];
+    }
+
+    ksort($seeds);
+    $index = reference_index();
+    $visited = [];
+
+    // Breadth-first search per rank, lowest rank first, gives every feature
+    // test its best (rank, distance) without revisiting a class.
+    foreach ($seeds as $rank => $rankSeeds) {
+        ksort($rankSeeds, SORT_STRING);
+        $queue = [];
+
+        foreach ($rankSeeds as $class => $via) {
+            if (! isset($visited[$class])) {
+                $visited[$class] = true;
+                $queue[] = [$class, 0, $via];
+            }
+        }
+
+        for ($position = 0; $position < count($queue); $position++) {
+            [$class, $distance, $via] = $queue[$position];
+
+            foreach ($index['referrers'][$class] ?? [] as $referrer) {
+                if (is_feature_test_file($referrer) && ! isset($files[$referrer])) {
+                    $files[$referrer] = ['rank' => $rank, 'distance' => $distance + 1, 'via' => $via];
+                }
+
+                $referrerClass = $index['classes'][$referrer] ?? null;
+
+                if ($referrerClass !== null && ! isset($visited[$referrerClass])) {
+                    $visited[$referrerClass] = true;
+                    $queue[] = [$referrerClass, $distance + 1, $via];
+                }
+            }
+        }
+    }
+
+    ksort($files, SORT_STRING);
+
+    return [
+        'files' => $files,
+        'seeds' => array_sum(array_map('count', $seeds)),
+        'scanned' => count($index['classes']),
+    ];
+}
+
+/**
+ * Map each class name to the test-code files that mention it.
+ *
+ * @return array{referrers: array<string, list<string>>, classes: array<string, string>}
+ */
+function reference_index(): array
+{
+    $referrers = [];
+    $classes = [];
+
+    foreach (['tests', 'workbench/app'] as $directory) {
+        foreach (php_files($directory) as $file) {
+            $class = class_for_file($file);
+
+            if ($class === null) {
+                continue;
+            }
+
+            $classes[$file] = $class['class'];
+
+            foreach (referenced_classes((string) file_get_contents($file)) as $referenced) {
+                $referrers[$referenced][] = $file;
+            }
+        }
+    }
+
+    return ['referrers' => $referrers, 'classes' => $classes];
+}
+
+/**
+ * @return list<string>
+ */
+function php_files(string $directory): array
+{
+    if (! is_dir($directory)) {
+        return [];
+    }
+
+    $files = [];
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS)
+    );
+
+    foreach ($iterator as $entry) {
+        if ($entry instanceof SplFileInfo && $entry->isFile() && $entry->getExtension() === 'php') {
+            $files[] = normalize_path($entry->getPathname());
+        }
+    }
+
+    sort($files, SORT_STRING);
+
+    return $files;
+}
+
+/**
+ * A conservative textual reading of the class names a PHP file can refer to:
+ * qualified names (imports and fully qualified uses), group imports, and
+ * unqualified names resolved against the file's own namespace. Extra names
+ * only widen the candidate set, which the time budget still bounds.
+ *
+ * @return list<string>
+ */
+function referenced_classes(string $contents): array
+{
+    $identifier = '[A-Za-z_][A-Za-z0-9_]*';
+    $names = [];
+
+    preg_match_all(
+        '/(?<![A-Za-z0-9_\\\\$])\\\\?(' . $identifier . '(?:\\\\' . $identifier . ')+)(?![A-Za-z0-9_\\\\])/',
+        $contents,
+        $qualified
+    );
+
+    foreach ($qualified[1] as $name) {
+        $names[$name] = true;
+    }
+
+    preg_match_all(
+        '/^\s*use\s+\\\\?(' . $identifier . '(?:\\\\' . $identifier . ')*)\\\\\{([^}]*)\}/m',
+        $contents,
+        $groups,
+        PREG_SET_ORDER
+    );
+
+    foreach ($groups as $group) {
+        foreach (explode(',', $group[2]) as $member) {
+            if (preg_match('/^\s*(' . $identifier . '(?:\\\\' . $identifier . ')*)/', $member, $match)) {
+                $names[$group[1] . '\\' . $match[1]] = true;
+            }
+        }
+    }
+
+    if (preg_match('/^\s*namespace\s+(' . $identifier . '(?:\\\\' . $identifier . ')*)\s*;/m', $contents, $namespace)) {
+        preg_match_all(
+            '/(?<![A-Za-z0-9_\\\\$>:])([A-Z][A-Za-z0-9_]*)(?![A-Za-z0-9_\\\\])/',
+            $contents,
+            $unqualified
+        );
+
+        foreach ($unqualified[1] as $name) {
+            $names[$namespace[1] . '\\' . $name] = true;
+        }
+    }
+
+    return array_keys($names);
+}
+
+/**
+ * @param array{file: string, weight: float, profiled: bool, rank: int, distance: int, via: string} $candidate
+ */
+function candidate_summary(array $candidate): string
+{
+    $reason = $candidate['distance'] === 0
+        ? ''
+        : sprintf(
+            ' (via %s, %d %s)',
+            $candidate['via'],
+            $candidate['distance'],
+            $candidate['distance'] === 1 ? 'hop' : 'hops'
+        );
+
+    return sprintf(
+        '  %.3f%s %s%s',
+        $candidate['weight'],
+        $candidate['profiled'] ? '' : ' (conservative-default)',
+        $candidate['file'],
+        $reason
+    );
 }
 
 function normalize_path(string $path): string
