@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 2.46.5 - 2026-12-01
+
+- Embedded V2 execution, query replay, and worker-protocol replay now advance
+  the portable replay clock to the recorded selection decision. The clock keeps
+  the decision's full UTC precision when a losing member later finishes.
+  (durable-workflow/.github#215, #1353)
+- The provider-backed shipment example records non-collection recovery.
+  Restocking follows warehouse inspection and counts the accepted saleable
+  units. The example keeps refund and delivery-cost decisions unsettled.
+  (#1352)
+
 ## 2.46.4 - 2026-12-01
 
 - Worker-protocol replay supplies the portable replay clock after completed
