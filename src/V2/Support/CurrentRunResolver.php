@@ -162,7 +162,7 @@ final class CurrentRunResolver
      * @internal
      *
      * @param EloquentCollection<int, WorkflowRun> $runs every run of one instance, stored or planned
-     * @param array<string, list<string>> $plannedPredecessors planned run ID => predecessor IDs its WorkflowStarted events name
+     * @param array<string, list<string>> $plannedPredecessors planned run ID => predecessor IDs its WorkflowStarted events name, continue-as-new or child retry
      */
     public static function resolveAmong(EloquentCollection $runs, array $plannedPredecessors): ?WorkflowRun
     {
@@ -181,9 +181,10 @@ final class CurrentRunResolver
                 ->orderBy('workflow_run_id')
                 ->get(['workflow_run_id', 'payload'])
                 ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
-                    $continuedFromRunId = self::continuedFromRunId($event);
-                    if ($continuedFromRunId !== null && isset($runIdLookup[$continuedFromRunId])) {
-                        $claims[$continuedFromRunId][] = $event->workflow_run_id;
+                    foreach (self::predecessorRunIds($event) as $predecessorId) {
+                        if (isset($runIdLookup[$predecessorId])) {
+                            $claims[$predecessorId][] = $event->workflow_run_id;
+                        }
                     }
                 });
             foreach ($plannedPredecessors as $runId => $predecessorIds) {

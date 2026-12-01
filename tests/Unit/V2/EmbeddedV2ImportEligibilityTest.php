@@ -167,10 +167,11 @@ final class EmbeddedV2ImportEligibilityTest extends TestCase
         $original = $bundle;
 
         // A live existing run is refused before the run-number constraint is
-        // reached (#1355); a closed one still reaches the constraint.
+        // reached (#1355); a closed one is refused as a reused run number,
+        // in a dry run and the write alike (#1361).
         foreach ([
             'target.live_current_run' => null,
-            'target.write_failed' => RunStatus::Completed,
+            'target.run_number_conflict' => RunStatus::Completed,
         ] as $rule => $status) {
             if ($status instanceof RunStatus) {
                 WorkflowRun::query()->where('workflow_instance_id', $bundle['workflow']['instance_id'])->update([

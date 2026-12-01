@@ -329,6 +329,17 @@ trait HistoryImportLiveRunScenarios
         $this->assertRefusedInDryRunAndWrite($bundle, 'target.live_current_run', $live->id, $before);
     }
 
+    public function testImportRefusesAReusedRunNumberInADryRunAndTheWrite(): void
+    {
+        // No live run is displaced, but closed run 1 already has the number.
+        $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Completed, successor: true);
+        $closed = $this->liveRunTarget($bundle, runNumber: 1, status: RunStatus::Completed);
+        $this->assertInstanceOf(WorkflowRun::class, $closed);
+        $before = $this->liveRunStateSnapshot();
+
+        $this->assertRefusedInDryRunAndWrite($bundle, 'target.run_number_conflict', $closed->id, $before);
+    }
+
     public function testImportRefusesALiveRunThatRunResolutionWouldNotSelect(): void
     {
         // A live run imported as current beside a higher closed run would be
