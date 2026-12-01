@@ -162,6 +162,12 @@ final class EmbeddedRuntimeReplayContractTest extends TestCase
         $before = WorkflowHistoryEvent::query()->where('workflow_run_id', $run->id)->count();
 
         $this->assertSame('work', $resolution->payload['member_key'] ?? null);
+        $this->assertNotNull($resolution->recorded_at);
+        $decisionTime = $resolution->recorded_at->copy()
+            ->utc()
+            ->format('Y-m-d\\TH:i:s.u\\Z');
+        $this->assertSame($decisionTime, $workflow->output()['selection_clock']);
+        $this->assertSame($decisionTime, (new QueryStateReplayer())->query($run, 'selectionClock'));
         $this->assertSame([
             'stage' => 'selected-work',
         ], (new QueryStateReplayer())->query($run, 'currentState'));

@@ -1062,6 +1062,7 @@ final class QueryStateReplayer
                                     ParallelChildGroup::durableOperationIdentities($run),
                                 ),
                                 $selection->recorded_at,
+                                replayClockV1: ReplayClockV1::selectionDecisionTime($run->historyEvents, $winner),
                             );
                             $sequence += $groupSize;
 

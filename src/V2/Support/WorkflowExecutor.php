@@ -2778,7 +2778,8 @@ final class WorkflowExecutor
                     $group->failures,
                     ParallelChildGroup::durableOperationIdentities($run)
                 ),
-                $selection->recorded_at
+                $selection->recorded_at,
+                replayClockV1: ReplayClockV1::selectionDecisionTime($run->historyEvents, $winner),
             );
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);

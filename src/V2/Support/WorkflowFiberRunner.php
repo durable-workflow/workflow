@@ -518,6 +518,7 @@ final class WorkflowFiberRunner
                                 ParallelChildGroup::durableOperationIdentities($this->workflow->run),
                             ),
                             $selection->recorded_at,
+                            replayClockV1: ReplayClockV1::selectionDecisionTime($this->historyEvents, $winner),
                         );
 
                         continue;
