@@ -271,6 +271,14 @@ final class WorkflowFiberContext
     }
 
     /**
+     * @internal The portable value the suspended fiber last read, so a boundary can keep it.
+     */
+    public static function replayClockV1Of(Fiber $fiber): ?CarbonInterface
+    {
+        return (self::$replayClocksV1[$fiber] ?? null)?->copy();
+    }
+
+    /**
      * @internal Set only from a qualified consumed boundary before resuming the fiber.
      */
     public static function setReplayClockV1(Fiber $fiber, ?CarbonInterface $time): void
