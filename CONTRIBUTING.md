@@ -64,7 +64,13 @@ sequence. Shared codec evidence belongs under `tests/Fixtures/V2/CodecRegression
 and in every applicable official binding.
 
 Fixtures preserve protocol version, value and type, framing, and stable failure
-policy. Existing evidence is append-only. Validate new evidence against the
+policy. Existing evidence is append-only. A new fixture may name an older one in
+`supersedes`, and the older fixture stays. `protocol_version` names the
+protocol the evidence was recorded under; never raise it to label a fixture. A
+superseding fixture declares either a different protocol version or the same
+one with a higher `fixture_revision` (a positive integer, 1 when absent). The
+only permitted edit of an existing fixture corrects a mislabelled
+`protocol_version` together with a higher `fixture_revision`. Validate new evidence against the
 pull request's target branch; `origin/main` is the usual base for this repository,
 but set `base_ref` to another target when appropriate:
 
