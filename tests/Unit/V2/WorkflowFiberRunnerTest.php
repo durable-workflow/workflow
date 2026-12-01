@@ -11,6 +11,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Fixtures\V2\TestConditionReplayClockWorkflow;
 use Tests\Fixtures\V2\TestMixedGroupReplayClockWorkflow;
 use Tests\Fixtures\V2\TestSelectionReplayClockWorkflow;
 use Throwable;
@@ -363,6 +364,141 @@ final class WorkflowFiberRunnerTest extends TestCase
         yield 'premature decision' => ['premature decision', null];
         yield 'duplicate decision' => ['duplicate decision', null];
         yield 'copied decision' => ['copied decision', null];
+    }
+
+    #[DataProvider('conditionPriorClockCases')]
+    public function testRunnerKeepsPortableTimeAcrossSatisfiedConditionOnFirstExecutionAndReplay(
+        bool $select,
+        ?string $prior,
+        string $firstLegacy,
+    ): void {
+        $history = $this->conditionClockHistory($select);
+        $firstExecution = $this->conditionClockStep($select, $this->historyThrough($history, 'approve-update-applied'));
+        $replay = $this->conditionClockStep($select, $this->historyThrough($history, 'approval-wait-satisfied'));
+
+        // The echo activity's input is the value workflow code read after the wait.
+        foreach ([$firstExecution, $replay] as $step) {
+            $this->assertFalse($step->completed);
+            $this->assertSame('schedule_activity', $step->command['type']);
+            $this->assertSame('golden.echo', $step->command['activity_type']);
+        }
+        $this->assertSame([[
+            'portable' => $prior,
+            'legacy' => $firstLegacy,
+        ]], Serializer::unserializeWithCodec('avro', $firstExecution->command['arguments']));
+        $this->assertSame([[
+            'portable' => $prior,
+            'legacy' => '2026-11-01T00:00:07.000000Z',
+        ]], Serializer::unserializeWithCodec('avro', $replay->command['arguments']));
+
+        $completed = $this->conditionClockStep($select, $history);
+
+        $this->assertTrue($completed->completed);
+        $this->assertSame($this->expectedConditionClockResult($select), $completed->result);
+        $this->assertSame($prior, $completed->result['reads']['satisfied']['portable']);
+    }
+
+    /**
+     * @return iterable<string, array{bool, string|null, string}>
+     */
+    public static function conditionPriorClockCases(): iterable
+    {
+        yield 'selection prior' => [true, '2026-11-01T00:00:04.123456Z', '2026-11-01T00:00:04.123456Z'];
+        yield 'unavailable prior' => [false, null, '2026-11-01T00:00:00.000000Z'];
+    }
+
+    #[DataProvider('conditionTimeoutClockCases')]
+    public function testRunnerReadsOnlyTheCorrelatedConditionTimeoutTime(
+        string $variant,
+        bool $select,
+        ?string $portable,
+    ): void {
+        $history = $this->conditionClockHistory($select);
+        $index = static fn (string $id): int => (int) array_search($id, array_column($history, 'id'), true);
+        $timedOut = static fn (string $at): array => [
+            'id' => 'deadline-wait-timed-out',
+            'event_type' => 'ConditionWaitTimedOut',
+            'payload' => [
+                'sequence' => 5,
+                'timer_id' => 'timer-deadline',
+                'condition_wait_id' => 'wait-deadline',
+                'condition_key' => 'deadline',
+                'timeout_seconds' => 5,
+            ],
+            'recorded_at' => $at,
+        ];
+        switch ($variant) {
+            case 'core equal timed out':
+                $history[] = $timedOut('2026-11-01T00:00:13.654321Z');
+
+                break;
+            case 'core later timed out':
+                $history[] = $timedOut('2026-11-01T00:00:13.654322Z');
+
+                break;
+            case 'ordered input fired only':
+                $history[$index('deadline-wait-opened')]['payload']['condition_wait_input_order'] = 'durable_receipt_order';
+
+                break;
+            case 'ordered input completion timed out':
+                $history[$index('deadline-wait-opened')]['payload']['condition_wait_input_order'] = 'durable_receipt_order';
+                $history[] = $timedOut('2026-11-01T00:00:14.000000Z');
+
+                break;
+            case 'invalid fired timestamp':
+                $history[$index('deadline-timer-fired')]['timestamp'] = 'invalid';
+
+                break;
+            case 'duplicate timer fired':
+                $history[] = $history[$index('deadline-timer-fired')];
+
+                break;
+            case 'mis-correlated timer':
+                $history[$index('deadline-timer-fired')]['payload']['timer_id'] = 'timer-other';
+
+                break;
+            case 'missing timer schedule':
+                array_splice($history, $index('deadline-timer-scheduled'), 1);
+
+                break;
+            case 'reused timer evidence':
+                $history[$index('deadline-timer-fired')]['payload']['reused_from_run_id'] = 'prior-run';
+
+                break;
+        }
+
+        $completed = $this->conditionClockStep($select, $history);
+        $expected = $this->expectedConditionClockResult($select);
+        // The waits that record no history keep the timeout's portable value.
+        foreach (['timeout', 'immediate', 'zero'] as $read) {
+            $expected['reads'][$read]['portable'] = $portable;
+            // Workflow::now() keeps the first recorded outcome's time in every variant.
+            $this->assertSame('2026-11-01T00:00:13.654321Z', $expected['reads'][$read]['legacy']);
+        }
+        $this->assertTrue($completed->completed);
+        $this->assertSame($expected, $completed->result);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool, string|null}>
+     */
+    public static function conditionTimeoutClockCases(): iterable
+    {
+        $fired = '2026-11-01T00:00:13.654321Z';
+        // The echo group's completion is the value before the timeout wait.
+        $prior = '2026-11-01T00:00:08.000000Z';
+
+        yield 'native fired only' => ['native fired only', true, $fired];
+        yield 'core equal timed out' => ['core equal timed out', true, $fired];
+        yield 'core later timed out' => ['core later timed out', true, $prior];
+        yield 'ordered input fired only' => ['ordered input fired only', true, $prior];
+        yield 'ordered input completion timed out' => ['ordered input completion timed out', true, $prior];
+        yield 'invalid fired timestamp' => ['invalid fired timestamp', true, null];
+        yield 'duplicate timer fired' => ['duplicate timer fired', true, null];
+        yield 'mis-correlated timer' => ['mis-correlated timer', true, null];
+        yield 'missing timer schedule' => ['missing timer schedule', true, null];
+        yield 'reused timer evidence' => ['reused timer evidence', true, null];
+        yield 'native fired only without selection' => ['native fired only', false, $fired];
     }
 
     #[DataProvider('ordinaryAllClockCases')]
@@ -2277,6 +2413,71 @@ final class WorkflowFiberRunnerTest extends TestCase
     private function runnerFor(string $workflowClass): WorkflowFiberRunner
     {
         return WorkflowFiberRunner::forClass($workflowClass, 'workflow-1', 'run-1', []);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function conditionClockFixture(): array
+    {
+        return json_decode(
+            (string) file_get_contents(
+                __DIR__ . '/../../Fixtures/V2/ReplayRegression/condition-wait-replay-clock.json'
+            ),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+    }
+
+    /**
+     * Without the selection the prior portable value is unavailable.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function conditionClockHistory(bool $select): array
+    {
+        return array_values(array_filter(
+            self::conditionClockFixture()['history'],
+            static fn (array $event): bool => $select || ! str_starts_with($event['id'], 'selection-'),
+        ));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $history
+     * @return list<array<string, mixed>>
+     */
+    private function historyThrough(array $history, string $id): array
+    {
+        return array_slice($history, 0, (int) array_search($id, array_column($history, 'id'), true) + 1);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $history
+     */
+    private function conditionClockStep(bool $select, array $history): WorkflowStep
+    {
+        return WorkflowFiberRunner::forClass(
+            TestConditionReplayClockWorkflow::class,
+            'workflow-1',
+            'run-1',
+            [$select],
+            'avro',
+            $history,
+        )->step();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function expectedConditionClockResult(bool $select): array
+    {
+        $expected = self::conditionClockFixture()['expected']['result'];
+        if (! $select) {
+            unset($expected['reads']['selected']);
+            $expected['reads']['satisfied']['portable'] = null;
+        }
+
+        return $expected;
     }
 
     /**

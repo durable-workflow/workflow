@@ -39,6 +39,13 @@ Apply the package migration before you enable it.
   the instance, and with `target.current_run_missing` if the instance's pointer
   names no run. Current-run pointer repair no longer moves away from a live run.
   (#1355, #1356)
+- Worker-protocol replay keeps the portable replay clock across root condition
+  waits. A satisfied wait keeps the value read before it, so a first execution
+  and its replay read the same time. A non-ordered timeout reads its correlated
+  condition-timeout `TimerFired` time. Ordered-input timeouts, and Core
+  `ConditionWaitTimedOut` records at another instant, keep the prior value.
+  Unproved timer evidence leaves the clock unavailable. `Workflow::now()`
+  retains its historical behavior. (durable-workflow/.github#215, #1358)
 
 ## 2.46.5 - 2026-12-01
 
