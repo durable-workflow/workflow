@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.46.2 - 2026-12-01
+
+- Laravel migration previews (`artisan migrate --pretend`) on MySQL, MariaDB,
+  and PostgreSQL show the planned statements without reading or changing the
+  session's schema lock timeout. Real migrations still use the lock timeout.
+  (#1346)
+
 ## 2.46.1 - 2026-11-30
 
 - External V2 workflow-task completion, failure, and heartbeat requests must
