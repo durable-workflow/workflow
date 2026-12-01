@@ -583,7 +583,8 @@ final class EmbeddedV2HistoryImport
         }
 
         /** @var WorkflowHistoryEvent|null $successor */
-        $successor = WorkflowHistoryEvent::query()
+        // Read lineage through the configured model, as run resolution does.
+        $successor = ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
             ->whereIn('workflow_run_id', $siblingIds)
             ->where('event_type', HistoryEventType::WorkflowStarted->value)
             ->orderBy('workflow_run_id')
