@@ -815,9 +815,18 @@ final class WorkflowFiberRunner
                     ? null
                     : ($this->recordedConditionOutcomes[$historySequence] ?? null);
 
+                // Portable time (.github#215): a satisfied wait keeps the value
+                // read before it, because ConditionWaitSatisfied is written only
+                // after this task completes. A timeout reads its fired timer.
                 if ($recorded !== null) {
                     ++$this->sequence;
-                    $this->sendToWorkflow($recorded['result'], $recorded['recorded_at']);
+                    $this->sendToWorkflow(
+                        $recorded['result'],
+                        $recorded['recorded_at'],
+                        replayClockV1: $recorded['result']
+                            ? $this->currentReplayClockV1()
+                            : $this->conditionTimeoutReplayClockV1($historySequence),
+                    );
 
                     continue;
                 }
@@ -825,7 +834,7 @@ final class WorkflowFiberRunner
                 if ($historySequence !== null && isset($this->openConditionWaits[$historySequence])) {
                     if (self::conditionSatisfied($current)) {
                         ++$this->sequence;
-                        $this->sendToWorkflow(true);
+                        $this->sendToWorkflow(true, replayClockV1: $this->currentReplayClockV1());
 
                         continue;
                     }
@@ -837,13 +846,13 @@ final class WorkflowFiberRunner
                 }
 
                 if (self::conditionSatisfied($current)) {
-                    $this->sendToWorkflow(true);
+                    $this->sendToWorkflow(true, replayClockV1: $this->currentReplayClockV1());
 
                     continue;
                 }
 
                 if ($current instanceof AwaitWithTimeoutCall && $current->seconds === 0) {
-                    $this->sendToWorkflow(false);
+                    $this->sendToWorkflow(false, replayClockV1: $this->currentReplayClockV1());
 
                     continue;
                 }
@@ -2233,6 +2242,116 @@ final class WorkflowFiberRunner
         }
 
         return $outcomes;
+    }
+
+    private function currentReplayClockV1(): ?CarbonInterface
+    {
+        $fiber = $this->execution?->fiber();
+
+        return $fiber === null ? null : WorkflowFiberContext::replayClockV1Of($fiber);
+    }
+
+    /**
+     * Portable time after a recorded condition timeout (.github#215). The
+     * unique condition-timeout TimerFired of the opened wait supplies it. An
+     * ordered-input wait, or a ConditionWaitTimedOut at another instant, keeps
+     * the prior value. Missing, duplicated, mis-correlated, or reused evidence
+     * leaves the clock unavailable.
+     */
+    private function conditionTimeoutReplayClockV1(int $sequence): ?CarbonInterface
+    {
+        $opened = [];
+        $scheduled = [];
+        $fired = [];
+        $timedOut = [];
+
+        foreach ($this->historyEvents as $event) {
+            $type = self::eventType($event);
+            $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+
+            if (self::eventSequence($event, $payload) !== $sequence) {
+                continue;
+            }
+
+            if (in_array($type, ['TimerScheduled', 'TimerFired'], true)
+                && ($payload['timer_kind'] ?? null) !== 'condition_timeout') {
+                continue;
+            }
+
+            match ($type) {
+                'ConditionWaitOpened' => $opened[] = $payload,
+                'TimerScheduled' => $scheduled[] = $payload,
+                'TimerFired' => $fired[] = [$event, $payload],
+                'ConditionWaitTimedOut' => $timedOut[] = [$event, $payload],
+                default => null,
+            };
+        }
+
+        $waitId = count($opened) === 1 ? self::stringValue($opened[0]['condition_wait_id'] ?? null) : null;
+
+        if ($waitId === null || self::reusedEvidence($opened[0])) {
+            return null;
+        }
+
+        if (($opened[0]['condition_wait_input_order'] ?? null) === 'durable_receipt_order') {
+            return $this->currentReplayClockV1();
+        }
+
+        if (count($scheduled) !== 1 || count($fired) !== 1 || count($timedOut) > 1) {
+            return null;
+        }
+
+        [$firedEvent, $firedPayload] = $fired[0];
+        $timerId = self::stringValue($scheduled[0]['timer_id'] ?? null);
+
+        if ($timerId === null
+            || ($scheduled[0]['condition_wait_id'] ?? null) !== $waitId
+            || ($firedPayload['condition_wait_id'] ?? null) !== $waitId
+            || ($firedPayload['timer_id'] ?? null) !== $timerId
+            || self::reusedEvidence($scheduled[0])
+            || self::reusedEvidence($firedPayload)
+        ) {
+            return null;
+        }
+
+        $firedAt = self::replayClockEvidence($firedEvent);
+
+        if ($firedAt === null || $timedOut === []) {
+            return $firedAt;
+        }
+
+        [$timedOutEvent, $timedOutPayload] = $timedOut[0];
+        $timedOutAt = self::replayClockEvidence($timedOutEvent);
+
+        if ($timedOutAt === null
+            || ($timedOutPayload['condition_wait_id'] ?? null) !== $waitId
+            || self::reusedEvidence($timedOutPayload)
+        ) {
+            return null;
+        }
+
+        return $timedOutAt->format('U.u') === $firedAt->format('U.u')
+            ? $firedAt
+            : $this->currentReplayClockV1();
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     */
+    private static function replayClockEvidence(array $event): ?CarbonInterface
+    {
+        return ReplayClockV1::recordedTime(array_key_exists('timestamp', $event)
+            ? $event['timestamp']
+            : ($event['recorded_at'] ?? null));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function reusedEvidence(array $payload): bool
+    {
+        return array_key_exists('reused_recorded_at', $payload)
+            || array_key_exists('reused_from_run_id', $payload);
     }
 
     /**
