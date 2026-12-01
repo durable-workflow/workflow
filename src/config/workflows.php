@@ -423,6 +423,9 @@ return [
             Workflow\V2\Support\ActivityLease::DURATION_SECONDS,
         ),
 
+        // Set to the immutable registration of this embedded app's effect consumer.
+        'activity_effect_consumer' => env('DW_V2_ACTIVITY_EFFECT_CONSUMER'),
+
         // Matching role configuration. The matching role is defined by
         // docs/architecture/task-matching.md. By default every Laravel queue
         // worker also runs the repair / broad-poll pass on every Looping

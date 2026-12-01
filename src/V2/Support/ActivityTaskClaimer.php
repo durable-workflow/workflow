@@ -4,20 +4,87 @@ declare(strict_types=1);
 
 namespace Workflow\V2\Support;
 
+use Illuminate\Database\Connection;
 use Illuminate\Support\Str;
+use WeakMap;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\ActivityStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
+use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\WorkflowStub;
 
 final class ActivityTaskClaimer
 {
+    /**
+     * @var WeakMap<ActivityTaskClaim, array{job: RunActivityTask, effect: ActivityEffectAttempt|null}>|null
+     */
+    private static ?WeakMap $queuedClaims = null;
+
+    /**
+     * @internal The persisted queue entry point runs the claim without returning a proof or accepting a callback.
+     */
+    public static function runQueued(RunActivityTask $job): ?int
+    {
+        if (! NamespaceScope::admitsQueuedTask($job->taskId, RunActivityTask::class)) {
+            return null;
+        }
+
+        WorkerCompatibilityFleet::heartbeat(
+            is_string($job->connection ?? null) ? $job->connection : null,
+            is_string($job->queue ?? null) ? $job->queue : null,
+        );
+
+        $consumer = ActivityEffectWriter::consumer();
+        $writer = $consumer === null || WorkflowStub::faked() ? null : ActivityEffectWriter::root();
+        if ($writer !== null && ! ActivityEffectWriter::hasSchema($writer)) {
+            $writer = null;
+        }
+        $result = self::claimOnStorage($job->taskId, $job->taskId, true, true, $writer, $consumer);
+        $claim = $result['claim'];
+        if ($claim === null) {
+            return $result['retry_after_seconds'];
+        }
+
+        $effect = $result['effect'] ?? null;
+        self::$queuedClaims ??= new WeakMap();
+        self::$queuedClaims[$claim] = [
+            'job' => $job,
+            'effect' => $effect,
+        ];
+        try {
+            $job->executeCommittedClaim($claim);
+        } finally {
+            unset(self::$queuedClaims[$claim]);
+            $effect?->forget();
+        }
+
+        return null;
+    }
+
+    /**
+     * @internal A newly constructed claim has no entry. Transfer once to the exact queued job.
+     * @return array{effect: ActivityEffectAttempt|null}|null
+     */
+    public static function takeQueuedClaim(RunActivityTask $job, ActivityTaskClaim $claim): ?array
+    {
+        $committed = self::$queuedClaims[$claim] ?? null;
+        if ($committed === null || $committed['job'] !== $job) {
+            return null;
+        }
+
+        unset(self::$queuedClaims[$claim]);
+        return [
+            'effect' => $committed['effect'],
+        ];
+    }
+
     /**
      * @return array{0: ActivityTaskClaim|null, 1: int|null}
      */
@@ -47,11 +114,37 @@ final class ActivityTaskClaimer
         bool $releaseFutureTasks = false,
         bool $embeddedProtection = false,
     ): array {
+        $result = self::claimOnStorage($taskId, $leaseOwner, $releaseFutureTasks, $embeddedProtection);
+        unset($result['effect']);
+
+        return $result;
+    }
+
+    /**
+     * @return array{
+     *     claim: ActivityTaskClaim|null,
+     *     retry_after_seconds: int|null,
+     *     reason: string|null,
+     *     backend_error: string|null,
+     *     compatibility_reason: string|null,
+     *     effect?: ActivityEffectAttempt
+     * }
+     */
+    private static function claimOnStorage(
+        string $taskId,
+        ?string $leaseOwner,
+        bool $releaseFutureTasks,
+        bool $embeddedProtection,
+        ?Connection $effectWriter = null,
+        ?string $effectConsumer = null,
+    ): array {
         return SqliteTransaction::forTask($taskId, static function () use (
             $taskId,
             $leaseOwner,
             $releaseFutureTasks,
             $embeddedProtection,
+            $effectWriter,
+            $effectConsumer,
         ): array {
             /** @var WorkflowTask|null $task */
             $task = WorkflowTask::query()
@@ -227,6 +320,22 @@ final class ActivityTaskClaimer
                 'heartbeat_deadline_at' => $heartbeatDeadlineAt,
             ])->save();
 
+            $effect = null;
+            if ($effectWriter !== null && $effectConsumer !== null && $effectWriter->transactionLevel() === 1
+                && $task->getConnection() === $effectWriter && ! $run->status->isTerminal()
+                && is_string($task->lease_owner) && $task->lease_expires_at !== null) {
+                $effect = ActivityEffectAttempt::issue(
+                    $run,
+                    $execution,
+                    $task,
+                    $attemptId,
+                    $attemptCount,
+                    $task->lease_owner,
+                    $task->lease_expires_at->getTimestamp(),
+                    $effectConsumer,
+                );
+            }
+
             /** @var ActivityAttempt $attempt */
             $attempt = ActivityAttempt::query()->create([
                 'id' => $attemptId,
@@ -238,6 +347,7 @@ final class ActivityTaskClaimer
                 'lease_owner' => $task->lease_owner,
                 'started_at' => $execution->started_at ?? $now,
                 'lease_expires_at' => $task->lease_expires_at,
+                ...($effect?->verifierFields() ?? []),
             ]);
 
             if ($abandonedAtClose) {
@@ -248,7 +358,12 @@ final class ActivityTaskClaimer
                 self::historyProjectionRole()->recordActivityStarted($run, $execution, $attempt, $task);
             }
 
-            return self::claimSuccess(new ActivityTaskClaim($task, $run, $execution, $attempt, $protectedArguments));
+            $result = self::claimSuccess(new ActivityTaskClaim($task, $run, $execution, $attempt, $protectedArguments));
+            if ($effect !== null) {
+                $result['effect'] = $effect;
+            }
+
+            return $result;
         });
     }
 

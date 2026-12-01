@@ -10,11 +10,17 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Throwable;
+use WeakMap;
+use Workflow\V2\Activity;
+use Workflow\V2\ActivityEffectCapability;
+use Workflow\V2\ActivityEffectResult;
 use Workflow\V2\Interceptors\ActivityInterceptorContext;
 use Workflow\V2\Interceptors\ActivityInterceptorContexts;
 use Workflow\V2\Interceptors\WorkerInterceptors;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\ActivityEffectAdmission;
+use Workflow\V2\Support\ActivityEffectAttempt;
 use Workflow\V2\Support\ActivityEntryArguments;
 use Workflow\V2\Support\ActivityOutcomeRecorder;
 use Workflow\V2\Support\ActivityRetryPolicy;
@@ -24,13 +30,11 @@ use Workflow\V2\Support\EmbeddedActivityLease;
 use Workflow\V2\Support\EntityReferenceArguments;
 use Workflow\V2\Support\EntryMethod;
 use Workflow\V2\Support\ExecutionTracing;
-use Workflow\V2\Support\NamespaceScope;
 use Workflow\V2\Support\RuntimeObjectFactory;
 use Workflow\V2\Support\TaskDispatcher;
 use Workflow\V2\Support\TaskTraceTimings;
 use Workflow\V2\Support\TraceCarrier;
 use Workflow\V2\Support\TypeRegistry;
-use Workflow\V2\Support\WorkerCompatibilityFleet;
 use Workflow\V2\Testing\ActivityFakeContext;
 use Workflow\V2\WorkflowStub;
 
@@ -46,6 +50,11 @@ final class RunActivityTask implements ShouldQueue
     // Mixed so malformed telemetry cannot prevent an older job from loading.
     public mixed $dispatchObservabilityContext = null;
 
+    /**
+     * @var WeakMap<Activity, array{handle: ActivityEffectCapability, attempt: ActivityEffectAttempt}>|null
+     */
+    private static ?WeakMap $activityEffects = null;
+
     public function __construct(
         public readonly string $taskId,
     ) {
@@ -54,36 +63,30 @@ final class RunActivityTask implements ShouldQueue
 
     public function handle(): void
     {
-        // Apps sharing a database and queue names can receive each other's
-        // jobs. Refuse a task outside this app's namespaces before any effect.
-        if (! NamespaceScope::admitsQueuedTask($this->taskId, self::class)) {
+        if (ActivityTaskClaimer::runQueued($this) === null) {
             return;
         }
 
-        WorkerCompatibilityFleet::heartbeat(
-            is_string($this->connection ?? null) ? $this->connection : null,
-            is_string($this->queue ?? null) ? $this->queue : null,
-        );
+        // An early wakeup is not a failed execution or a transport retry.
+        $task = WorkflowTask::query()->find($this->taskId);
+        if ($task instanceof WorkflowTask) {
+            TaskDispatcher::dispatch($task);
+        }
+    }
 
-        [$claim, $releaseIn] = $this->claimTask();
-
-        if ($releaseIn !== null) {
-            // An early wakeup is not a failed execution or a transport retry.
-            $task = WorkflowTask::query()->find($this->taskId);
-
-            if ($task instanceof WorkflowTask) {
-                TaskDispatcher::dispatch($task);
-            }
-
+    /**
+     * @internal Accept only the exact in-process handoff from the queued claim path.
+     */
+    public function executeCommittedClaim(ActivityTaskClaim $claim): void
+    {
+        $handoff = ActivityTaskClaimer::takeQueuedClaim($this, $claim);
+        if ($handoff === null) {
             return;
         }
-
-        if ($claim === null) {
-            return;
-        }
+        $effect = $handoff['effect'];
 
         if (! ExecutionTracing::enabled()) {
-            $this->executeClaim($claim);
+            $this->executeClaim($claim, $effect);
 
             return;
         }
@@ -105,25 +108,53 @@ final class RunActivityTask implements ShouldQueue
                 ...TaskTraceTimings::forTask($claim->task),
             ],
             $storedContext,
-            fn () => $this->executeClaim($claim),
+            fn () => $this->executeClaim($claim, $effect),
             $allowlist,
             true,
             $this->dispatchObservabilityContext,
         );
     }
 
-    private function executeClaim(ActivityTaskClaim $claim): void
+    /**
+     * @internal Look up authority for the actual object, outside its serializable properties.
+     */
+    public static function effectCapability(Activity $activity): ?ActivityEffectCapability
+    {
+        return self::$activityEffects[$activity]['handle'] ?? null;
+    }
+
+    /**
+     * @internal The handle must still belong to the activity's current handler.
+     */
+    public static function admitEffect(
+        Activity $activity,
+        ActivityEffectCapability $handle,
+        string $effectKey,
+        mixed $intent,
+    ): ActivityEffectResult {
+        $context = self::$activityEffects[$activity] ?? null;
+        if ($context === null || $context['handle'] !== $handle) {
+            return new ActivityEffectResult('unavailable');
+        }
+
+        return ActivityEffectAdmission::admit($context['attempt'], $effectKey, $intent);
+    }
+
+    private function executeClaim(ActivityTaskClaim $claim, ?ActivityEffectAttempt $effect): void
     {
         $maintenance = EmbeddedActivityLease::start($claim);
         try {
-            $this->executeMaintainedClaim($claim, $maintenance);
+            $this->executeMaintainedClaim($claim, $maintenance, $effect);
         } finally {
             $maintenance?->stop();
         }
     }
 
-    private function executeMaintainedClaim(ActivityTaskClaim $claim, ?EmbeddedActivityLease $maintenance): void
-    {
+    private function executeMaintainedClaim(
+        ActivityTaskClaim $claim,
+        ?EmbeddedActivityLease $maintenance,
+        ?ActivityEffectAttempt $effect,
+    ): void {
         $attemptId = $claim->attemptId();
         $attemptCount = $claim->attemptNumber();
 
@@ -174,7 +205,12 @@ final class RunActivityTask implements ShouldQueue
                         $arguments,
                     ),
                     $arguments,
-                    static fn (array $arguments): mixed => $activity->{$entryMethod->getName()}(...$arguments),
+                    static fn (array $arguments): mixed => self::invokeHandler(
+                        $activity,
+                        $entryMethod->getName(),
+                        $arguments,
+                        $effect,
+                    ),
                 );
             } catch (Throwable $error) {
                 $throwable = $error;
@@ -208,16 +244,25 @@ final class RunActivityTask implements ShouldQueue
         }
     }
 
-    /**
-     * @return array{0: ActivityTaskClaim|null, 1: int|null}
-     */
-    private function claimTask(): array
-    {
-        return ActivityTaskClaimer::claim(
-            $this->taskId,
-            $this->taskId,
-            releaseFutureTasks: true,
-            embeddedProtection: true,
-        );
+    private static function invokeHandler(
+        Activity $activity,
+        string $method,
+        array $arguments,
+        ?ActivityEffectAttempt $effect,
+    ): mixed {
+        if ($effect === null) {
+            return $activity->{$method}(...$arguments);
+        }
+
+        self::$activityEffects ??= new WeakMap();
+        self::$activityEffects[$activity] = [
+            'handle' => new ActivityEffectCapability($activity),
+            'attempt' => $effect,
+        ];
+        try {
+            return $activity->{$method}(...$arguments);
+        } finally {
+            unset(self::$activityEffects[$activity]);
+        }
     }
 }

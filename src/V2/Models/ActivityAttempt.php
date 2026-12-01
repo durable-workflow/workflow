@@ -23,6 +23,8 @@ class ActivityAttempt extends Model
 
     protected $guarded = [];
 
+    protected $hidden = ['effect_capability_verifier', 'effect_capability_expires_at'];
+
     protected $keyType = 'string';
 
     protected $dateFormat = 'Y-m-d H:i:s.u';
@@ -36,6 +38,7 @@ class ActivityAttempt extends Model
         'last_heartbeat_progress_at' => 'datetime',
         'last_heartbeat_recorded_at' => 'datetime',
         'lease_expires_at' => 'datetime',
+        'effect_capability_expires_at' => 'integer',
         'closed_at' => 'datetime',
     ];
 

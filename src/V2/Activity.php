@@ -13,6 +13,7 @@ use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Exceptions\ActivityHeartbeatResumeUnavailable;
 use Workflow\V2\Exceptions\ActivityLeaseExpiredException;
+use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowRun;
@@ -79,6 +80,15 @@ abstract class Activity
     public function workflowId(): string
     {
         return $this->run->workflow_instance_id;
+    }
+
+    /**
+     * Authority for the current queued activity handler, when effect admission is configured.
+     * @experimental
+     */
+    final public function effectCapability(): ?ActivityEffectCapability
+    {
+        return RunActivityTask::effectCapability($this);
     }
 
     public function runId(): string
