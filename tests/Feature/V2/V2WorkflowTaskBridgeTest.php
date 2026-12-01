@@ -71,6 +71,7 @@ use Workflow\V2\Models\WorkflowUpdate;
 use Workflow\V2\Support\ChildResolutionProjectionContext;
 use Workflow\V2\Support\ChildRunHistory;
 use Workflow\V2\Support\ConditionWaits;
+use Workflow\V2\Support\CurrentRunResolver;
 use Workflow\V2\Support\DefaultHistoryProjectionRole;
 use Workflow\V2\Support\DefaultWorkflowTaskBridge;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
@@ -101,7 +102,6 @@ use Workflow\V2\Support\WorkflowTaskOwnership;
 use Workflow\V2\Support\WorkflowTaskPayload;
 use Workflow\V2\TaskWatchdog;
 use Workflow\V2\Workflow as V2Workflow;
-use Workflow\V2\Support\CurrentRunResolver;
 use Workflow\V2\WorkflowStub;
 
 final class V2WorkflowTaskBridgeTest extends TestCase
@@ -11363,18 +11363,6 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         $this->assertSame(RunStatus::Failed, $continued->fresh()->status);
     }
 
-    private function readyWorkflowTask(WorkflowRun $run): WorkflowTask
-    {
-        /** @var WorkflowTask $task */
-        $task = WorkflowTask::query()
-            ->where('workflow_run_id', $run->id)
-            ->where('task_type', TaskType::Workflow->value)
-            ->where('status', TaskStatus::Ready->value)
-            ->sole();
-
-        return $task;
-    }
-
     public function testChildWorkflowCompletionCreatesParentResumeTaskWithChildContext(): void
     {
         $run = $this->createWaitingRun();
@@ -14362,6 +14350,18 @@ SQL);
         }
 
         return $value;
+    }
+
+    private function readyWorkflowTask(WorkflowRun $run): WorkflowTask
+    {
+        /** @var WorkflowTask $task */
+        $task = WorkflowTask::query()
+            ->where('workflow_run_id', $run->id)
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->sole();
+
+        return $task;
     }
 
     private function createLeasedTask(WorkflowRun $run): WorkflowTask
