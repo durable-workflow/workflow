@@ -17,7 +17,7 @@ final readonly class ShipmentLedger
 
     public const ACTIONS = [
         'ship-book', 'ship-cancel-booking', 'request-return', 'restock', 'deduct-stock',
-        UnitReturnTerms::REQUEST, UnitReturnTerms::RESTOCK, UnitReturnTerms::RECOVER, self::CLAIM,
+        ...UnitReturnTerms::RETURNS, UnitReturnTerms::RESTOCK, self::CLAIM,
     ];
 
     public function __construct(
@@ -395,7 +395,7 @@ final readonly class ShipmentLedger
         $lost = isset($events['lost']);
         $allowed = match ($kind) {
             'handed-over' => ! (bool) $root['handover_closed'],
-            'delivered' => $handedOver && ! $lost && ! isset($events['damaged']),
+            'delivered' => $handedOver && ! $lost && ! isset($events['damaged']) && ! isset($events['non-collection']),
             'lost', 'damaged', 'non-collection' => $handedOver && ! $delivered && ! $lost,
             'received' => $handedOver && ! $lost && $this->confirmed($descriptor->return),
             'inspected' => isset($events['received']) && $quantity === $events['received']['quantity'],

@@ -552,6 +552,13 @@ final readonly class MachineStore
             $handlers[IncidentStore::RECOVER_HANDLER] = [
                 '1' => new UnitReturnOperation($provider, $incidents->operation(...), UnitReturnTerms::RECOVER),
             ];
+            $handlers[IncidentStore::RECOVER_UNCOLLECTED_HANDLER] = [
+                '1' => new UnitReturnOperation(
+                    $provider,
+                    $incidents->operation(...),
+                    UnitReturnTerms::RECOVER_UNCOLLECTED
+                ),
+            ];
             $handlers[IncidentStore::RESTOCK_HANDLER] = [
                 '1' => new UnitReturnOperation($provider, $incidents->operation(...), UnitReturnTerms::RESTOCK),
             ];

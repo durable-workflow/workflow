@@ -24,10 +24,8 @@ use Workflow\V2\StartOptions;
 use Workflow\V2\WorkflowStub;
 
 /**
- * Host boundary for a carrier-confirmed loss or transport damage of the original parcel before recipient
- * handover. The original full Shipment admits one separate native remedy process per Order generation. It
- * settles the trusted customer remedy, files the carrier claim and recovers damaged goods under its own
- * identities; it never rewrites the original handover, deduction or child histories.
+ * Host boundary for a carrier-confirmed incident of the original parcel before recipient handover.
+ * The full Shipment admits one native incident per Order generation and keeps the recorded shipment history.
  */
 final readonly class IncidentStore
 {
@@ -43,13 +41,19 @@ final readonly class IncidentStore
 
     public const RECOVER_HANDLER = 'provider.incident.recover';
 
+    public const RECOVER_UNCOLLECTED_HANDLER = 'provider.incident.recover-uncollected';
+
     public const RESTOCK_HANDLER = 'provider.incident.restock';
 
     public const SCOPE_SUFFIX = '.incident';
 
     public const RECOVERY_KEY = 'transit-damage';
 
+    public const UNCOLLECTED_RECOVERY_KEY = 'transit-non-collection';
+
     public const TABLE = 'provider_machine_incidents';
+
+    private const INCIDENTS = [...ShipmentLedger::INCIDENTS, 'non-collection'];
 
     public function __construct(
         private Authority $authority,
@@ -65,8 +69,8 @@ final readonly class IncidentStore
     }
 
     /**
-     * Called by the original full Shipment while it waits for recipient delivery. Only the carrier's own
-     * confirmed loss or damage event admits a remedy; a tracking delay returns no incident.
+     * Called by the original full Shipment while it waits for recipient delivery. Admission requires an
+     * original carrier event for loss, damage or storage expiry.
      */
     public function admit(WorkflowRun $shipment): array
     {
@@ -86,7 +90,7 @@ final readonly class IncidentStore
             'version' => 1,
             'key' => $key,
             'kind' => $kind,
-            'policy' => $this->authority->transit->policy($key),
+            'policy' => $this->incidentPolicy($key, $kind),
             'shipmentRun' => $shipment->id,
             'booking' => $graph->booking->identity->key(),
             'event' => $this->provider->shipments()
@@ -322,7 +326,7 @@ final readonly class IncidentStore
         $plan = $row->plan === null ? null : $this->decode($row->plan, $row->plan_sha256);
         $claim = PostDeliveryRecords::forward($scope, 'incident.claim')['status'] ?? null;
         $recovery = null;
-        if ($assignment['kind'] === 'damaged') {
+        if (in_array($assignment['kind'], ['damaged', 'non-collection'], true)) {
             $saleable = $plan['saleableUnits'] ?? [];
             $recovery = $this->provider->shipments()
                 ->inspectUnitReturn(
@@ -343,8 +347,9 @@ final readonly class IncidentStore
             'originalBooking' => $assignment['booking']->identity->key(),
             'carrierEvent' => $assignment['event'],
             ...($remedy ?? []),
-            'claim' => $this->claimRequest($assignment)
-                ->identity->key(),
+            'claim' => $assignment['kind'] === 'non-collection'
+                ? null : $this->claimRequest($assignment)
+                    ->identity->key(),
             'claimStatus' => $claim,
             'recovery' => $recovery === null ? null : $this->recovery($assignment)
                 ->identity->key(),
@@ -400,6 +405,13 @@ final readonly class IncidentStore
     public function claim(string $key): array
     {
         $assignment = $this->assignment($this->row($key));
+        if ($assignment['kind'] === 'non-collection') {
+            return [
+                'claim' => null,
+                'status' => null,
+                'carrierDecision' => null,
+            ];
+        }
         $claim = $this->claimRequest($assignment);
         return [
             'claim' => $claim->identity->key(),
@@ -416,7 +428,17 @@ final readonly class IncidentStore
      */
     public function refund(string $key): array
     {
-        $command = $this->command($this->assignment($this->row($key)));
+        $assignment = $this->assignment($this->row($key));
+        if ($assignment['policy'] === TransitPolicy::POLICY_PENDING) {
+            return [
+                'refund' => null,
+                'commandId' => null,
+                'status' => TransitPolicy::POLICY_PENDING,
+                'confirmedUnits' => [],
+                'payoutMinor' => 0,
+            ];
+        }
+        $command = $this->command($assignment);
         $observed = $this->refunds->lookup($command);
         return [
             'refund' => $command->requestKey,
@@ -523,7 +545,7 @@ final readonly class IncidentStore
         if (! isset($events['handed-over']) || isset($events['delivered'])) {
             return null;
         }
-        foreach (ShipmentLedger::INCIDENTS as $kind) {
+        foreach (self::INCIDENTS as $kind) {
             if (isset($events[$kind])) {
                 return $kind;
             }
@@ -544,6 +566,9 @@ final readonly class IncidentStore
      */
     private function remedyFacts(array $assignment, ScopeIdentity $scope): ?array
     {
+        if ($assignment['policy'] === TransitPolicy::POLICY_PENDING) {
+            return $this->record($assignment, $scope, 'non-collection-policy-pending', null);
+        }
         $fallback = $this->fallback($assignment, $scope);
         if ($assignment['policy'] === TransitPolicy::REFUND || $fallback !== null) {
             $this->registered($scope, $this->obligation($assignment, 'refund'), $scope->generation, observed: true);
@@ -658,6 +683,9 @@ final readonly class IncidentStore
      */
     private static function stages(array $assignment): array
     {
+        if ($assignment['policy'] === TransitPolicy::POLICY_PENDING) {
+            return ['recover'];
+        }
         $stages = ['refund'];
         if ($assignment['policy'] === TransitPolicy::REPLACE) {
             $stages = ['reserve', 'book', 'release', 'refund'];
@@ -705,8 +733,8 @@ final readonly class IncidentStore
         $value = json_decode($row->assignment, true, flags: JSON_THROW_ON_ERROR);
         [$original, $booking] = app(ReturnStore::class)->original($row->root_key);
         if ($value['key'] !== $row->root_key || $value['booking'] !== $booking->identity->key()
-            || $value['policy'] !== $this->authority->transit->policy($row->root_key)
-            || ! in_array($value['kind'], ShipmentLedger::INCIDENTS, true)) {
+            || ! in_array($value['kind'], self::INCIDENTS, true)
+            || $value['policy'] !== $this->incidentPolicy($row->root_key, $value['kind'])) {
             throw new LogicException('The incident assignment substituted its original booking or policy.');
         }
         return [
@@ -716,6 +744,12 @@ final readonly class IncidentStore
             'booking' => $booking,
             'original' => $original,
         ];
+    }
+
+    private function incidentPolicy(string $key, string $kind): string
+    {
+        $trusted = $this->authority->transit->policy($key);
+        return $kind === 'non-collection' ? TransitPolicy::POLICY_PENDING : $trusted;
     }
 
     /**
@@ -739,10 +773,12 @@ final readonly class IncidentStore
 
     private function recovery(array $assignment): Request
     {
+        $uncollected = $assignment['kind'] === 'non-collection';
         return UnitReturnTerms::recovery(
             $assignment['booking'],
-            self::RECOVERY_KEY,
-            range(0, count($assignment['original']->amounts) - 1)
+            $uncollected ? self::UNCOLLECTED_RECOVERY_KEY : self::RECOVERY_KEY,
+            range(0, count($assignment['original']->amounts) - 1),
+            $uncollected ? UnitReturnTerms::RECOVER_UNCOLLECTED : UnitReturnTerms::RECOVER
         );
     }
 
@@ -779,11 +815,14 @@ final readonly class IncidentStore
                 'request' => $this->claimRequest($assignment)
                     ->toArray(),
             ]],
-            'recover' => [self::RECOVER_HANDLER, [
-                'version' => 1,
-                'request' => $this->recovery($assignment)
-                    ->toArray(),
-            ]],
+            'recover' => [
+                $assignment['kind'] === 'non-collection' ? self::RECOVER_UNCOLLECTED_HANDLER : self::RECOVER_HANDLER,
+                [
+                    'version' => 1,
+                    'request' => $this->recovery($assignment)
+                        ->toArray(),
+                ],
+            ],
             'restock' => [self::RESTOCK_HANDLER, [
                 'version' => 1,
                 'request' => UnitReturnTerms::restock($this->recovery($assignment), $saleable)->toArray(),
