@@ -316,6 +316,14 @@ final class EmbeddedV2HistoryImport
         string $importId,
         CarbonInterface $importedAt,
     ): array {
+        // Command paths lock an instance before its runs. The import instead
+        // locks the target instance's runs before any other row, including the
+        // runs and instances the reference and lineage checks lock, so a live
+        // run cannot close, continue or be displaced while the import decides
+        // whether it may add this run (#1355). A command that already holds the
+        // instance can deadlock with this; the database aborts one transaction.
+        $runs = self::instanceRuns((string) $workflow['instance_id'], true);
+
         $referenceErrors = EmbeddedV2ImportReferences::errors($bundle, $workflow, true);
         if ($referenceErrors !== []) {
             throw new InvalidArgumentException($referenceErrors[0]['message']);
@@ -344,11 +352,6 @@ final class EmbeddedV2HistoryImport
                 ?? self::payloadEnvelopeCodec($outputPayload['data'] ?? null)
                 ?? self::workflowOutputCodec($bundle)
             : null;
-
-        // Commands lock a run before its instance. Lock the instance's runs
-        // first so a live run cannot close, continue or be displaced while
-        // this import decides whether it may replace that run (#1355).
-        $runs = self::instanceRuns($instanceId, true);
 
         /** @var WorkflowInstance|null $instance */
         $instance = NamespaceIdentity::constrain(WorkflowInstance::query(), $namespace)
@@ -380,10 +383,18 @@ final class EmbeddedV2HistoryImport
         }
 
         if ($instance->current_run_id !== null && ! isset($runs[$instance->current_run_id])) {
-            throw new EmbeddedV2ImportTargetRefusal(
-                'target.current_run_changed',
-                'The workflow instance current run changed while the import was locking it. Retry the import.',
-            );
+            throw WorkflowRun::query()->lockForUpdate()->whereKey($instance->current_run_id)->exists()
+                ? new EmbeddedV2ImportTargetRefusal(
+                    'target.current_run_changed',
+                    'The workflow instance current run changed while the import was locking it. Retry the import.',
+                )
+                : new EmbeddedV2ImportTargetRefusal(
+                    'target.current_run_missing',
+                    sprintf(
+                        'The workflow instance names current run [%s], which does not exist. Repair the instance before importing into it.',
+                        $instance->current_run_id,
+                    ),
+                );
         }
 
         $refusal = self::liveRunDisplacement($runs, $namespace, $instance->current_run_id, $workflow);
@@ -457,6 +468,15 @@ final class EmbeddedV2HistoryImport
             $historySequence
         );
 
+        // Run resolution follows continue-as-new lineage from the imported
+        // history before run order. Refuse if the written history makes run
+        // resolution select anything other than the live run (#1355).
+        $live = self::liveRun($runs, $namespace, $runId);
+        if ($live instanceof WorkflowRun
+            && CurrentRunResolver::forInstance($instance, lockForUpdate: true)?->id !== $live->id) {
+            throw self::liveRunRefusal($live);
+        }
+
         RunSummaryProjector::project($run->fresh([
             'instance',
             'tasks',
@@ -522,28 +542,40 @@ final class EmbeddedV2HistoryImport
         array $workflow,
     ): ?EmbeddedV2ImportTargetRefusal {
         $runNumber = self::intValue($workflow['run_number'] ?? null) ?? 1;
-        $becomesCurrent = self::shouldBecomeCurrent($workflow, $currentRunId);
+        $live = self::liveRun($runs, $namespace, $workflow['run_id']);
 
+        if ($live instanceof WorkflowRun
+            && (self::shouldBecomeCurrent($workflow, $currentRunId) || $runNumber >= (int) $live->run_number)) {
+            return self::liveRunRefusal($live);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, WorkflowRun> $runs
+     */
+    private static function liveRun(array $runs, ?string $namespace, mixed $importedRunId): ?WorkflowRun
+    {
         foreach ($runs as $run) {
-            if ($run->id === $workflow['run_id']
-                || $run->namespace !== $namespace
-                || $run->status->isTerminal()) {
-                continue;
-            }
-
-            if ($becomesCurrent || $runNumber >= (int) $run->run_number) {
-                return new EmbeddedV2ImportTargetRefusal(
-                    'target.live_current_run',
-                    sprintf(
-                        'Workflow run [%s] of this instance is still %s. Close it before importing a run that would replace it.',
-                        $run->id,
-                        $run->status->value,
-                    ),
-                );
+            if ($run->id !== $importedRunId && $run->namespace === $namespace && ! $run->status->isTerminal()) {
+                return $run;
             }
         }
 
         return null;
+    }
+
+    private static function liveRunRefusal(WorkflowRun $live): EmbeddedV2ImportTargetRefusal
+    {
+        return new EmbeddedV2ImportTargetRefusal(
+            'target.live_current_run',
+            sprintf(
+                'Workflow run [%s] of this instance is still %s. Close it before importing a run that would replace it.',
+                $live->id,
+                $live->status->value,
+            ),
+        );
     }
 
     /**
