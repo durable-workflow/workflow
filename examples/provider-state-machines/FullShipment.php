@@ -71,7 +71,7 @@ final class FullShipment extends Workflow
                 return null;
             }
             if ($stage === 'deliver' && isset($machine->initialization['transitPolicy'])) {
-                // Only the carrier's confirmed loss or damage ends this wait; a tracking delay keeps waiting.
+                // Only a confirmed carrier incident ends this wait. Tracking delays keep waiting.
                 $incident = self::activity(ShipmentBoundaryActivity::class, 'incident');
                 if ($incident['incident'] !== null) {
                     return $incident;

@@ -564,6 +564,20 @@ vendor/bin/phpunit tests/Feature/V2/V2TransitIncidentDamageReplacementTest.php
 vendor/bin/phpunit tests/Feature/V2/V2TransitIncidentFallbackTest.php
 ```
 
+### Non-collection after the carrier's storage period
+
+A confirmed carrier `non-collection` event ends the original Shipment's
+delivery wait with that recorded cause. The original Order returns
+`unsettled` with `non-collection-policy-pending` on the incident. Refund timing
+and delivery-cost allocation require an explicit business decision.
+
+The incident tracks one carrier recovery for the original units under
+`recover-uncollected-units`. A warehouse receipt records which units came
+back. A separate inspection determines which are accepted and saleable, and
+only those units can be restocked. The original booking, handover and stock
+deduction stay in the record. `V2TransitIncidentNonCollectionTest` exercises
+the path and replays it against the synthetic provider.
+
 ## Disposable application assembly
 
 Load `bootstrap.php` in the Laravel client and worker bootstrap, and include

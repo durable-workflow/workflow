@@ -146,6 +146,7 @@ final class WorkflowExecution
         mixed $value,
         ?CarbonInterface $eventTime = null,
         bool $advanceCancellationTime = true,
+        ?CarbonInterface $replayClockV1 = null,
     ): mixed {
         if (! $this->fiber instanceof Fiber) {
             return null;
@@ -156,6 +157,7 @@ final class WorkflowExecution
         } elseif ($advanceCancellationTime) {
             WorkflowFiberContext::observeCancellationTime(null, $this->fiber);
         }
+        WorkflowFiberContext::setReplayClockV1($this->fiber, $replayClockV1);
 
         $sample = WorkflowExecutionProfile::begin('authoring_resume');
         try {
@@ -195,6 +197,7 @@ final class WorkflowExecution
         } elseif ($advanceCancellationTime) {
             WorkflowFiberContext::observeCancellationTime(null, $this->fiber);
         }
+        WorkflowFiberContext::setReplayClockV1($this->fiber, null);
 
         $sample = WorkflowExecutionProfile::begin('authoring_throw');
         try {

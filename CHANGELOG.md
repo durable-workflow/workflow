@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## 2.46.5 - 2026-12-01
+
+- Embedded V2 execution, query replay, and worker-protocol replay now advance
+  the portable replay clock to the recorded selection decision. The clock keeps
+  the decision's full UTC precision when a losing member later finishes.
+  (durable-workflow/.github#215, #1353)
+- The provider-backed shipment example records non-collection recovery.
+  Restocking follows warehouse inspection and counts the accepted saleable
+  units. The example keeps refund and delivery-cost decisions unsettled.
+  (#1352)
+
+## 2.46.4 - 2026-12-01
+
+- Worker-protocol replay supplies the portable replay clock after completed
+  ordinary groups of remote activities, timers, and child workflows, including
+  mixed groups. A canonical millisecond tie retains the first authored
+  member's full recorded timestamp. `Workflow::now()` retains its historical
+  behavior. (durable-workflow/.github#215)
+
+## 2.46.3 - 2026-12-01
+
+- The portable replay clock advances after a completed ordinary child-workflow
+  group in embedded V2 and worker-protocol replay. On a canonical millisecond
+  tie, it returns the first authored child's full recorded timestamp.
+  (durable-workflow/.github#215)
+
+## 2.46.2 - 2026-12-01
+
+- Laravel migration previews (`artisan migrate --pretend`) on MySQL, MariaDB,
+  and PostgreSQL show the planned statements without reading or changing the
+  session's schema lock timeout. Real migrations still use the lock timeout.
+  (#1346)
+
 ## 2.46.1 - 2026-11-30
 
 - External V2 workflow-task completion, failure, and heartbeat requests must

@@ -32,6 +32,7 @@ final readonly class UnitReturnOperation implements ScopedOperation
                 UnitReturnTerms::REQUEST,
                 UnitReturnTerms::RESTOCK,
                 UnitReturnTerms::RECOVER,
+                UnitReturnTerms::RECOVER_UNCOLLECTED,
                 ShipmentLedger::CLAIM,
                 UnitReturnTerms::RELEASE,
             ],

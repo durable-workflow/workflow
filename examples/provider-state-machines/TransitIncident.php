@@ -13,9 +13,8 @@ use Workflow\V2\Compensation\DurableScope;
 use Workflow\V2\Workflow;
 
 /**
- * Separate native remedy for an original parcel the carrier confirmed lost or damaged before recipient
- * handover. It settles the trusted customer remedy first, then files the carrier claim and recovers damaged
- * goods; neither gates the customer. Its scope owns only its own operations.
+ * Separate native incident process for a parcel the carrier could not deliver. The process owns its
+ * recovery operations and records the customer remedy decision from the trusted policy.
  */
 #[Type('example.provider.incident.transit.v1')]
 #[Signal('incident-milestone')]
@@ -33,6 +32,11 @@ final class TransitIncident extends Workflow
         $execute = static fn (array $obligation): array => $scope->register(Obligation::fromArray($obligation))
             ->execute();
         $obligations = $initial['obligations'];
+        if ($initial['policy'] === TransitPolicy::POLICY_PENDING) {
+            self::activity(IncidentBoundaryActivity::class, 'settle', []);
+            $this->recover($execute, $obligations['recover']);
+            return self::activity(IncidentBoundaryActivity::class, 'publish', []);
+        }
         // The recorded wake bound of the trusted grant; histories recorded without one keep the original bound.
         $wakes = $initial['wakes'] ?? IncidentWait::WAKES;
         if ($initial['policy'] === TransitPolicy::REPLACE) {
@@ -52,13 +56,20 @@ final class TransitIncident extends Workflow
         IncidentWait::settlement($wakes);
         // The carrier claim and damaged-goods recovery follow the customer remedy and never gate it.
         $execute($obligations['claim']);
-        if (isset($obligations['recover']) && $execute($obligations['recover'])['status'] === 'confirmed') {
+        if (isset($obligations['recover'])) {
+            $this->recover($execute, $obligations['recover']);
+        }
+        return self::activity(IncidentBoundaryActivity::class, 'publish', []);
+    }
+
+    private function recover(callable $execute, array $recovery): void
+    {
+        if ($execute($recovery)['status'] === 'confirmed') {
             $plan = IncidentWait::inspection();
             if ($plan['restock'] !== null) {
                 $execute($plan['restock']);
             }
         }
-        return self::activity(IncidentBoundaryActivity::class, 'publish', []);
     }
 
     /**

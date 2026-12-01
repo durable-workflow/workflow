@@ -2729,10 +2729,15 @@ final class WorkflowExecutor
 
                     $time = $settlement->recorded_at;
                 }
+                $replayClockV1 = $current->mode === 'all' && $current->failurePolicy === null
+                    && count($group->childCompletionTimes) === $groupSize
+                    ? ReplayClockV1::latestGroupMember($group->childCompletionTimes)
+                    : null;
                 $this->syncWorkflowCursor($workflow, $sequence + $groupSize);
                 $current = $workflowExecution->send(
                     $current->resolvedResults($group->results, $group->failures),
-                    $time
+                    $time,
+                    replayClockV1: $replayClockV1,
                 );
             } catch (Throwable $throwable) {
                 $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
@@ -2773,7 +2778,8 @@ final class WorkflowExecutor
                     $group->failures,
                     ParallelChildGroup::durableOperationIdentities($run)
                 ),
-                $selection->recorded_at
+                $selection->recorded_at,
+                replayClockV1: ReplayClockV1::selectionDecisionTime($run->historyEvents, $winner),
             );
         } catch (Throwable $throwable) {
             $this->failRun($run, $task, $throwable, 'workflow_run', $run->id);
@@ -3363,9 +3369,14 @@ final class WorkflowExecutor
     ): bool {
         if ($resolutionEvent->event_type === HistoryEventType::ChildRunCompleted) {
             $group->results[$offset] = ChildRunHistory::outputForResolution($resolutionEvent, $childRun, $run);
+            $recordedAt = $resolutionEvent->recorded_at;
+            $reusedAt = $resolutionEvent->payload['reused_recorded_at'] ?? null;
+            $group->childCompletionTimes[$offset] = $reusedAt === null
+                ? $recordedAt
+                : ReplayClockV1::recordedTime($reusedAt);
             $group->successTime = $this->latestReplayTime(
                 $group->successTime,
-                $resolutionEvent->recorded_at ?? $resolutionEvent->created_at
+                $recordedAt ?? $resolutionEvent->created_at
             );
             return true;
         }
