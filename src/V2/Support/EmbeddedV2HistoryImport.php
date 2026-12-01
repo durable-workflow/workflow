@@ -183,12 +183,9 @@ final class EmbeddedV2HistoryImport
         }
 
         if ($instance instanceof WorkflowInstance && $existing['status'] !== 'already_imported') {
-            $refusal = self::liveRunDisplacement(
-                self::instanceRuns($instance->id, false),
-                $namespace,
-                $instance->current_run_id,
-                $workflow,
-            );
+            $targetRuns = self::instanceRuns($instance->id, false);
+            $refusal = self::liveRunDisplacement($targetRuns, $namespace, $instance->current_run_id, $workflow)
+                ?? self::successorRefusal($targetRuns, $namespace, $bundle, $workflow['run_id']);
             if ($refusal instanceof EmbeddedV2ImportTargetRefusal) {
                 return [
                     ...$base,
@@ -397,7 +394,8 @@ final class EmbeddedV2HistoryImport
                 );
         }
 
-        $refusal = self::liveRunDisplacement($runs, $namespace, $instance->current_run_id, $workflow);
+        $refusal = self::liveRunDisplacement($runs, $namespace, $instance->current_run_id, $workflow)
+            ?? self::successorRefusal($runs, $namespace, $bundle, $runId);
         if ($refusal instanceof EmbeddedV2ImportTargetRefusal) {
             throw $refusal;
         }
@@ -550,6 +548,59 @@ final class EmbeddedV2HistoryImport
         }
 
         return null;
+    }
+
+    /**
+     * Engine paths give a run at most one continue-as-new or redrive
+     * successor. Refuse a bundle whose predecessor already has one in the
+     * target instance, so lineage resolution never has to choose (#1359).
+     *
+     * @param array<string, WorkflowRun> $runs
+     * @param array<string, mixed> $bundle
+     */
+    private static function successorRefusal(
+        array $runs,
+        ?string $namespace,
+        array $bundle,
+        mixed $importedRunId,
+    ): ?EmbeddedV2ImportTargetRefusal {
+        $predecessorId = null;
+        foreach (self::listValue($bundle['history_events'] ?? null) as $event) {
+            if (is_array($event) && ($event['type'] ?? null) === HistoryEventType::WorkflowStarted->value) {
+                $predecessorId = self::stringValue(
+                    self::arrayValue($event['payload'] ?? null)['continued_from_run_id'] ?? null
+                );
+                break;
+            }
+        }
+
+        $siblingIds = array_keys(array_filter(
+            $runs,
+            static fn (WorkflowRun $run): bool => $run->id !== $importedRunId && $run->namespace === $namespace,
+        ));
+        if ($predecessorId === null || $siblingIds === []) {
+            return null;
+        }
+
+        /** @var WorkflowHistoryEvent|null $successor */
+        $successor = WorkflowHistoryEvent::query()
+            ->whereIn('workflow_run_id', $siblingIds)
+            ->where('event_type', HistoryEventType::WorkflowStarted->value)
+            ->orderBy('workflow_run_id')
+            ->get(['workflow_run_id', 'payload'])
+            ->first(static fn (WorkflowHistoryEvent $event): bool => is_array($event->payload)
+                && ($event->payload['continued_from_run_id'] ?? null) === $predecessorId);
+
+        return $successor instanceof WorkflowHistoryEvent
+            ? new EmbeddedV2ImportTargetRefusal(
+                'target.predecessor_has_successor',
+                sprintf(
+                    'Workflow run [%s] already has successor run [%s] in this instance. A run cannot have two successors.',
+                    $predecessorId,
+                    $successor->workflow_run_id,
+                ),
+            )
+            : null;
     }
 
     /**

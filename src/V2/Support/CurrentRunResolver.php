@@ -272,21 +272,37 @@ final class CurrentRunResolver
         }
 
         $runIdLookup = array_fill_keys($runIds, true);
-        $successors = [];
+        $claims = [];
 
         ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
             ->whereIn('workflow_run_id', $runIds)
             ->where('event_type', HistoryEventType::WorkflowStarted->value)
+            ->orderBy('workflow_run_id')
             ->get(['workflow_run_id', 'payload'])
-            ->each(static function (WorkflowHistoryEvent $event) use (&$successors, $runIdLookup): void {
+            ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
                 $continuedFromRunId = self::continuedFromRunId($event);
 
                 if ($continuedFromRunId === null || ! isset($runIdLookup[$continuedFromRunId])) {
                     return;
                 }
 
-                $successors[$continuedFromRunId] = $event->workflow_run_id;
+                $claims[$continuedFromRunId][] = $event->workflow_run_id;
             });
+
+        // Engine paths give a run at most one successor. When inconsistent
+        // data names several, choose one explicitly rather than by row order:
+        // a live run first, then the usual run order (#1359).
+        $runsById = $runs->keyBy('id');
+        $successors = [];
+        foreach ($claims as $predecessorId => $candidateIds) {
+            /** @var WorkflowRun|null $successor */
+            $successor = $runsById->only($candidateIds)
+                ->sort(static fn (WorkflowRun $left, WorkflowRun $right): int => self::compareSuccessors($left, $right))
+                ->first();
+            if ($successor instanceof WorkflowRun) {
+                $successors[$predecessorId] = $successor->id;
+            }
+        }
 
         if ($successors === []) {
             return null;
@@ -328,7 +344,7 @@ final class CurrentRunResolver
 
         /** @var EloquentCollection<int, WorkflowRun> $runs */
         $runs = self::ownedRunsQuery($instance)
-            ->select(['id', 'workflow_instance_id', 'namespace', 'run_number', 'started_at', 'created_at'])
+            ->select(['id', 'workflow_instance_id', 'namespace', 'run_number', 'status', 'started_at', 'created_at'])
             ->when($lockForUpdate, static fn ($query) => $query->lockForUpdate())
             ->get();
 
@@ -351,6 +367,14 @@ final class CurrentRunResolver
     private static function orderedRuns(EloquentCollection $runs): EloquentCollection
     {
         return $runs->sort(static fn (WorkflowRun $left, WorkflowRun $right): int => self::compareRuns($left, $right));
+    }
+
+    private static function compareSuccessors(WorkflowRun $left, WorkflowRun $right): int
+    {
+        $leftLive = ! $left->status->isTerminal();
+        $rightLive = ! $right->status->isTerminal();
+
+        return $leftLive === $rightLive ? self::compareRuns($left, $right) : ($leftLive ? -1 : 1);
     }
 
     private static function compareRuns(WorkflowRun $left, WorkflowRun $right): int
