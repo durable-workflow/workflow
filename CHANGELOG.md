@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Worker-protocol replay keeps the portable replay clock across a root signal
+  wait that receives its signal. The value read before the wait stays, so a
+  first execution, which sees the received signal, and its replay, which also
+  sees the applied signal, read the same time. A signal-wait timeout still
+  leaves the clock unavailable. `Workflow::now()` retains its historical
+  behavior. (durable-workflow/.github#215)
+
 ## 2.47.0 - 2026-12-01
 
 2.47.0 lets queued embedded V2 activities admit external effects against the

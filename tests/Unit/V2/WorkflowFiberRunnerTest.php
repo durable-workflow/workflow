@@ -14,6 +14,7 @@ use RuntimeException;
 use Tests\Fixtures\V2\TestConditionReplayClockWorkflow;
 use Tests\Fixtures\V2\TestMixedGroupReplayClockWorkflow;
 use Tests\Fixtures\V2\TestSelectionReplayClockWorkflow;
+use Tests\Fixtures\V2\TestSignalReplayClockWorkflow;
 use Throwable;
 use Workflow\Exceptions\VersionNotSupportedException;
 use Workflow\Serializers\CodecDecodeException;
@@ -372,7 +373,7 @@ final class WorkflowFiberRunnerTest extends TestCase
         ?string $prior,
         string $firstLegacy,
     ): void {
-        $history = $this->conditionClockHistory($select);
+        $history = $this->replayClockHistory('condition-wait-replay-clock', $select);
         $firstExecution = $this->conditionClockStep($select, $this->historyThrough($history, 'approve-update-applied'));
         $replay = $this->conditionClockStep($select, $this->historyThrough($history, 'approval-wait-satisfied'));
 
@@ -407,13 +408,63 @@ final class WorkflowFiberRunnerTest extends TestCase
         yield 'unavailable prior' => [false, null, '2026-11-01T00:00:00.000000Z'];
     }
 
+    #[DataProvider('signalPriorClockCases')]
+    public function testRunnerKeepsPortableTimeAcrossDeliveredSignalOnFirstExecutionAndReplay(
+        bool $select,
+        ?string $prior,
+    ): void {
+        $history = $this->replayClockHistory('signal-wait-replay-clock', $select);
+        // The first execution sees the received signal; the replay also sees
+        // the SignalApplied record written when that task completed.
+        $firstExecution = $this->signalClockStep($select, $this->historyThrough($history, 'signal-received'));
+        $replay = $this->signalClockStep($select, $this->historyThrough($history, 'signal-applied'));
+
+        foreach ([$firstExecution, $replay] as $step) {
+            $this->assertFalse($step->completed);
+            $this->assertSame('schedule_activity', $step->command['type']);
+            $this->assertSame('golden.echo', $step->command['activity_type']);
+        }
+        // Workflow::now() keeps its historical receipt and application times.
+        $this->assertSame([[
+            'portable' => $prior,
+            'legacy' => '2026-11-01T00:00:06.000000Z',
+        ]], Serializer::unserializeWithCodec('avro', $firstExecution->command['arguments']));
+        $this->assertSame([[
+            'portable' => $prior,
+            'legacy' => '2026-11-01T00:00:06.654321Z',
+        ]], Serializer::unserializeWithCodec('avro', $replay->command['arguments']));
+
+        $completed = $this->signalClockStep($select, $history);
+        $expected = self::replayClockFixture('signal-wait-replay-clock')['expected']['result'];
+        if (! $select) {
+            unset($expected['reads']['selected']);
+            $expected['reads']['signaled']['portable'] = null;
+        }
+
+        $this->assertTrue($completed->completed);
+        $this->assertSame($expected, $completed->result);
+        $this->assertSame($prior, $completed->result['reads']['signaled']['portable']);
+        // A signal timeout keeps its existing unavailable portable value.
+        $this->assertNull($completed->result['reads']['timeout']['portable']);
+        $this->assertSame('2026-11-01T00:00:13.654321Z', $completed->result['reads']['timeout']['legacy']);
+    }
+
+    /**
+     * @return iterable<string, array{bool, string|null}>
+     */
+    public static function signalPriorClockCases(): iterable
+    {
+        yield 'selection prior' => [true, '2026-11-01T00:00:04.123456Z'];
+        yield 'unavailable prior' => [false, null];
+    }
+
     #[DataProvider('conditionTimeoutClockCases')]
     public function testRunnerReadsOnlyTheCorrelatedConditionTimeoutTime(
         string $variant,
         bool $select,
         ?string $portable,
     ): void {
-        $history = $this->conditionClockHistory($select);
+        $history = $this->replayClockHistory('condition-wait-replay-clock', $select);
         $index = static fn (string $id): int => (int) array_search($id, array_column($history, 'id'), true);
         $timedOut = static fn (string $at): array => [
             'id' => 'deadline-wait-timed-out',
@@ -2418,12 +2469,10 @@ final class WorkflowFiberRunnerTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private static function conditionClockFixture(): array
+    private static function replayClockFixture(string $id): array
     {
         return json_decode(
-            (string) file_get_contents(
-                __DIR__ . '/../../Fixtures/V2/ReplayRegression/condition-wait-replay-clock.json'
-            ),
+            (string) file_get_contents(__DIR__ . '/../../Fixtures/V2/ReplayRegression/' . $id . '.json'),
             true,
             flags: JSON_THROW_ON_ERROR,
         );
@@ -2434,10 +2483,10 @@ final class WorkflowFiberRunnerTest extends TestCase
      *
      * @return list<array<string, mixed>>
      */
-    private function conditionClockHistory(bool $select): array
+    private function replayClockHistory(string $id, bool $select): array
     {
         return array_values(array_filter(
-            self::conditionClockFixture()['history'],
+            self::replayClockFixture($id)['history'],
             static fn (array $event): bool => $select || ! str_starts_with($event['id'], 'selection-'),
         ));
     }
@@ -2471,13 +2520,28 @@ final class WorkflowFiberRunnerTest extends TestCase
      */
     private function expectedConditionClockResult(bool $select): array
     {
-        $expected = self::conditionClockFixture()['expected']['result'];
+        $expected = self::replayClockFixture('condition-wait-replay-clock')['expected']['result'];
         if (! $select) {
             unset($expected['reads']['selected']);
             $expected['reads']['satisfied']['portable'] = null;
         }
 
         return $expected;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $history
+     */
+    private function signalClockStep(bool $select, array $history): WorkflowStep
+    {
+        return WorkflowFiberRunner::forClass(
+            TestSignalReplayClockWorkflow::class,
+            'workflow-1',
+            'run-1',
+            [$select],
+            'avro',
+            $history,
+        )->step();
     }
 
     /**
