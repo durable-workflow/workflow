@@ -8,8 +8,10 @@ use Carbon\CarbonImmutable;
 use Generator;
 use InvalidArgumentException;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\Fixtures\V2\TestMixedGroupReplayClockWorkflow;
 use Throwable;
 use Workflow\Exceptions\VersionNotSupportedException;
 use Workflow\Serializers\CodecDecodeException;
@@ -304,9 +306,13 @@ final class WorkflowFiberRunnerTest extends TestCase
         }
     }
 
-    public function testRunnerKeepsOrdinaryAllBarrierSemanticsAcrossColdHistoryReplay(): void
-    {
-        $scheduled = $this->runnerFor(WorkerProtocolRunnerAllWorkflow::class)->step();
+    #[DataProvider('ordinaryAllClockCases')]
+    public function testRunnerKeepsOrdinaryAllBarrierSemanticsAcrossColdHistoryReplay(
+        string $timerTime,
+        ?string $portableTime,
+        string $legacyTime,
+    ): void {
+        $scheduled = $this->runnerFor(TestMixedGroupReplayClockWorkflow::class)->step();
 
         $this->assertSame(['schedule_activity', 'start_timer'], array_column($scheduled->commands, 'type'));
         $this->assertSame('parallel-calls:1:2', $scheduled->commands[0]['parallel_group_id']);
@@ -314,8 +320,19 @@ final class WorkflowFiberRunnerTest extends TestCase
 
         $history = $this->groupOpeningHistory($scheduled->commands);
         $history[] = [
-            'id' => 'activity-completed',
+            'id' => 'timer-fired',
             'sequence' => 20,
+            'event_type' => 'TimerFired',
+            'payload' => [
+                'sequence' => 2,
+                'timer_id' => 'timer-2',
+                ...ParallelChildGroup::payloadForPath($scheduled->commands[1]['parallel_group_path']),
+            ],
+            'recorded_at' => $timerTime,
+        ];
+        $history[] = [
+            'id' => 'activity-completed',
+            'sequence' => 21,
             'event_type' => 'ActivityCompleted',
             'payload' => [
                 'sequence' => 1,
@@ -325,22 +342,11 @@ final class WorkflowFiberRunnerTest extends TestCase
                 'payload_codec' => 'avro',
                 ...ParallelChildGroup::payloadForPath($scheduled->commands[0]['parallel_group_path']),
             ],
-            'recorded_at' => '2026-08-27T08:00:01+00:00',
-        ];
-        $history[] = [
-            'id' => 'timer-fired',
-            'sequence' => 21,
-            'event_type' => 'TimerFired',
-            'payload' => [
-                'sequence' => 2,
-                'timer_id' => 'timer-2',
-                ...ParallelChildGroup::payloadForPath($scheduled->commands[1]['parallel_group_path']),
-            ],
-            'recorded_at' => '2026-08-27T08:00:02+00:00',
+            'recorded_at' => '2026-08-27T08:00:01.123100Z',
         ];
 
         $completed = WorkflowFiberRunner::forClass(
-            WorkerProtocolRunnerAllWorkflow::class,
+            TestMixedGroupReplayClockWorkflow::class,
             'workflow-1',
             'run-1',
             [],
@@ -349,7 +355,33 @@ final class WorkflowFiberRunnerTest extends TestCase
         )->step();
 
         $this->assertTrue($completed->completed);
-        $this->assertSame(['activity-result', true], $completed->result);
+        $this->assertSame([
+            'members' => ['activity-result', true],
+            'legacy' => $legacyTime,
+            'portable' => $portableTime,
+        ], $completed->result);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null, string}>
+     */
+    public static function ordinaryAllClockCases(): iterable
+    {
+        yield 'latest member' => [
+            '2026-08-27T08:00:02.250000Z',
+            '2026-08-27T08:00:02.250000Z',
+            '2026-08-27T08:00:02.250000Z',
+        ];
+        yield 'authored order on a millisecond tie' => [
+            '2026-08-27T08:00:01.123400Z',
+            '2026-08-27T08:00:01.123100Z',
+            '2026-08-27T08:00:01.123400Z',
+        ];
+        yield 'legacy timer time with no portable evidence' => [
+            '2026-08-27 08:00:01.123400 UTC',
+            null,
+            '2026-08-27T08:00:01.123400Z',
+        ];
     }
 
     public function testRunnerSurfacesConditionWaitCommand(): void
@@ -2268,17 +2300,6 @@ final class WorkerProtocolRunnerNestedSelectionWorkflow extends Workflow
             'value' => $selected->value,
             'remaining' => array_keys($selected->remaining()),
         ];
-    }
-}
-
-final class WorkerProtocolRunnerAllWorkflow extends Workflow
-{
-    public function handle(): array
-    {
-        return Workflow::all([
-            static fn () => Workflow::activity('demo.all'),
-            static fn () => Workflow::timer(10),
-        ]);
     }
 }
 

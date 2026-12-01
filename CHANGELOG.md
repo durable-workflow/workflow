@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 2.46.4 - 2026-12-01
+
+- Worker-protocol replay supplies the portable replay clock after completed
+  ordinary groups of remote activities, timers, and child workflows, including
+  mixed groups. A canonical millisecond tie retains the first authored
+  member's full recorded timestamp. `Workflow::now()` retains its historical
+  behavior. (durable-workflow/.github#215)
+
 ## 2.46.3 - 2026-12-01
 
 - The portable replay clock advances after a completed ordinary child-workflow

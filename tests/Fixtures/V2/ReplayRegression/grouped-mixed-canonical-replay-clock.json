@@ -1,0 +1,140 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "grouped-mixed-canonical-replay-clock",
+  "protocol_version": "1.20",
+  "bindings": [
+    "php"
+  ],
+  "consumers": [
+    "workflow-fiber-runner"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestMixedGroupReplayClockWorkflow",
+    "arguments": [
+      "clock-a",
+      1
+    ],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "event_type": "ActivityScheduled",
+      "payload": {
+        "sequence": 1,
+        "activity_type": "clock-a",
+        "activity_execution_id": "clock-execution-1",
+        "parallel_group_id": "parallel-calls:1:2",
+        "parallel_group_kind": "mixed",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-calls:1:2",
+            "parallel_group_kind": "mixed",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      },
+      "recorded_at": "2026-01-01T00:00:00Z",
+      "sequence": 1
+    },
+    {
+      "event_type": "TimerScheduled",
+      "payload": {
+        "sequence": 2,
+        "timer_id": "clock-timer-2",
+        "delay_seconds": 1,
+        "fire_at": "2026-01-01T00:00:01Z",
+        "parallel_group_id": "parallel-calls:1:2",
+        "parallel_group_kind": "mixed",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-calls:1:2",
+            "parallel_group_kind": "mixed",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      },
+      "recorded_at": "2026-01-01T00:00:00Z",
+      "sequence": 2
+    },
+    {
+      "event_type": "ActivityCompleted",
+      "payload": {
+        "sequence": 1,
+        "activity_type": "clock-a",
+        "activity_execution_id": "clock-execution-1",
+        "parallel_group_id": "parallel-calls:1:2",
+        "parallel_group_kind": "mixed",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-calls:1:2",
+            "parallel_group_kind": "mixed",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ],
+        "result": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNwoGb25l"
+        }
+      },
+      "recorded_at": "2026-01-01T00:00:05.123100Z",
+      "sequence": 3
+    },
+    {
+      "event_type": "TimerFired",
+      "payload": {
+        "sequence": 2,
+        "timer_id": "clock-timer-2",
+        "delay_seconds": 1,
+        "fire_at": "2026-01-01T00:00:01Z",
+        "parallel_group_id": "parallel-calls:1:2",
+        "parallel_group_kind": "mixed",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-calls:1:2",
+            "parallel_group_kind": "mixed",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      },
+      "recorded_at": "2026-01-01T00:00:05.123400Z",
+      "sequence": 4
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": {
+      "members": [
+        "one",
+        true
+      ],
+      "legacy": "2026-01-01T00:00:05.123400Z",
+      "portable": "2026-01-01T00:00:05.123100Z"
+    },
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}

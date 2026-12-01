@@ -53,7 +53,7 @@ final class WorkflowFiberRunner
     private ?CarbonInterface $startedAt = null;
 
     /**
-     * @var array<int, array{status: string, result?: mixed, exception?: Throwable, recorded_at: CarbonInterface|null}>
+     * @var array<int, array{status: string, result?: mixed, exception?: Throwable, recorded_at: CarbonInterface|null, clock_evidence?: mixed}>
      */
     private array $recordedActivityOutcomes = [];
 
@@ -68,7 +68,7 @@ final class WorkflowFiberRunner
     private array $localActivitySequences = [];
 
     /**
-     * @var array<int, array{result: mixed, recorded_at: CarbonInterface|null}>
+     * @var array<int, array{result: mixed, recorded_at: CarbonInterface|null, clock_evidence: mixed}>
      */
     private array $recordedTimerOutcomes = [];
 
@@ -465,7 +465,7 @@ final class WorkflowFiberRunner
                 $failures = [];
                 $pending = false;
                 $latest = null;
-                $childCompletionTimes = [];
+                $groupCompletionTimes = [];
                 $settle = $current->failurePolicy === AllCall::SETTLE;
 
                 foreach ($leafDescriptors as $descriptor) {
@@ -488,11 +488,13 @@ final class WorkflowFiberRunner
 
                     $results[$offset] = $resolution['value'];
                     $latest = self::latestTime($latest, $resolution['recorded_at']);
-                    if ($call instanceof ChildWorkflowCall) {
-                        $childCompletionTimes[$offset] = ReplayClockV1::recordedTime(
-                            $this->recordedChildOutcomes[$itemSequence]['clock_evidence'] ?? null
-                        );
-                    }
+                    $groupCompletionTimes[$offset] = ReplayClockV1::recordedTime(match (true) {
+                        $call instanceof LocalActivityCall => null,
+                        $call instanceof ActivityCall => $this->recordedActivityOutcomes[$itemSequence]['clock_evidence'] ?? null,
+                        $call instanceof TimerCall => $this->recordedTimerOutcomes[$itemSequence]['clock_evidence'] ?? null,
+                        $call instanceof ChildWorkflowCall => $this->recordedChildOutcomes[$itemSequence]['clock_evidence'] ?? null,
+                        default => null,
+                    });
                 }
 
                 if ($current instanceof SelectCall) {
@@ -558,8 +560,8 @@ final class WorkflowFiberRunner
                 $this->sendToWorkflow(
                     $current->resolvedResults($results, $failures),
                     $latest,
-                    replayClockV1: $current->failurePolicy === null && count($childCompletionTimes) === $groupSize
-                        ? ReplayClockV1::latestGroupMember($childCompletionTimes)
+                    replayClockV1: $current->failurePolicy === null && count($groupCompletionTimes) === $groupSize
+                        ? ReplayClockV1::latestGroupMember($groupCompletionTimes)
                         : null,
                 );
 
@@ -1902,7 +1904,7 @@ final class WorkflowFiberRunner
 
     /**
      * @param list<array<string, mixed>> $historyEvents
-     * @return array<int, array{status: string, result?: mixed, exception?: Throwable, recorded_at: CarbonInterface|null}>
+     * @return array<int, array{status: string, result?: mixed, exception?: Throwable, recorded_at: CarbonInterface|null, clock_evidence?: mixed}>
      */
     private static function indexRecordedActivityOutcomes(
         array $historyEvents,
@@ -1953,6 +1955,7 @@ final class WorkflowFiberRunner
                         'activity_result',
                     ),
                     'recorded_at' => $recordedAt,
+                    'clock_evidence' => $payload['reused_recorded_at'] ?? $event['recorded_at'] ?? null,
                 ];
 
                 continue;
@@ -2076,7 +2079,7 @@ final class WorkflowFiberRunner
 
     /**
      * @param list<array<string, mixed>> $historyEvents
-     * @return array<int, array{result: mixed, recorded_at: CarbonInterface|null}>
+     * @return array<int, array{result: mixed, recorded_at: CarbonInterface|null, clock_evidence: mixed}>
      */
     private static function indexRecordedTimerOutcomes(array $historyEvents): array
     {
@@ -2100,6 +2103,7 @@ final class WorkflowFiberRunner
                     'result' => true,
                     'recorded_at' => self::eventTime($payload['reused_recorded_at'] ?? null)
                         ?? self::eventRecordedAt($event, $payload, ['fired_at']),
+                    'clock_evidence' => $payload['reused_recorded_at'] ?? $event['recorded_at'] ?? $payload['fired_at'] ?? null,
                 ];
             }
         }
