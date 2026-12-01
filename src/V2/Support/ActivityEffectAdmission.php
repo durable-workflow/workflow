@@ -41,6 +41,9 @@ final class ActivityEffectAdmission
 
         // Only an internal decision crosses the database callback. If this
         // commit is uncertain, a subsequent claim must resolve the same key.
+        // A workflow task that closes the run cancels the running activity
+        // after the run, against this attempt-first order. Retry the deadlock
+        // victim like workflow tasks do; the retry sees the committed close.
         $decision = SqliteTransaction::forTask(
             $claim->taskId,
             static function (Connection $transaction) use ($writer, $claim, $scopeDigest, $intentDigest): array {
@@ -54,6 +57,7 @@ final class ActivityEffectAdmission
 
                 return self::reserve($transaction, $claim, $run, $scopeDigest, $intentDigest);
             },
+            attempts: $writer->getDriverName() === 'sqlite' ? null : 3,
         );
 
         $receipt = isset($decision[1], $decision[2]) ? new ActivityEffectReceipt(
@@ -83,13 +87,17 @@ final class ActivityEffectAdmission
             return null;
         }
 
-        $instance = ConfiguredV2Models::query('instance_model', WorkflowInstance::class)
-            ->lockForUpdate()
-            ->find($claim->instanceId);
+        // Canonical order: attempt, execution, run, then physical task, as in
+        // heartbeat and outcome recording. The instance is read, not locked:
+        // continue-as-new locks run then instance, and control-plane commands
+        // lock instance then run, so an instance lock here would join a cycle.
+        // Every run replacement closes this run under its row lock, so a run
+        // still running under our lock is still the instance's current run.
         /** @var WorkflowRun|null $run */
         $run = WorkflowRun::query()->lockForUpdate()->find($claim->runId);
         /** @var WorkflowTask|null $task */
         $task = WorkflowTask::query()->lockForUpdate()->find($claim->taskId);
+        $instance = ConfiguredV2Models::query('instance_model', WorkflowInstance::class)->find($claim->instanceId);
         if (! $instance instanceof WorkflowInstance || $instance->current_run_id !== $claim->runId
             || NamespaceScope::canonical($instance->namespace) !== $claim->namespace
             || ! $run instanceof WorkflowRun || $run->workflow_instance_id !== $claim->instanceId

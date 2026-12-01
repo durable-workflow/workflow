@@ -6,6 +6,7 @@ namespace Tests\Feature\V2;
 
 use Closure;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -14,20 +15,29 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
+use Throwable;
 use Workflow\V2\Activity;
 use function Workflow\V2\activity;
 use Workflow\V2\ActivityEffectCapability;
 use Workflow\V2\ActivityEffectOutcomes;
 use Workflow\V2\ActivityEffectReceipt;
 use Workflow\V2\ActivityEffectResult;
+use Workflow\V2\Attributes\Signal;
+use function Workflow\V2\await;
+use function Workflow\V2\continueAsNew;
 use Workflow\V2\Contracts\ActivityEffectOutcomeAuthorizer;
 use Workflow\V2\Enums\ActivityAttemptStatus;
+use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\ActivityAttempt;
+use Workflow\V2\Models\ActivityExecution;
+use Workflow\V2\Models\WorkflowInstance;
+use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
+use function Workflow\V2\select;
 use Workflow\V2\Support\ActivityEffectWriter;
 use Workflow\V2\Support\ActivityOptions;
 use Workflow\V2\Support\ActivityTaskClaimer;
@@ -49,6 +59,7 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
     protected function tearDown(): void
     {
         TestEffectAdmissionRetryActivity::$duringHandler = null;
+        TestEffectAdmissionRaceActivity::$duringHandler = null;
         parent::tearDown();
     }
 
@@ -377,6 +388,126 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         self::assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
     }
 
+    /**
+     * @return iterable<string, array{bool, bool}>
+     */
+    public static function continuationRaces(): iterable
+    {
+        yield 'continuation holds the run first' => [true, true];
+        yield 'admission holds the run first' => [false, true];
+        yield 'continuation cancels the running activity' => [true, false];
+    }
+
+    #[DataProvider('continuationRaces')]
+    public function testAdmissionAndContinueAsNewShareOneLockOrder(bool $continuationFirst, bool $abandon): void
+    {
+        $database = DB::connection();
+        if (! in_array($database->getDriverName(), ['mysql', 'pgsql'], true)
+            || ($database->getDriverName() === 'mysql' && str_contains(
+                strtolower((string) $database->selectOne('SELECT VERSION() AS version')->version),
+                'mariadb',
+            ))) {
+            $this->markTestSkipped('MySQL performance_schema or PostgreSQL pg_locks is required.');
+        }
+        if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')
+            || ! function_exists('stream_socket_pair')) {
+            $this->markTestSkipped('Process control and local sockets are required.');
+        }
+
+        config()
+            ->set('workflows.v2.activity_effect_consumer', 'fixture-booking');
+        $workflow = WorkflowStub::make(TestEffectAdmissionRolloverWorkflow::class);
+        $workflow->start();
+        $runId = $workflow->runId();
+        $this->app->call([new RunWorkflowTask($this->readyTask($runId, TaskType::Workflow)->id), 'handle']);
+        $activityTask = $this->readyTask($runId, TaskType::Activity);
+        if ($abandon) {
+            // The closing run leaves this execution running, so continue-as-new
+            // contends with admission only for the run and instance rows.
+            $execution = ActivityExecution::query()->findOrFail($activityTask->payload['activity_execution_id']);
+            $execution->forceFill([
+                'activity_options' => [
+                    ...($execution->activity_options ?? []),
+                    'cancellation_policy' => 'abandon',
+                ],
+            ])->save();
+        }
+
+        $outcome = null;
+        $child = null;
+        $failure = null;
+        $transactions = 0;
+        TestEffectAdmissionRaceActivity::$duringHandler = function (
+            TestEffectAdmissionRaceActivity $activity
+        ) use ($workflow, $runId, $continuationFirst, &$outcome, &$child, &$failure, &$transactions): void {
+            try {
+                $capability = $activity->effectCapability();
+                self::assertInstanceOf(ActivityEffectCapability::class, $capability);
+                self::assertTrue($workflow->signal('rollover')->accepted());
+                $continuation = $this->readyTask($runId, TaskType::Workflow);
+                $counting = false;
+                DB::connection()->getEventDispatcher()?->listen(
+                    TransactionBeginning::class,
+                    static function () use (&$counting, &$transactions): void {
+                        if ($counting) {
+                            $transactions++;
+                        }
+                    },
+                );
+                [$outcome, $child] = $this->raceContinuation(
+                    $continuation->id,
+                    $continuationFirst,
+                    static function () use ($capability, &$counting): ActivityEffectResult {
+                        $counting = true;
+                        try {
+                            return $capability->admit('booking', ['race', 1]);
+                        } finally {
+                            $counting = false;
+                        }
+                    },
+                );
+            } catch (Throwable $error) {
+                $failure = $error;
+            }
+        };
+        $this->app->call([new RunActivityTask($activityTask->id), 'handle']);
+
+        // A lock cycle aborts one side: admission throws or the continuation reports it.
+        self::assertNull($failure, $failure === null ? '' : $failure::class . ': ' . $failure->getMessage());
+        self::assertInstanceOf(ActivityEffectResult::class, $outcome);
+        self::assertSame([
+            'continued' => true,
+        ], $child);
+        $run = WorkflowRun::query()->findOrFail($runId);
+        self::assertSame(RunStatus::Completed, $run->status);
+        self::assertSame('continued', $run->closed_reason);
+        $instance = WorkflowInstance::query()->findOrFail($run->workflow_instance_id);
+        self::assertNotSame($runId, $instance->current_run_id);
+        if ($abandon) {
+            // Admission and continue-as-new share run-before-instance, so
+            // neither side is a deadlock victim and admission never retries.
+            self::assertSame(1, $transactions);
+        } else {
+            // Close cancellation writes the execution after the run, against
+            // the canonical attempt-first prefix. Only the retried victim waits.
+            self::assertGreaterThanOrEqual(1, $transactions);
+            self::assertLessThanOrEqual(3, $transactions);
+        }
+        $receipts = DB::table(ActivityEffectWriter::TABLE)->where('workflow_run_id', $runId)->count();
+        if ($outcome->status === 'unavailable') {
+            // Admission waited for the committed replacement and refused it.
+            self::assertTrue($continuationFirst || ! $abandon);
+            self::assertNull($outcome->receipt);
+            self::assertSame(0, $receipts);
+        } else {
+            // The replacement waited for the committed original admission.
+            self::assertSame('granted', $outcome->status);
+            self::assertTrue(! $continuationFirst || ! $abandon);
+            self::assertSame($runId, $outcome->receipt?->runId);
+            self::assertSame(1, $receipts);
+        }
+    }
+
     public static function claimProcessLoss(): iterable
     {
         yield 'before root commit' => [false];
@@ -454,6 +585,165 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         return false;
     }
 
+    /**
+     * Run the workflow task in a second connection and hold one side at its
+     * run lock until the other side is observed waiting for that lock.
+     *
+     * @param Closure(): ActivityEffectResult $admit
+     * @return array{ActivityEffectResult, array<string, mixed>}
+     */
+    private function raceContinuation(string $taskId, bool $continuationFirst, Closure $admit): array
+    {
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        self::assertIsArray($sockets);
+        DB::purge();
+        $pid = pcntl_fork();
+        self::assertNotSame(-1, $pid, 'Could not start the continuation worker.');
+        if ($pid === 0) {
+            fclose($sockets[0]);
+            stream_set_timeout($sockets[1], 20);
+            $ok = false;
+            try {
+                DB::reconnect();
+                $this->send($sockets[1], [
+                    'connection_id' => $this->connectionId(),
+                ]);
+                $peer = $this->receive($sockets[1])['connection_id'];
+                $paused = false;
+                DB::listen(function (QueryExecuted $query) use (&$paused, $sockets, $continuationFirst, $peer): void {
+                    if ($paused || ! $continuationFirst || ! $this->locksRun($query)) {
+                        return;
+                    }
+                    $paused = true;
+                    $this->send($sockets[1], [
+                        'holding' => true,
+                    ]);
+                    $this->awaitLockWait($peer);
+                });
+                if (! $continuationFirst && $this->receive($sockets[1]) !== [
+                    'go' => true,
+                ]) {
+                    throw new RuntimeException('The continuation was not released.');
+                }
+                $this->app->call([new RunWorkflowTask($taskId), 'handle']);
+                $this->send($sockets[1], [
+                    'continued' => true,
+                ]);
+                $ok = true;
+            } catch (Throwable $error) {
+                $this->send($sockets[1], [
+                    'error' => $error::class . ': ' . $error->getMessage(),
+                ]);
+            } finally {
+                DB::disconnect();
+                fclose($sockets[1]);
+            }
+            exit($ok ? 0 : 1);
+        }
+
+        fclose($sockets[1]);
+        stream_set_timeout($sockets[0], 20);
+        $reaped = false;
+        try {
+            DB::reconnect();
+            $peer = $this->receive($sockets[0])['connection_id'];
+            $this->send($sockets[0], [
+                'connection_id' => $this->connectionId(),
+            ]);
+            if ($continuationFirst) {
+                self::assertSame([
+                    'holding' => true,
+                ], $this->receive($sockets[0]));
+                $outcome = $admit();
+            } else {
+                $paused = false;
+                DB::listen(function (QueryExecuted $query) use (&$paused, $sockets, $peer): void {
+                    if ($paused || ! $this->locksRun($query)) {
+                        return;
+                    }
+                    $paused = true;
+                    $this->send($sockets[0], [
+                        'go' => true,
+                    ]);
+                    $this->awaitLockWait($peer);
+                });
+                $outcome = $admit();
+                self::assertTrue($paused, 'Admission did not lock the run.');
+            }
+            $child = $this->receive($sockets[0]);
+            pcntl_waitpid($pid, $status);
+            $reaped = true;
+            self::assertArrayNotHasKey('error', $child, (string) ($child['error'] ?? ''));
+            self::assertTrue(pcntl_wifexited($status));
+            self::assertSame(0, pcntl_wexitstatus($status));
+
+            return [$outcome, $child];
+        } finally {
+            if (! $reaped) {
+                posix_kill($pid, SIGKILL);
+                pcntl_waitpid($pid, $status);
+            }
+            fclose($sockets[0]);
+        }
+    }
+
+    private function locksRun(QueryExecuted $query): bool
+    {
+        $sql = strtolower($query->sql);
+
+        return $query->connection->transactionLevel() > 0 && str_contains($sql, 'workflow_runs')
+            && str_contains($sql, 'for update');
+    }
+
+    private function connectionId(): int
+    {
+        return (int) DB::selectOne(DB::connection()->getDriverName() === 'mysql'
+            ? 'SELECT CONNECTION_ID() AS id' : 'SELECT pg_backend_pid() AS id')->id;
+    }
+
+    private function awaitLockWait(int $connectionId): void
+    {
+        $query = DB::connection()->getDriverName() === 'mysql'
+            ? 'SELECT COUNT(*) AS waiting FROM performance_schema.data_lock_waits w JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID WHERE t.PROCESSLIST_ID = ?'
+            : 'SELECT COUNT(*) AS waiting FROM pg_locks WHERE pid = ? AND NOT granted';
+        $until = microtime(true) + 10;
+        do {
+            if ((int) DB::selectOne($query, [$connectionId])->waiting > 0) {
+                return;
+            }
+            usleep(10_000);
+        } while (microtime(true) < $until);
+
+        throw new RuntimeException('The peer did not wait for the held run lock.');
+    }
+
+    /**
+     * @param resource $socket
+     * @param array<string, mixed> $message
+     */
+    private function send($socket, array $message): void
+    {
+        fwrite($socket, json_encode($message, JSON_THROW_ON_ERROR) . PHP_EOL);
+    }
+
+    /**
+     * @param resource $socket
+     * @return array<string, mixed>
+     */
+    private function receive($socket): array
+    {
+        $line = fgets($socket);
+        if (! is_string($line)) {
+            throw new RuntimeException('The race peer did not respond.');
+        }
+        $message = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($message)) {
+            throw new RuntimeException('The race peer sent an invalid message.');
+        }
+
+        return $message;
+    }
+
     private function scheduleActivity(): WorkflowTask
     {
         $workflow = WorkflowStub::make(TestEffectAdmissionRetryWorkflow::class);
@@ -496,6 +786,41 @@ final class TestEffectAdmissionRetryActivity extends Activity
 
         if ($this->attemptCount() === 1) {
             throw new RuntimeException('Retry the contract fixture.');
+        }
+
+        return 'completed';
+    }
+}
+
+#[Signal('rollover')]
+final class TestEffectAdmissionRolloverWorkflow extends Workflow
+{
+    public function handle(int $round = 0): mixed
+    {
+        if ($round > 0) {
+            return 'continued';
+        }
+
+        select([
+            'work' => static fn () => activity(TestEffectAdmissionRaceActivity::class),
+            'rollover' => static fn () => await('rollover'),
+        ]);
+
+        return continueAsNew($round + 1);
+    }
+}
+
+final class TestEffectAdmissionRaceActivity extends Activity
+{
+    /**
+     * @var (Closure(self): void)|null
+     */
+    public static ?Closure $duringHandler = null;
+
+    public function handle(): string
+    {
+        if (self::$duringHandler !== null) {
+            (self::$duringHandler)($this);
         }
 
         return 'completed';
