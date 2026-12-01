@@ -32,6 +32,11 @@ final class WorkflowParallelDispatch
     public ?CarbonInterface $successTime = null;
 
     /**
+     * @var array<int, CarbonInterface|null>
+     */
+    public array $childCompletionTimes = [];
+
+    /**
      * Durable input order for the group's unresolved condition members.
      */
     public ?ConditionWaitInputOrder $conditionInputOrder = null;
