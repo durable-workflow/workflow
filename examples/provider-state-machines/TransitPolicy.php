@@ -15,6 +15,11 @@ final readonly class TransitPolicy
     public const REFUND = 'refund';
 
     /**
+     * Non-collection leaves refund timing and delivery costs for an explicit business decision.
+     */
+    public const POLICY_PENDING = 'policy-pending';
+
+    /**
      * Dispatch an available replacement; a definitively unavailable replacement refunds instead.
      */
     public const REPLACE = 'replace';

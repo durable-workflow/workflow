@@ -22,6 +22,10 @@ final readonly class UnitReturnTerms
      */
     public const RECOVER = 'recover-damaged-units';
 
+    public const RECOVER_UNCOLLECTED = 'recover-uncollected-units';
+
+    public const RETURNS = [self::REQUEST, self::RECOVER, self::RECOVER_UNCOLLECTED];
+
     /**
      * Release of an unused replacement reservation; it targets that original reservation.
      */
@@ -101,25 +105,32 @@ final readonly class UnitReturnTerms
     }
 
     /**
-     * The carrier returns a parcel confirmed damaged before handover; same owner, distinct recovery identity.
+     * The carrier returns goods from a confirmed incident under the original booking.
      */
-    public static function recovery(Request $booking, string $recoveryKey, array $units): Request
-    {
+    public static function recovery(
+        Request $booking,
+        string $recoveryKey,
+        array $units,
+        string $action = self::RECOVER
+    ): Request {
+        if (! in_array($action, [self::RECOVER, self::RECOVER_UNCOLLECTED], true)) {
+            throw new InvalidArgumentException('The carrier recovery action is unavailable.');
+        }
         $request = self::request($booking, $recoveryKey, $units);
         return new Request(
             self::identity($booking, 'recover-units', $recoveryKey),
-            self::RECOVER,
+            $action,
             $request->terms,
             $booking->identity
         );
     }
 
     /**
-     * Restocking names only accepted saleable units of that same return or damaged-parcel recovery.
+     * Restocking names only accepted saleable units of the same return or recovery.
      */
     public static function restock(Request $return, array $units): Request
     {
-        if (! in_array($return->action, [self::REQUEST, self::RECOVER], true)) {
+        if (! in_array($return->action, self::RETURNS, true)) {
             throw new InvalidArgumentException('Unit restocking must name its original unit return.');
         }
         $original = self::fromArray($return->terms);
@@ -130,7 +141,7 @@ final readonly class UnitReturnTerms
         return new Request(
             self::identity(
                 $return,
-                $return->action === self::RECOVER ? 'restock-recovered-units' : 'restock-units',
+                $return->action === self::REQUEST ? 'restock-units' : 'restock-recovered-units',
                 $original->returnKey
             ),
             self::RESTOCK,

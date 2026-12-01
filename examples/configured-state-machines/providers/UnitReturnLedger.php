@@ -22,11 +22,7 @@ final readonly class UnitReturnLedger
 
     public static function handles(Request $request): bool
     {
-        return in_array(
-            $request->action,
-            [UnitReturnTerms::REQUEST, UnitReturnTerms::RESTOCK, UnitReturnTerms::RECOVER],
-            true
-        );
+        return in_array($request->action, [...UnitReturnTerms::RETURNS, UnitReturnTerms::RESTOCK], true);
     }
 
     public function install(): void
@@ -49,9 +45,12 @@ final readonly class UnitReturnLedger
         if ($request->action !== UnitReturnTerms::RESTOCK) {
             $events = $this->shipments->events($booking);
             // A request is permission to send goods back; it is not receipt, acceptance or settlement.
-            // Carrier recovery of a parcel damaged before handover is never a delivered-goods return.
-            $stage = $request->action === UnitReturnTerms::REQUEST ? isset($events['delivered'])
-                : isset($events['damaged']) && ! isset($events['delivered']);
+            $stage = match ($request->action) {
+                UnitReturnTerms::REQUEST => isset($events['delivered']),
+                UnitReturnTerms::RECOVER => isset($events['damaged']) && ! isset($events['delivered']),
+                UnitReturnTerms::RECOVER_UNCOLLECTED => isset($events['non-collection']) && ! isset($events['delivered']),
+                default => false,
+            };
             $permitted = $this->shipments->confirmed($booking) && $stage && ! isset($events['lost'])
                 && ! $this->admitted($descriptor->return) && ! $this->overlaps($booking, $request, $terms->units);
             if ($permitted) {
@@ -110,7 +109,7 @@ final readonly class UnitReturnLedger
         array $saleable
     ): array {
         PortableDescriptor::identifier($eventId, 'original unit return event');
-        if (! in_array($return->action, [UnitReturnTerms::REQUEST, UnitReturnTerms::RECOVER], true)
+        if (! in_array($return->action, UnitReturnTerms::RETURNS, true)
             || ! $this->shipments->confirmed($return)) {
             throw new LogicException('Warehouse receipt needs its confirmed original unit return.');
         }
@@ -180,21 +179,23 @@ final readonly class UnitReturnLedger
         if ($request->action === UnitReturnTerms::RESTOCK) {
             $return = $this->shipments->originalTarget($request);
             $terms = UnitReturnTerms::fromArray($request->terms);
-            if (! in_array($return->action, [UnitReturnTerms::REQUEST, UnitReturnTerms::RECOVER], true)
+            if (! in_array($return->action, UnitReturnTerms::RETURNS, true)
                 || UnitReturnTerms::restock($return, $terms->units)->fingerprint() !== $request->fingerprint()) {
                 throw new LogicException('Unit restocking must name its original unit return.');
             }
         }
-        if (! in_array($return->action, [UnitReturnTerms::REQUEST, UnitReturnTerms::RECOVER], true)) {
+        if (! in_array($return->action, UnitReturnTerms::RETURNS, true)) {
             throw new LogicException('The unit return operation is unavailable.');
         }
         $booking = $this->shipments->originalTarget($return);
         $terms = UnitReturnTerms::fromArray($return->terms);
-        $factory = $return->action === UnitReturnTerms::REQUEST ? UnitReturnTerms::request(...)
-            : UnitReturnTerms::recovery(...);
-        if ($booking->action !== 'ship-book'
-            || $factory($booking, $terms->returnKey, $terms->units)
-                ->fingerprint() !== $return->fingerprint()) {
+        if ($booking->action !== 'ship-book') {
+            throw new LogicException('A unit return must name its original booking, owner and terms.');
+        }
+        $expected = $return->action === UnitReturnTerms::REQUEST
+            ? UnitReturnTerms::request($booking, $terms->returnKey, $terms->units)
+            : UnitReturnTerms::recovery($booking, $terms->returnKey, $terms->units, $return->action);
+        if ($expected->fingerprint() !== $return->fingerprint()) {
             throw new LogicException('A unit return must name its original booking, owner and terms.');
         }
         $root = $this->shipments->root($booking);
