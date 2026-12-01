@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.46.3 - 2026-12-01
+
+- The portable replay clock advances after a completed ordinary child-workflow
+  group in embedded V2 and worker-protocol replay. On a canonical millisecond
+  tie, it returns the first authored child's full recorded timestamp.
+  (durable-workflow/.github#215)
+
 ## 2.46.2 - 2026-12-01
 
 - Laravel migration previews (`artisan migrate --pretend`) on MySQL, MariaDB,
