@@ -280,13 +280,11 @@ final class CurrentRunResolver
             ->orderBy('workflow_run_id')
             ->get(['workflow_run_id', 'payload'])
             ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
-                $continuedFromRunId = self::continuedFromRunId($event);
-
-                if ($continuedFromRunId === null || ! isset($runIdLookup[$continuedFromRunId])) {
-                    return;
+                foreach (self::predecessorRunIds($event) as $predecessorId) {
+                    if (isset($runIdLookup[$predecessorId])) {
+                        $claims[$predecessorId][] = $event->workflow_run_id;
+                    }
                 }
-
-                $claims[$continuedFromRunId][] = $event->workflow_run_id;
             });
 
         // Engine paths give a run at most one successor. When inconsistent
@@ -351,13 +349,30 @@ final class CurrentRunResolver
         return $runs;
     }
 
-    private static function continuedFromRunId(WorkflowHistoryEvent $event): ?string
+    /**
+     * The runs a WorkflowStarted event succeeds: its continue-as-new or
+     * redrive predecessor, and the failed run a child retry replaces. A
+     * retry names its predecessor only through retry_of_child_workflow_run_id,
+     * so without it a child that continued as new before failing resolves
+     * to the failed run instead of its live retry.
+     *
+     * @return list<string>
+     */
+    private static function predecessorRunIds(WorkflowHistoryEvent $event): array
     {
-        return is_array($event->payload)
-            && is_string($event->payload['continued_from_run_id'] ?? null)
-            && $event->payload['continued_from_run_id'] !== ''
-                ? $event->payload['continued_from_run_id']
-                : null;
+        if (! is_array($event->payload)) {
+            return [];
+        }
+
+        $predecessorIds = [];
+        foreach (['continued_from_run_id', 'retry_of_child_workflow_run_id'] as $field) {
+            $runId = $event->payload[$field] ?? null;
+            if (is_string($runId) && $runId !== '' && ! in_array($runId, $predecessorIds, true)) {
+                $predecessorIds[] = $runId;
+            }
+        }
+
+        return $predecessorIds;
     }
 
     /**
