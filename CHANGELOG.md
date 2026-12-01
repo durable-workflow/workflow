@@ -33,9 +33,11 @@ Apply the package migration before you enable it.
   The application's authenticated consumer can look up and acknowledge
   outcomes through `ActivityEffectOutcomes`. (#935, #1345)
 - Embedded V2 history import refuses with `target.live_current_run` an import
-  that would replace or outrank a live run of the same instance. It refuses with
+  that would replace a live run of the same instance as its current run, by
+  pointer, run number or continue-as-new lineage. It refuses with
   `target.current_run_changed` if the current run changes while the import locks
-  the instance. Current-run pointer repair no longer moves away from a live run.
+  the instance, and with `target.current_run_missing` if the instance's pointer
+  names no run. Current-run pointer repair no longer moves away from a live run.
   (#1355, #1356)
 
 ## 2.46.5 - 2026-12-01
