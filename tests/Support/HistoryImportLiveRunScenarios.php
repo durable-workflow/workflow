@@ -159,6 +159,43 @@ trait HistoryImportLiveRunScenarios
         $this->assertSame($live->id, CurrentRunResolver::forInstance($instance->fresh())?->id);
     }
 
+    public function testImportRefusesASecondWorkflowStartedThatNamesAPredecessorWithASuccessor(): void
+    {
+        // Run resolution counts every WorkflowStarted event, so a predecessor
+        // named only by the bundle's second one still gains a successor.
+        $predecessorId = (string) Str::ulid();
+        $bundle = $this->liveRunSourceBundle(
+            runNumber: 2,
+            status: RunStatus::Completed,
+            successor: true,
+            laterStartedFromRunId: $predecessorId,
+        );
+        $started = array_values(array_filter(
+            $bundle['history_events'],
+            static fn (array $event): bool => $event['type'] === HistoryEventType::WorkflowStarted->value,
+        ));
+        $this->assertCount(2, $started);
+        $this->assertArrayNotHasKey('continued_from_run_id', $started[0]['payload']);
+        $live = $this->liveRunTarget($bundle, runNumber: 3, status: RunStatus::Running);
+        $this->assertInstanceOf(WorkflowRun::class, $live);
+        $instance = WorkflowInstance::query()->findOrFail($live->workflow_instance_id);
+        $this->liveRunRow($instance, 1, RunStatus::Completed, $predecessorId);
+        $this->recordStarted($live, $predecessorId);
+        $before = $this->liveRunStateSnapshot();
+
+        foreach ([true, false] as $dryRun) {
+            $report = $this->importLiveRunBundle($bundle, $dryRun);
+
+            $this->assertSame('rejected', $report['status'], json_encode($report, JSON_THROW_ON_ERROR));
+            $this->assertSame(
+                ['target.predecessor_has_successor'],
+                array_column($report['eligibility']['errors'], 'rule'),
+            );
+            $this->assertStringContainsString($predecessorId, $report['eligibility']['errors'][0]['message']);
+            $this->assertSame($before, $this->liveRunStateSnapshot());
+        }
+    }
+
     public function testLineageResolutionChoosesOneSuccessorDeterministically(): void
     {
         config()
@@ -307,6 +344,7 @@ trait HistoryImportLiveRunScenarios
         RunStatus $status,
         bool $successor = false,
         ?string $continuedFromRunId = null,
+        ?string $laterStartedFromRunId = null,
     ): array {
         config()
             ->set('workflows.v2.all_namespaces', true);
@@ -327,6 +365,9 @@ trait HistoryImportLiveRunScenarios
                 'continued_from_run_id' => $continuedFromRunId,
             ]),
         ]);
+        if ($laterStartedFromRunId !== null) {
+            $this->recordStarted($run, $laterStartedFromRunId);
+        }
         if ($status->isTerminal()) {
             WorkflowHistoryEvent::record($run, HistoryEventType::WorkflowCompleted, [
                 'output' => null,

@@ -564,44 +564,62 @@ final class EmbeddedV2HistoryImport
         array $bundle,
         mixed $importedRunId,
     ): ?EmbeddedV2ImportTargetRefusal {
-        $predecessorId = null;
-        foreach (self::listValue($bundle['history_events'] ?? null) as $event) {
-            if (is_array($event) && ($event['type'] ?? null) === HistoryEventType::WorkflowStarted->value) {
-                $predecessorId = self::stringValue(
-                    self::arrayValue($event['payload'] ?? null)['continued_from_run_id'] ?? null
-                );
-                break;
-            }
-        }
-
+        $predecessorIds = self::continuedFromRunIds($bundle);
         $siblingIds = array_keys(array_filter(
             $runs,
             static fn (WorkflowRun $run): bool => $run->id !== $importedRunId && $run->namespace === $namespace,
         ));
-        if ($predecessorId === null || $siblingIds === []) {
+        if ($predecessorIds === [] || $siblingIds === []) {
             return null;
         }
 
-        /** @var WorkflowHistoryEvent|null $successor */
         // Read lineage through the configured model, as run resolution does.
+        /** @var WorkflowHistoryEvent|null $successor */
         $successor = ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
             ->whereIn('workflow_run_id', $siblingIds)
             ->where('event_type', HistoryEventType::WorkflowStarted->value)
             ->orderBy('workflow_run_id')
-            ->get(['workflow_run_id', 'payload'])
+            ->orderBy('sequence')
+            ->get(['workflow_run_id', 'sequence', 'payload'])
             ->first(static fn (WorkflowHistoryEvent $event): bool => is_array($event->payload)
-                && ($event->payload['continued_from_run_id'] ?? null) === $predecessorId);
+                && in_array($event->payload['continued_from_run_id'] ?? null, $predecessorIds, true));
 
         return $successor instanceof WorkflowHistoryEvent
             ? new EmbeddedV2ImportTargetRefusal(
                 'target.predecessor_has_successor',
                 sprintf(
                     'Workflow run [%s] already has successor run [%s] in this instance. A run cannot have two successors.',
-                    $predecessorId,
+                    $successor->payload['continued_from_run_id'],
                     $successor->workflow_run_id,
                 ),
             )
             : null;
+    }
+
+    /**
+     * Every predecessor the bundle's WorkflowStarted events name. Run
+     * resolution counts each WorkflowStarted event, and eligibility accepts a
+     * bundle with more than one, so the import judges all of them (#1359).
+     *
+     * @param array<string, mixed> $bundle
+     * @return list<string>
+     */
+    private static function continuedFromRunIds(array $bundle): array
+    {
+        $predecessorIds = [];
+        foreach (self::listValue($bundle['history_events'] ?? null) as $event) {
+            if (! is_array($event) || ($event['type'] ?? null) !== HistoryEventType::WorkflowStarted->value) {
+                continue;
+            }
+            $predecessorId = self::stringValue(
+                self::arrayValue($event['payload'] ?? null)['continued_from_run_id'] ?? null
+            );
+            if ($predecessorId !== null && ! in_array($predecessorId, $predecessorIds, true)) {
+                $predecessorIds[] = $predecessorId;
+            }
+        }
+
+        return $predecessorIds;
     }
 
     /**
