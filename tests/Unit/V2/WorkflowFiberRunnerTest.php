@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Fixtures\V2\TestMixedGroupReplayClockWorkflow;
+use Tests\Fixtures\V2\TestSelectionReplayClockWorkflow;
 use Throwable;
 use Workflow\Exceptions\VersionNotSupportedException;
 use Workflow\Serializers\CodecDecodeException;
@@ -304,6 +305,64 @@ final class WorkflowFiberRunnerTest extends TestCase
 
             $this->fail(sprintf('Runner accepted invalid recorded selection key [%s].', (string) $key));
         }
+    }
+
+    #[DataProvider('selectionClockCases')]
+    public function testRunnerReadsOnlyTheValidatedSelectionDecisionTime(string $variant, ?string $time): void
+    {
+        $fixture = json_decode(
+            (string) file_get_contents(
+                __DIR__ . '/../../Fixtures/V2/ReplayRegression/selection-decision-replay-clock.json'
+            ),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        $history = $fixture['history'];
+        switch ($variant) {
+            case 'invalid timestamp':
+                $history[3]['timestamp'] = 'invalid';
+
+                break;
+            case 'premature decision':
+                [$history[2], $history[3]] = [$history[3], $history[2]];
+
+                break;
+            case 'duplicate decision':
+                $history[] = $history[3];
+
+                break;
+            case 'copied decision':
+                $history[3]['payload']['reused_from_run_id'] = 'prior-run';
+
+                break;
+        }
+
+        $completed = WorkflowFiberRunner::forClass(
+            TestSelectionReplayClockWorkflow::class,
+            'workflow-1',
+            'run-1',
+            [],
+            'avro',
+            $history,
+        )->step();
+
+        $this->assertTrue($completed->completed);
+        $this->assertSame([
+            ...$fixture['expected']['result'],
+            'portable' => $time,
+        ], $completed->result);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function selectionClockCases(): iterable
+    {
+        yield 'later loser' => ['later loser', '2026-11-01T00:00:04.123456Z'];
+        yield 'invalid timestamp' => ['invalid timestamp', null];
+        yield 'premature decision' => ['premature decision', null];
+        yield 'duplicate decision' => ['duplicate decision', null];
+        yield 'copied decision' => ['copied decision', null];
     }
 
     #[DataProvider('ordinaryAllClockCases')]

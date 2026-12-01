@@ -44,6 +44,32 @@ final class ReplayClockV1Test extends TestCase
         $this->assertNull(ReplayClockV1::recordedTime('2026-02-30T00:00:00Z'));
     }
 
+    public function testRedriveSelectionClockRequiresAProvedFreshBoundary(): void
+    {
+        $fixture = json_decode((string) file_get_contents(
+            dirname(__DIR__, 2) . '/Fixtures/V2/ReplayRegression/selection-decision-replay-clock.json'
+        ), true, flags: JSON_THROW_ON_ERROR);
+        $history = $fixture['history'];
+        $winner = $history[3]['payload'];
+        array_unshift($history, [
+            'event_type' => 'WorkflowStarted',
+            'payload' => [
+                'recovery_kind' => 'redrive',
+                'replayed_started_at' => '2026-11-01T00:00:00.000000Z',
+                'resume_step_sequence' => 1,
+            ],
+        ]);
+
+        $this->assertSame(
+            '2026-11-01T00:00:04.123456Z',
+            ReplayClockV1::selectionDecisionTime($history, $winner)?->utc()->format('Y-m-d\\TH:i:s.u\\Z'),
+        );
+        $history[0]['payload']['resume_step_sequence'] = 3;
+        $this->assertNull(ReplayClockV1::selectionDecisionTime($history, $winner));
+        unset($history[0]['payload']['resume_step_sequence']);
+        $this->assertNull(ReplayClockV1::selectionDecisionTime($history, $winner));
+    }
+
     /**
      * @param array<string, mixed> $fixture
      */
