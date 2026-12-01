@@ -28,6 +28,11 @@ final class WorkflowFiberContext
     private static array $workflowTime = [];
 
     /**
+     * @var WeakMap<Fiber, CarbonInterface>|null
+     */
+    private static ?WeakMap $replayClocksV1 = null;
+
+    /**
      * @var array<int, CarbonInterface>
      */
     private static array $cancellationTime = [];
@@ -103,6 +108,7 @@ final class WorkflowFiberContext
 
         unset(self::$activeFibers[spl_object_id($fiber)]);
         unset(self::$workflowTime[spl_object_id($fiber)]);
+        unset(self::$replayClocksV1[$fiber]);
         unset(self::$cancellationTime[spl_object_id($fiber)]);
         unset(self::$cancellationTimeAvailable[spl_object_id($fiber)]);
         unset(self::$cancellationShields[spl_object_id($fiber)]);
@@ -250,6 +256,31 @@ final class WorkflowFiberContext
         }
 
         return now();
+    }
+
+    /**
+     * @internal The current consumed boundary may have no portable replay-clock evidence.
+     */
+    public static function replayClockV1(): ?CarbonInterface
+    {
+        $fiber = Fiber::getCurrent();
+
+        return $fiber instanceof Fiber && self::active()
+            ? (self::$replayClocksV1[$fiber] ?? null)?->copy()
+            : null;
+    }
+
+    /**
+     * @internal Set only from a qualified consumed boundary before resuming the fiber.
+     */
+    public static function setReplayClockV1(Fiber $fiber, ?CarbonInterface $time): void
+    {
+        if ($time === null) {
+            unset(self::$replayClocksV1[$fiber]);
+        } else {
+            $clocks = self::$replayClocksV1 ??= new WeakMap();
+            $clocks[$fiber] = $time->copy();
+        }
     }
 
     public static function getRecordedTime(): CarbonInterface

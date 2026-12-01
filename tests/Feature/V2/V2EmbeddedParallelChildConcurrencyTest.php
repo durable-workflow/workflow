@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestFanOutPayloadChildWorkflow;
 use Tests\Fixtures\V2\TestParallelChildWorkflow;
 use Tests\Fixtures\V2\TestParallelGreetingChildrenWorkflow;
+use Tests\Fixtures\V2\TestWatchdogNoopChildWorkflow;
 use Tests\TestCase;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
@@ -28,11 +30,39 @@ use Workflow\V2\Support\RunSummaryProjector;
 use Workflow\V2\Support\RunTimelineProjector;
 use Workflow\V2\Support\RunWaitProjector;
 use Workflow\V2\Support\TaskRepairCandidates;
+use Workflow\V2\Support\WorkflowFiberContext;
 use Workflow\V2\TaskWatchdog;
+use Workflow\V2\Workflow;
 use Workflow\V2\WorkflowStub;
 
 final class V2EmbeddedParallelChildConcurrencyTest extends TestCase
 {
+    public function testSuccessfulGroupRetainsThePortableAndLegacyClocks(): void
+    {
+        self::stopWorkers();
+        Queue::fake();
+        $this->travelTo(CarbonImmutable::parse('2026-11-01T00:00:00.000000Z'));
+        $workflow = WorkflowStub::make(EmbeddedChildGroupClockWorkflow::class, 'child-group-clock');
+        $workflow->start();
+        $parentId = $workflow->runId();
+        $this->runWorkflowTask($parentId);
+        $children = WorkflowLink::query()->where('parent_workflow_run_id', $parentId)
+            ->orderBy('sequence')
+            ->pluck('child_workflow_run_id')
+            ->all();
+
+        $this->assertCount(2, $children);
+        $this->travelTo(CarbonImmutable::parse('2026-11-01T00:00:06.123400Z'));
+        $this->runWorkflowTask($children[1]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-01T00:00:06.123100Z'));
+        $this->runWorkflowTask($children[0]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-01T00:00:07.000000Z'));
+        $this->runWorkflowTask($parentId);
+        $workflow->refresh();
+
+        $this->assertSame([['child:first', 'child:second'], '123100', '123100'], $workflow->output());
+    }
+
     public function testParallelChildClosureProjectionsMatchFullProjectionAfterEveryMember(): void
     {
         self::stopWorkers();
@@ -358,5 +388,18 @@ final class V2EmbeddedParallelChildConcurrencyTest extends TestCase
         $task = $this->openTasks($runId)
             ->sole();
         $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+    }
+}
+
+final class EmbeddedChildGroupClockWorkflow extends Workflow
+{
+    public function handle(): array
+    {
+        $children = Workflow::all([
+            static fn () => Workflow::child(TestWatchdogNoopChildWorkflow::class, 'first'),
+            static fn () => Workflow::child(TestWatchdogNoopChildWorkflow::class, 'second'),
+        ]);
+
+        return [$children, Workflow::now()->format('u'), WorkflowFiberContext::replayClockV1()?->format('u')];
     }
 }

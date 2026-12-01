@@ -1,0 +1,372 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "grouped-child-canonical-replay-clock",
+  "protocol_version": "1.20",
+  "bindings": [
+    "php"
+  ],
+  "consumers": [
+    "workflow-fiber-runner"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestGroupedChildReplayClockWorkflow",
+    "arguments": [],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-11-01T00:00:00.123456Z",
+      "payload": {
+        "workflow_type": "conformance.replay-clock-grouped-child",
+        "workflow_instance_id": "conformance-replay-clock-grouped-child",
+        "workflow_run_id": "conformance-replay-clock-grouped-child-run",
+        "workflow_command_id": "conformance-replay-clock-grouped-child-start"
+      }
+    },
+    {
+      "sequence": 2,
+      "event_type": "ChildWorkflowScheduled",
+      "recorded_at": "2026-11-01T00:00:00.200000Z",
+      "payload": {
+        "sequence": 1,
+        "child_call_id": "conformance-child-call-1",
+        "child_workflow_instance_id": "conformance-child-1",
+        "child_workflow_run_id": "conformance-child-run-1",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 3,
+      "event_type": "ChildRunStarted",
+      "recorded_at": "2026-11-01T00:00:00.210000Z",
+      "payload": {
+        "sequence": 1,
+        "child_call_id": "conformance-child-call-1",
+        "child_workflow_instance_id": "conformance-child-1",
+        "child_workflow_run_id": "conformance-child-run-1",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 4,
+      "event_type": "ChildWorkflowScheduled",
+      "recorded_at": "2026-11-01T00:00:00.200000Z",
+      "payload": {
+        "sequence": 2,
+        "child_call_id": "conformance-child-call-2",
+        "child_workflow_instance_id": "conformance-child-2",
+        "child_workflow_run_id": "conformance-child-run-2",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 5,
+      "event_type": "ChildRunStarted",
+      "recorded_at": "2026-11-01T00:00:00.220000Z",
+      "payload": {
+        "sequence": 2,
+        "child_call_id": "conformance-child-call-2",
+        "child_workflow_instance_id": "conformance-child-2",
+        "child_workflow_run_id": "conformance-child-run-2",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 6,
+      "event_type": "ChildRunCompleted",
+      "recorded_at": "2026-11-01T00:00:04.250000Z",
+      "payload": {
+        "sequence": 2,
+        "child_call_id": "conformance-child-call-2",
+        "child_workflow_instance_id": "conformance-child-2",
+        "child_workflow_run_id": "conformance-child-run-2",
+        "child_workflow_type": "conformance.child",
+        "result": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMQ==",
+        "output": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMQ==",
+        "payload_codec": "avro",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 7,
+      "event_type": "ChildRunCompleted",
+      "recorded_at": "2026-11-01T00:00:02.100000Z",
+      "payload": {
+        "sequence": 1,
+        "child_call_id": "conformance-child-call-1",
+        "child_workflow_instance_id": "conformance-child-1",
+        "child_workflow_run_id": "conformance-child-run-1",
+        "child_workflow_type": "conformance.child",
+        "result": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMA==",
+        "output": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMA==",
+        "payload_codec": "avro",
+        "parallel_group_id": "parallel-children:1:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 1,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:1:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 1,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 8,
+      "event_type": "ChildWorkflowScheduled",
+      "recorded_at": "2026-11-01T00:00:04.300000Z",
+      "payload": {
+        "sequence": 3,
+        "child_call_id": "conformance-child-call-3",
+        "child_workflow_instance_id": "conformance-child-3",
+        "child_workflow_run_id": "conformance-child-run-3",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 9,
+      "event_type": "ChildRunStarted",
+      "recorded_at": "2026-11-01T00:00:04.310000Z",
+      "payload": {
+        "sequence": 3,
+        "child_call_id": "conformance-child-call-3",
+        "child_workflow_instance_id": "conformance-child-3",
+        "child_workflow_run_id": "conformance-child-run-3",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 10,
+      "event_type": "ChildWorkflowScheduled",
+      "recorded_at": "2026-11-01T00:00:04.300000Z",
+      "payload": {
+        "sequence": 4,
+        "child_call_id": "conformance-child-call-4",
+        "child_workflow_instance_id": "conformance-child-4",
+        "child_workflow_run_id": "conformance-child-run-4",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 11,
+      "event_type": "ChildRunStarted",
+      "recorded_at": "2026-11-01T00:00:04.320000Z",
+      "payload": {
+        "sequence": 4,
+        "child_call_id": "conformance-child-call-4",
+        "child_workflow_instance_id": "conformance-child-4",
+        "child_workflow_run_id": "conformance-child-run-4",
+        "child_workflow_type": "conformance.child",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 12,
+      "event_type": "ChildRunCompleted",
+      "recorded_at": "2026-11-01T00:00:06.123400Z",
+      "payload": {
+        "sequence": 4,
+        "child_call_id": "conformance-child-call-4",
+        "child_workflow_instance_id": "conformance-child-4",
+        "child_workflow_run_id": "conformance-child-run-4",
+        "child_workflow_type": "conformance.child",
+        "result": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMQ==",
+        "output": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMQ==",
+        "payload_codec": "avro",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 1,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 1
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 13,
+      "event_type": "ChildRunCompleted",
+      "recorded_at": "2026-11-01T00:00:06.123100Z",
+      "payload": {
+        "sequence": 3,
+        "child_call_id": "conformance-child-call-3",
+        "child_workflow_instance_id": "conformance-child-3",
+        "child_workflow_run_id": "conformance-child-run-3",
+        "child_workflow_type": "conformance.child",
+        "result": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMA==",
+        "output": "wwHioz3/VYAiNwoaY2hpbGQtdmFsdWUtMA==",
+        "payload_codec": "avro",
+        "parallel_group_id": "parallel-children:3:2",
+        "parallel_group_kind": "child",
+        "parallel_group_base_sequence": 3,
+        "parallel_group_size": 2,
+        "parallel_group_index": 0,
+        "parallel_group_path": [
+          {
+            "parallel_group_id": "parallel-children:3:2",
+            "parallel_group_kind": "child",
+            "parallel_group_base_sequence": 3,
+            "parallel_group_size": 2,
+            "parallel_group_index": 0
+          }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": [
+      {
+        "legacy": "2026-11-01T00:00:04.250000Z",
+        "portable": "2026-11-01T00:00:04.250000Z"
+      },
+      {
+        "legacy": "2026-11-01T00:00:06.123400Z",
+        "portable": "2026-11-01T00:00:06.123100Z"
+      }
+    ],
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  }
+}
