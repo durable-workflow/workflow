@@ -164,19 +164,32 @@ final class EmbeddedV2ImportEligibilityTest extends TestCase
         $bundle['workflow']['run_id'] = (string) Str::ulid();
         $bundle['workflow']['current_run_id'] = $bundle['workflow']['run_id'];
         $bundle = $this->reseal($bundle);
-        $before = $this->snapshot();
         $original = $bundle;
 
-        for ($delivery = 0; $delivery < 2; ++$delivery) {
-            $report = EmbeddedV2HistoryImport::import($bundle, [
-                'namespace' => 'import-tests',
-            ]);
-            $this->assertSame('rejected', $report['status']);
-            $this->assertContains('target.write_failed', array_column($report['eligibility']['errors'], 'rule'));
-            $this->assertSame(0, array_sum($report['rows']));
-            $this->assertFalse(WorkflowRun::query()->whereKey($bundle['workflow']['run_id'])->exists());
-            $this->assertSame($before, $this->snapshot());
-            $this->assertSame($original, $bundle);
+        // A live existing run is refused before the run-number constraint is
+        // reached (#1355); a closed one still reaches the constraint.
+        foreach ([
+            'target.live_current_run' => null,
+            'target.write_failed' => RunStatus::Completed,
+        ] as $rule => $status) {
+            if ($status instanceof RunStatus) {
+                WorkflowRun::query()->where('workflow_instance_id', $bundle['workflow']['instance_id'])->update([
+                    'status' => $status->value,
+                ]);
+            }
+            $before = $this->snapshot();
+
+            for ($delivery = 0; $delivery < 2; ++$delivery) {
+                $report = EmbeddedV2HistoryImport::import($bundle, [
+                    'namespace' => 'import-tests',
+                ]);
+                $this->assertSame('rejected', $report['status']);
+                $this->assertContains($rule, array_column($report['eligibility']['errors'], 'rule'));
+                $this->assertSame(0, array_sum($report['rows']));
+                $this->assertFalse(WorkflowRun::query()->whereKey($bundle['workflow']['run_id'])->exists());
+                $this->assertSame($before, $this->snapshot());
+                $this->assertSame($original, $bundle);
+            }
         }
     }
 
