@@ -1140,9 +1140,12 @@ final class Webhooks
         if ($waitId === null) {
             return null;
         }
-        if (! is_string($waitId) || $waitId === '') {
+        if (! is_string($waitId) || ! ConditionWaitResolutionClock::wellFormedWaitId($waitId)) {
             throw ValidationException::withMessages([
-                ConditionWaitResolutionClock::CLAIM_WAIT_FIELD => ['The condition wait ID must be a non-empty string.'],
+                ConditionWaitResolutionClock::CLAIM_WAIT_FIELD => [sprintf(
+                    'The condition wait ID must be a non-empty string of at most %d characters.',
+                    ConditionWaitResolutionClock::MAX_WAIT_ID_LENGTH,
+                )],
             ]);
         }
 

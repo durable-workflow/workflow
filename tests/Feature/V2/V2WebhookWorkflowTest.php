@@ -3286,9 +3286,11 @@ final class V2WebhookWorkflowTest extends TestCase
             'condition_wait_resolution_clock_wait_id' => $waitId,
         ]);
 
-        $complete(['not-a-wait-id'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors(['condition_wait_resolution_clock_wait_id']);
+        foreach ([['not-a-wait-id'], str_repeat('w', 192)] as $malformed) {
+            $complete($malformed)
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['condition_wait_resolution_clock_wait_id']);
+        }
 
         // A webhook claim never opts in to authoring, so the bridge refuses
         // the confirmation instead of completing the task without it.

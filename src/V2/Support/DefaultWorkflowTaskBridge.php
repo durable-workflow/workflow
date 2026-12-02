@@ -1404,6 +1404,17 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         ?string $requiredLeaseOwner = null,
         ?string $conditionWaitResolutionClockWaitId = null,
     ): array {
+        if ($conditionWaitResolutionClockWaitId !== null
+            && ! ConditionWaitResolutionClock::wellFormedWaitId($conditionWaitResolutionClockWaitId)) {
+            return [
+                'completed' => false,
+                'task_id' => $taskId,
+                'workflow_run_id' => null,
+                'run_status' => null,
+                'created_task_ids' => [],
+                'reason' => 'invalid_commands',
+            ];
+        }
         if (! WorkerProtocolVersion::isWellFormed($protocolVersion)) {
             return [
                 'completed' => false,
@@ -1940,6 +1951,11 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             || version_compare($protocolVersion, PortableLocalActivityPreparation::MINIMUM_PROTOCOL_VERSION, '<')) {
             return $refused($checkpointName . '_checkpoint_requires_protocol_1_20');
         }
+        // A bare confirmation belongs on a completion.
+        if ($conditionWaitResolutionClockWaitId !== null && ($commands === []
+            || ! ConditionWaitResolutionClock::wellFormedWaitId($conditionWaitResolutionClockWaitId))) {
+            return $refused('invalid_commands');
+        }
         if ($startSequence < 1 || $workflowTaskAttempt < 1 || $leaseOwner === ''
             || trim($checkpointId) === '' || strlen($checkpointId) > 255
             || preg_match('//u', $checkpointId) !== 1 || ! array_is_list($commands)
@@ -2222,6 +2238,12 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     'payload' => [
                         ...$payload,
                         $receiptKey => $receipt,
+                        ...($conditionWaitResolutionClockWaitId === null ? [] : [
+                            ConditionWaitResolutionClock::CONFIRMED_FIELD => ConditionWaitResolutionClock::claimConfirmation(
+                                $task,
+                                $conditionWaitResolutionClockWaitId,
+                            ),
+                        ]),
                     ],
                 ])->save();
 
@@ -3454,6 +3476,18 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         $taskPayload = is_array($task->payload) ? $task->payload : [];
         $signalResume = ($taskPayload['resume_source_kind'] ?? null) === 'workflow_signal';
 
+        // A retained checkpoint already settled this claim's confirmation.
+        // Omitting it later records nothing more. Repeating it is refused.
+        $claimConfirmed = ConditionWaitResolutionClock::confirmedByClaim($task);
+        if ($claimConfirmed !== []) {
+            if ($confirmedWaitId === null) {
+                return null;
+            }
+            if (in_array($confirmedWaitId, $claimConfirmed, true)) {
+                throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
+            }
+        }
+
         if (! $signalResume && $confirmedWaitId === null) {
             return null;
         }
@@ -3464,8 +3498,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             : $this->openConditionWait($run, $confirmedWaitId);
 
         if ($wait === null) {
-            // A retained checkpoint on this claim already recorded it.
-            if ($confirmedWaitId !== null && ! $this->confirmedByTask($run, $task, $confirmedWaitId)) {
+            if ($confirmedWaitId !== null) {
                 throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
             }
             return null;
@@ -3500,13 +3533,13 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         if ($marked && $confirmedWaitId === null) {
-            // Version markers pin the signal view the predicate read and never
-            // advance the run. The only terminal allowed here is fail_workflow.
+            // Version markers beside the same-occurrence reopen pin the signal
+            // view the predicate read. The only terminal allowed is fail_workflow.
             $advancing = array_filter(
                 $commands,
                 static fn (array $command): bool => $command['type'] !== 'record_version_marker',
             );
-            if ($closesSuccessfully || ($advancing !== [] && (! $reopened || count($advancing) !== 1))) {
+            if ($closesSuccessfully || ($commands !== [] && (! $reopened || count($advancing) !== 1))) {
                 throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_confirmation_required');
             }
             $this->markConditionWaitSignalConsumed($run, $task, $wait);
@@ -3664,17 +3697,6 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
      *     timer_id: string|null
      * }|null
      */
-    private function confirmedByTask(WorkflowRun $run, WorkflowTask $task, string $conditionWaitId): bool
-    {
-        return ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
-            ->where('workflow_run_id', $run->id)
-            ->where('workflow_task_id', $task->id)
-            ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)
-            ->get()
-            ->contains(static fn (WorkflowHistoryEvent $event): bool =>
-                ($event->payload['condition_wait_id'] ?? null) === $conditionWaitId);
-    }
-
     private function openConditionWait(WorkflowRun $run, string $conditionWaitId): ?array
     {
         foreach ($this->openConditionWaits($run) as $wait) {
