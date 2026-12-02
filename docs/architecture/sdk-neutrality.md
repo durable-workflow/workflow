@@ -18,38 +18,27 @@ disagree, the machine-readable authority wins and this guide is the bug.
 
 Durable ships three first-party SDKs: the framework-neutral PHP
 `durable-workflow/sdk` package, Python `durable_workflow` package, and Rust
-`durable-workflow` crate. The `durable-workflow/workflow` package remains the
-embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
-There is no plan to ship a broad official SDK portfolio in the v2 release,
-and there is no reserved release slot for a TypeScript, Go, Java, or .NET SDK.
+`durable-workflow` crate. The `durable-workflow/workflow` package owns embedded
+Laravel execution and replay. Go is an approved client and worker prototype
+with conformance pending. TypeScript, Java, and .NET remain demand-driven.
 
-That choice is intentional. The maintenance cost of a wide first-party
-SDK roster is high and the demand for SDKs in those ecosystems has not
-yet been demonstrated.
-
-What we do not want, however, is for the public contracts under those
-SDKs to quietly hard-code language-specific assumptions. If a
-future TypeScript or Go SDK becomes worth building, the work should be
-"write a new client against the published wire protocol", not
-"redesign the protocol so another language can speak it at all".
-
-This contract is the standing rule that protects that property.
+Public contracts must work across those languages through the published wire
+protocol. Keeping the SDK roster narrow lets maintainers qualify each SDK
+against the same replay and interoperability requirements.
 
 ## Scope
 
-- **Goal**: every public Durable contract is shaped so a future
-  TypeScript, Go, Java, or .NET SDK could be written without breaking
-  the wire protocol or the replay-fixture corpus.
+- **Goal**. Public Durable contracts support the Go prototype and future
+  TypeScript, Java, and .NET SDKs without a wire protocol redesign or a break
+  in replay fixtures.
 - **Non-goal**: shipping additional first-party SDKs. Breadth is
   demand-driven. New first-party SDKs are added only when adoption
   signal justifies the maintenance commitment.
 - **Present priority**: Python is the highest-value non-PHP SDK. It
   exists today and is treated as a parity-coverage priority surface.
-- **Future posture**: TypeScript, Go, Java, .NET, and other languages
-  are demand-driven. They have no reserved release slot, but every
-  public contract must be implementable in any of them using only the
-  language's standard HTTP and JSON tooling and the published spec
-  catalog.
+- **Future posture**. Go has an owned prototype. TypeScript, Java, .NET, and
+  other languages are demand-driven. The published spec catalog and standard
+  HTTP and JSON tooling must be enough to implement a client in each language.
 
 The machine-readable contract enumerates these as `posture` values on each
 language entry and on the `expansion_criteria` map.
@@ -116,10 +105,25 @@ the official-SDK roster:
   and Python. Its worker, client, failure, and cold-restart replay coverage is
   enumerated by scenario ID in the public
   [`signal_query_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json).
-- `demand_driven.typescript_sdk`, `go_sdk`, `java_sdk`, `dotnet_sdk`:
+- `approved_prototypes.go_sdk` has posture `approved_prototype` and records
+  `github.com/durable-workflow/sdk-go` as the repository and module path. The
+  Laravel Go release that includes durable workflows demonstrated demand.
+  The `sdk-go` maintainer owns qualification and keeps the SDK represented
+  in the conformance harness, protocol-spec catalog, and release authority
+  manifest. Published conformance scenarios are pending in the
+  [Go qualification plan](https://github.com/durable-workflow/sdk-go/issues/1).
+- `demand_driven.typescript_sdk`, `java_sdk`, `dotnet_sdk`:
   posture `demand_driven`. No first-party SDK exists. Public contracts
   must remain implementable in those languages without protocol
   redesign.
+
+Go uses the existing wire protocol. The qualification plan tracks four
+additions to the shared contract.
+
+- [Payload mappings and map-key order](https://github.com/durable-workflow/workflow/issues/1380).
+- [SDK behaviour flags in history](https://github.com/durable-workflow/workflow/issues/1378).
+- [Staged patch activation](https://github.com/durable-workflow/workflow/issues/1379).
+- [Definition and condition identity for compiled SDKs](https://github.com/durable-workflow/workflow/issues/1381).
 
 The separate `embedded_engines.php_workflow_engine` entry records
 `durable-workflow/workflow` as the Laravel engine and replay owner. Its replay

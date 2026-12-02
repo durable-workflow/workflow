@@ -1,19 +1,19 @@
 {
   "schema": "durable-workflow.v2.sdk-neutrality.contract",
-  "version": 4,
+  "version": 5,
   "authority_doc": "https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md",
   "authority_url": "https://durable-workflow.github.io/sdk-neutrality-contract.json",
   "surface_stability_authority": "durable-workflow.v2.surface-stability.contract",
   "protocol_specs_authority": "durable-workflow.v2.platform-protocol-specs.catalog",
   "conformance_suite_authority": "durable-workflow.v2.platform-conformance.suite",
   "scope": {
-    "goal": "Preserve protocol and contract neutrality so a future TypeScript, Go, Java, or .NET SDK does not require a protocol redesign to exist.",
+    "goal": "Preserve protocol and contract neutrality so the Go prototype and future TypeScript, Java, and .NET SDKs can use the published protocol without a redesign.",
     "non_goal": "Ship a broad official SDK portfolio. First-party SDK breadth is intentionally narrow and grows only when adoption demand justifies it.",
     "present_priority": "Python is the current highest-value non-PHP path for existing users and is treated as a priority surface for parity coverage.",
-    "future_posture": "TypeScript, Go, Java, .NET and other languages are demand-driven. They have no reserved release slot, but every public contract must be shaped so a future SDK in those languages can be written without breaking the wire protocol."
+    "future_posture": "Go has an approved, owned prototype with conformance pending. TypeScript, Java, .NET, and other languages are demand-driven. Public contracts must support these SDKs without breaking the wire protocol."
   },
   "sdk_breadth_policy": {
-    "description": "The official-SDK roster is intentionally narrow. First-party and demand-driven SDK entries name a posture against this contract; embedded engines are tracked separately so they are not mistaken for framework-neutral SDKs.",
+    "description": "The first-party roster records SDKs with published conformance scenarios. Approved prototypes, demand-driven languages, and embedded engines have separate entries.",
     "first_party": {
       "php_sdk": {
         "package": "durable-workflow/sdk",
@@ -100,6 +100,27 @@
         }
       }
     },
+    "approved_prototypes": {
+      "go_sdk": {
+        "language": "go",
+        "posture": "approved_prototype",
+        "repository_url": "https://github.com/durable-workflow/sdk-go",
+        "module_path": "github.com/durable-workflow/sdk-go",
+        "owner": "sdk-go",
+        "adoption_signal": "Laravel Go v0.1.0 shipped durable workflows on 2026-12-02. The operator approved sdk-go as a priority on 2026-12-02.",
+        "maintenance_commitment": "The sdk-go maintainer owns qualification and keeping the SDK represented in the conformance harness, protocol-spec catalog, and release authority manifest.",
+        "conformance": {
+          "status": "pending",
+          "qualification_plan_url": "https://github.com/durable-workflow/sdk-go/issues/1"
+        },
+        "protocol_contract_additions": {
+          "payload_mapping_and_map_key_order": "https://github.com/durable-workflow/workflow/issues/1380",
+          "sdk_behaviour_flags": "https://github.com/durable-workflow/workflow/issues/1378",
+          "staged_patch_activation": "https://github.com/durable-workflow/workflow/issues/1379",
+          "compiled_definition_identity": "https://github.com/durable-workflow/workflow/issues/1381"
+        }
+      }
+    },
     "embedded_engines": {
       "php_workflow_engine": {
         "package": "durable-workflow/workflow",
@@ -139,11 +160,6 @@
         "language": "typescript",
         "posture": "demand_driven",
         "note": "No first-party SDK exists. Public contracts must remain implementable in TypeScript without protocol redesign."
-      },
-      "go_sdk": {
-        "language": "go",
-        "posture": "demand_driven",
-        "note": "No first-party SDK exists. Public contracts must remain implementable in Go without protocol redesign."
       },
       "java_sdk": {
         "language": "java",

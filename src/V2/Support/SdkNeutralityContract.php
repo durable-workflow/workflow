@@ -14,10 +14,9 @@ use RuntimeException;
  * (PHP `durable-workflow/sdk`, Python `durable_workflow`, and Rust
  * `durable-workflow`). The `durable-workflow/workflow` package remains the
  * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
- * Building or maintaining additional first-party SDKs is not a release goal.
- * Public contracts must nevertheless avoid language-specific assumptions
- * that would require a protocol redesign for a future TypeScript, Go, Java,
- * or .NET SDK.
+ * Go is an approved prototype with conformance pending. Public contracts must
+ * support Go and future TypeScript, Java, and .NET SDKs without protocol
+ * redesign.
  *
  * The exact field-shape authority ships at
  * `resources/sdk-neutrality-contract.json`. This class re-exports that
@@ -40,11 +39,11 @@ final class SdkNeutralityContract
 {
     public const SCHEMA = 'durable-workflow.v2.sdk-neutrality.contract';
 
-    public const VERSION = 4;
+    public const VERSION = 5;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = 'a8397b32297b7817af267b4a24ede10d608fdaad22981e28b20120710f41bbaf';
+    public const MIRROR_SHA256 = 'd4304e5d280604ba53c83d2109241a42d20d68bb383b45a76195eab2b93051dd';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 
@@ -64,7 +63,14 @@ final class SdkNeutralityContract
 
     public const POSTURE_OUT_OF_SCOPE = 'out_of_scope';
 
-    public const POSTURES = [self::POSTURE_PRIORITY, self::POSTURE_DEMAND_DRIVEN, self::POSTURE_OUT_OF_SCOPE];
+    public const POSTURE_APPROVED_PROTOTYPE = 'approved_prototype';
+
+    public const POSTURES = [
+        self::POSTURE_PRIORITY,
+        self::POSTURE_DEMAND_DRIVEN,
+        self::POSTURE_OUT_OF_SCOPE,
+        self::POSTURE_APPROVED_PROTOTYPE,
+    ];
 
     public const RULE_PROTOCOL = 'protocol_neutrality';
 
