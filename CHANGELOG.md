@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.48.1
+
+- V1 queue workers keep polling when the watchdog's database-cache throttle
+  hits lock contention. The watchdog reports the contention, skips that wake,
+  and can recover on the next poll. (#1375, #1376)
+- Embedded V2 run details and history exports report `child_retry_lineage`
+  when the current run was reached through a child retry. (#1373, #1374)
+- SDK-neutrality manifest v5 records Go as an owned, approved prototype.
+  Go's first-party qualification remains pending. (#1377, #1382)
+
 ## 2.48.0
 
 - Embedded V2 history exports include the recorded resolution instant when a
