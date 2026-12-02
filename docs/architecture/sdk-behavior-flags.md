@@ -14,13 +14,14 @@ completions contribute no flags. A flag is recorded once per run and applies
 to each logical task after the task that recorded it. Continue-as-new starts
 a fresh run with its own flag history.
 
-The emitting task uses the set inherited at its start. Every attempt of that
-task uses the same set, including work after a retained checkpoint. A new
-physical task ID or a resumed continuation within the same logical task does
-not advance the activation boundary. The producer commits activation before
-materializing a successor claim. The next logical task sees the new set,
-including when its claim is carried in the completion response. An exact retry
-after a lost response recovers the original activation and carried claim.
+The emitting task uses the set inherited at its start. A retained checkpoint
+can append history while the claim still uses the original task's flag set
+and boundary. A new physical attempt or reconstructed claim for the same
+logical task uses that original boundary too. The producer commits activation
+before materializing a successor claim. The next logical task sees the new
+set, including when its claim is carried in the completion response or its
+command cursor matches the emitter's. An exact retry after a lost response
+recovers the original activation, carried claim and effective set.
 
 | Turn | Effective set when it executes or replays |
 | --- | --- |
@@ -45,16 +46,21 @@ deploy readers before enabling authors. An envelope-aware reader checks for
 unknown IDs before executing the first logical task where they are effective.
 It can still replay a history prefix through the emitting task under the
 inherited set. An incompatible reader gives up the claim with a recoverable
-unsupported-flag result scoped to that task and ID. The producer keeps the
-logical task pending for a compatible worker and excludes the incompatible
-reader for that work. The release preserves the run, committed history and
-application retry budget. If no compatible worker is live, report why the
+unsupported-flag result scoped to that task and ID. Under the lease lock,
+the producer verifies that the flag is effective for that work and that the
+report comes from the registration incarnation that claimed it. The producer
+keeps the logical task pending for a compatible worker and excludes that
+incarnation for that work. The release preserves the run, committed history
+and application retry budget. If no compatible worker is live, report why the
 task is pending.
 
 The matching role protects readers that predate the activation envelope by
 filtering them before delivery of a flag-bearing task. Apply this rule to
 ordinary and carried claims and to read paths that replay run history, such
-as queries and validation. Offline replay reports the unsupported flag and
+as queries and validation. An activity continuation running from sticky state
+needs the same flag projection and eligibility check. Use ordinary claims for
+work that can observe or author flags until the activity continuation path
+implements those checks. Offline replay reports the unsupported flag and
 logical boundary when it cannot reconstruct the behavior. A flag-aware reader
 keeps support for a recorded ID as long as it may be asked to replay histories
 containing it.
@@ -66,8 +72,10 @@ containing it.
 | Propose a new flag in a refused completion, then successfully retry without that proposal. | The flag is absent on the retry and the next task. |
 | Resume the emitting task after a retained checkpoint or as a new physical attempt. | Both resumes use the inherited set. A successful completion records the flag exactly once. |
 | Commit an activation and receive an ordinary or carried next claim. | The next task sees the new set in either delivery path. |
+| Flag-aware work reaches an activity continuation that lacks the projection. | The ordinary claim path applies the flag and eligibility rules. |
 | Commit activation with a carried claim, lose the response, then retry the exact completion. | The retry returns the original activation and carried claim. The emitting turn still replays under its inherited set. |
 | Replay the emitting and following tasks from an exported bundle. | Offline replay and a supported import reconstruct the same task boundaries and flag sets. |
 | Roll back to a reader that understands the envelope but lacks the recorded flag. | The reader can replay the prefix through the emitting task. At the first effective task it releases the claim without consuming the run's retries. A compatible worker resumes the same logical work. |
+| Attempt an incompatibility release from a different incarnation of the claiming worker ID. | The producer refuses the stale release. The valid claim and its eligibility stay intact. |
 | Poll for a flagged run with a reader that predates this capability. | The flagged task remains available to compatible pollers. Ordinary legacy work can still proceed. |
 | Continue as new after recording a flag. | The predecessor still replays its flag. The successor derives its own set from its own history. |
