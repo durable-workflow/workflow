@@ -123,7 +123,12 @@ final class WatchdogDatabaseCacheTest extends SchemaTestCase
         $this->createPendingWorkflow();
         Exceptions::fake();
 
-        $failure = new QueryException('watchdog-cache', 'update watchdog_cache', [], new PDOException('database is locked'));
+        $failure = new QueryException(
+            'watchdog-cache',
+            'update watchdog_cache',
+            [],
+            new PDOException('database is locked'),
+        );
         $injected = false;
         DB::connection('watchdog-cache')->beforeExecuting(static function (string $sql, array $bindings) use (
             $failure,
