@@ -2,12 +2,31 @@
 
 ## Unreleased
 
+## 2.47.1 - 2026-12-02
+
+- A child workflow with a retry policy that continued as new and then failed
+  resolves to its pending retry run. In 2.47.0, signal, update, repair, cancel,
+  terminate and archive on such a child threw
+  `workflow_instance_current_run_live`. In earlier 2.x releases, those commands
+  moved the current-run pointer to the failed run and orphaned the pending
+  retry: signal, update, repair, cancel and terminate were rejected as not
+  active, and archive archived the failed run. (#1366, #1367)
+- When inconsistent history gives a run more than one continue-as-new
+  successor, current-run resolution chooses one explicitly: a live run first,
+  then the highest run number, latest start, latest creation and highest id.
+  Embedded V2 history import refuses with `target.predecessor_has_successor`,
+  in a dry run and the write, a bundle whose `WorkflowStarted` events name a
+  predecessor that already has a successor in the target instance. (#1359,
+  #1360)
 - Worker-protocol replay keeps the portable replay clock across a root signal
   wait that receives its signal. The value read before the wait stays, so a
   first execution, which sees the received signal, and its replay, which also
   sees the applied signal, read the same time. A signal-wait timeout still
   leaves the clock unavailable. `Workflow::now()` retains its historical
-  behavior. (durable-workflow/.github#215)
+  behavior. (durable-workflow/.github#215, #1364)
+- The repository's regression-corpus validator lets a codec or replay fixture
+  replace evidence at the same protocol version by raising `fixture_revision`.
+  This changes no package behavior. (durable-workflow/.github#521, #1363)
 
 ## 2.47.0 - 2026-12-01
 
