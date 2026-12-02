@@ -17,6 +17,8 @@ final class CurrentRunResolver
 {
     public const SOURCE_CONTINUE_AS_NEW_LINEAGE = 'continue_as_new_lineage';
 
+    public const SOURCE_CHILD_RETRY_LINEAGE = 'child_retry_lineage';
+
     public const SOURCE_RUN_ORDER_FALLBACK = 'run_order_fallback';
 
     /**
@@ -65,13 +67,11 @@ final class CurrentRunResolver
             }
         }
 
-        $lineageRunId = self::lineageResolvedRunId($instance, $lockForUpdate);
-        $run = $lineageRunId === null
+        $lineage = self::lineageForInstance($instance, $lockForUpdate);
+        $run = $lineage === null
             ? null
-            : self::findRunById($instance, $lineageRunId, $relations, $lockForUpdate);
-        $source = $run instanceof WorkflowRun
-            ? self::SOURCE_CONTINUE_AS_NEW_LINEAGE
-            : null;
+            : self::findRunById($instance, $lineage['run']->id, $relations, $lockForUpdate);
+        $source = $run instanceof WorkflowRun ? ($lineage['source'] ?? null) : null;
 
         if (! $run instanceof WorkflowRun) {
             $run = $lockForUpdate
@@ -181,27 +181,23 @@ final class CurrentRunResolver
                 ->orderBy('workflow_run_id')
                 ->get(['workflow_run_id', 'payload'])
                 ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
-                    foreach (self::predecessorRunIds($event) as $predecessorId) {
+                    foreach (self::predecessorSources($event) as $predecessorId => $source) {
                         if (isset($runIdLookup[$predecessorId])) {
-                            $claims[$predecessorId][] = $event->workflow_run_id;
+                            $claims[$predecessorId][$event->workflow_run_id] = $source;
                         }
                     }
                 });
             foreach ($plannedPredecessors as $runId => $predecessorIds) {
                 foreach ($predecessorIds as $predecessorId) {
                     if (isset($runIdLookup[$predecessorId])) {
-                        $claims[$predecessorId][] = $runId;
+                        $claims[$predecessorId][$runId] = null;
                     }
                 }
             }
         }
 
-        $tailId = self::lineageTailId($runs, $claims);
-
         /** @var WorkflowRun|null $resolved */
-        $resolved = $tailId === null
-            ? self::orderedRuns($runs)->first()
-            : $runs->first(static fn (WorkflowRun $run): bool => $run->id === $tailId);
+        $resolved = self::lineageTail($runs, $claims)['run'] ?? self::orderedRuns($runs)->first();
 
         return $resolved;
     }
@@ -306,7 +302,10 @@ final class CurrentRunResolver
         }
     }
 
-    private static function lineageResolvedRunId(WorkflowInstance $instance, bool $lockForUpdate = false): ?string
+    /**
+     * @return array{run: WorkflowRun, source: ?string}|null
+     */
+    private static function lineageForInstance(WorkflowInstance $instance, bool $lockForUpdate = false): ?array
     {
         $runs = self::instanceRunsForLineage($instance, $lockForUpdate);
 
@@ -332,34 +331,43 @@ final class CurrentRunResolver
             ->orderBy('workflow_run_id')
             ->get(['workflow_run_id', 'payload'])
             ->each(static function (WorkflowHistoryEvent $event) use (&$claims, $runIdLookup): void {
-                foreach (self::predecessorRunIds($event) as $predecessorId) {
+                foreach (self::predecessorSources($event) as $predecessorId => $source) {
                     if (isset($runIdLookup[$predecessorId])) {
-                        $claims[$predecessorId][] = $event->workflow_run_id;
+                        $claims[$predecessorId][$event->workflow_run_id] = $source;
                     }
                 }
             });
 
-        return self::lineageTailId($runs, $claims);
+        return self::lineageTail($runs, $claims);
     }
 
     /**
      * @param EloquentCollection<int, WorkflowRun> $runs
-     * @param array<string, list<string>> $claims predecessor ID => IDs of the runs that name it
+     * @param array<string, array<string, string|null>> $claims predecessor ID => successor IDs and their sources
+     * @return array{run: WorkflowRun, source: ?string}|null
      */
-    private static function lineageTailId(EloquentCollection $runs, array $claims): ?string
+    private static function lineageTail(EloquentCollection $runs, array $claims): ?array
     {
         // Engine paths give a run at most one successor. When inconsistent
         // data names several, choose one explicitly rather than by row order:
         // a live run first, then the usual run order (#1359).
         $runsById = $runs->keyBy('id');
         $successors = [];
-        foreach ($claims as $predecessorId => $candidateIds) {
+        $successorSources = [];
+        foreach ($claims as $predecessorId => $candidates) {
             /** @var WorkflowRun|null $successor */
-            $successor = $runsById->only($candidateIds)
+            $successor = $runsById->only(array_keys($candidates))
                 ->sort(static fn (WorkflowRun $left, WorkflowRun $right): int => self::compareSuccessors($left, $right))
                 ->first();
             if ($successor instanceof WorkflowRun) {
                 $successors[$predecessorId] = $successor->id;
+                $source = $candidates[$successor->id];
+                if ($source === self::SOURCE_CONTINUE_AS_NEW_LINEAGE) {
+                    // Keep the established source if both edge types lead to this run.
+                    $successorSources[$successor->id] = $source;
+                } else {
+                    $successorSources[$successor->id] ??= $source;
+                }
             }
         }
 
@@ -381,7 +389,10 @@ final class CurrentRunResolver
         /** @var WorkflowRun|null $resolved */
         $resolved = self::orderedRuns($tailRuns)->first();
 
-        return $resolved?->id;
+        return $resolved instanceof WorkflowRun ? [
+            'run' => $resolved,
+            'source' => $successorSources[$resolved->id] ?? null,
+        ] : null;
     }
 
     /**
@@ -417,23 +428,26 @@ final class CurrentRunResolver
      * so without it a child that continued as new before failing resolves
      * to the failed run instead of its live retry.
      *
-     * @return list<string>
+     * @return array<string, string> predecessor ID => source
      */
-    private static function predecessorRunIds(WorkflowHistoryEvent $event): array
+    private static function predecessorSources(WorkflowHistoryEvent $event): array
     {
         if (! is_array($event->payload)) {
             return [];
         }
 
-        $predecessorIds = [];
-        foreach (['continued_from_run_id', 'retry_of_child_workflow_run_id'] as $field) {
+        $sources = [];
+        foreach ([
+            'continued_from_run_id' => self::SOURCE_CONTINUE_AS_NEW_LINEAGE,
+            'retry_of_child_workflow_run_id' => self::SOURCE_CHILD_RETRY_LINEAGE,
+        ] as $field => $source) {
             $runId = $event->payload[$field] ?? null;
-            if (is_string($runId) && $runId !== '' && ! in_array($runId, $predecessorIds, true)) {
-                $predecessorIds[] = $runId;
+            if (is_string($runId) && $runId !== '') {
+                $sources[$runId] ??= $source;
             }
         }
 
-        return $predecessorIds;
+        return $sources;
     }
 
     /**
