@@ -145,9 +145,16 @@ final class ChildWorkflowNamespaceProjection
         /** @var class-string<WorkflowInstance> $instanceModel */
         $instanceModel = ConfiguredV2Models::resolve('instance_model', WorkflowInstance::class);
 
-        $namespace = $instanceModel::query()
-            ->whereKey($parentInstanceId)
-            ->value('namespace');
+        $namespace = TaskScopeMemo::remember(
+            'child-namespace-parent-instance:' . $parentInstanceId,
+            static function () use ($instanceModel, $parentInstanceId): string {
+                $namespace = $instanceModel::query()
+                    ->whereKey($parentInstanceId)
+                    ->value('namespace');
+
+                return is_string($namespace) ? $namespace : '';
+            },
+        );
 
         return is_string($namespace) && $namespace !== ''
             ? $namespace

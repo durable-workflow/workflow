@@ -4776,7 +4776,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             'parent_close_policy' => $parentClosePolicy,
         ]);
 
-        WorkflowHistoryEvent::record($run, HistoryEventType::ChildWorkflowScheduled, [
+        WorkflowHistoryEvent::recordWhileRunLocked($run, HistoryEventType::ChildWorkflowScheduled, [
             'sequence' => $sequence,
             ...($workflowId === null ? [] : [
                 'requested_child_id' => $workflowId,
@@ -4793,9 +4793,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             'timeout_policy' => $timeoutPolicy,
             ...self::operationScopeMetadata($command),
             ...self::parallelMetadataForCommand($command),
-        ], $task);
+        ], task: $task);
 
-        $started = WorkflowHistoryEvent::record($run, HistoryEventType::ChildRunStarted, [
+        $started = WorkflowHistoryEvent::recordWhileRunLocked($run, HistoryEventType::ChildRunStarted, [
             'sequence' => $sequence,
             'workflow_link_id' => $link->id,
             'child_call_id' => $childCallId,
@@ -4814,13 +4814,14 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             'execution_deadline_at' => $executionDeadlineAt?->toIso8601String(),
             'run_deadline_at' => $runDeadlineAt?->toIso8601String(),
             ...self::parallelMetadataForCommand($command),
-        ], $task);
+        ], task: $task);
 
         if (($command['await'] ?? null) === 'started') {
             $childStartTurn ??= $started;
         }
 
-        WorkflowHistoryEvent::record($childRun, HistoryEventType::WorkflowStarted, [
+        // The new child row is locked by its insert in this completion.
+        WorkflowHistoryEvent::recordWhileRunLocked($childRun, HistoryEventType::WorkflowStarted, [
             'workflow_class' => $workflowType,
             'workflow_type' => $workflowType,
             ...self::embeddedChildDefinition($workflowType),

@@ -195,8 +195,9 @@ class WorkflowHistoryEvent extends Model
         HistoryEventType $eventType,
         array $payload,
         ?WorkflowCommand $command = null,
+        ?WorkflowTask $task = null,
     ): self {
-        return self::recordEvent($run, $eventType, $payload, null, $command, null, runLockHeld: true);
+        return self::recordEvent($run, $eventType, $payload, $task, $command, null, runLockHeld: true);
     }
 
     /**
