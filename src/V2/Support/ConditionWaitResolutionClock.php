@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use Carbon\CarbonInterface;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Connection;
+use WeakMap;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
@@ -22,7 +23,16 @@ final class ConditionWaitResolutionClock
 
     public const CLOCK_FIELD = 'condition_wait_resolution_clock';
 
+    public const CLAIM_WAIT_FIELD = 'condition_wait_resolution_clock_wait_id';
+
+    public const REQUIRED_COLUMN = 'condition_wait_resolution_clock_required';
+
     private const SCHEMA = 'durable-workflow.condition-wait-resolution-clock/v1';
+
+    /**
+     * @var WeakMap<Connection, array<string, true>>|null
+     */
+    private static ?WeakMap $storage = null;
 
     /**
      * @return array{schema: string, resolved_at: string}
@@ -50,25 +60,44 @@ final class ConditionWaitResolutionClock
 
     public static function requiredForRun(WorkflowRun $run): bool
     {
-        return self::capabilityHistory()
-            ->where('workflow_run_id', $run->id)
-            ->exists();
+        return self::hasLoadedStorage($run) && $run->getAttribute(self::REQUIRED_COLUMN) === true;
+    }
+
+    public static function hasLoadedStorage(WorkflowRun $run): bool
+    {
+        return array_key_exists(self::REQUIRED_COLUMN, $run->getAttributes());
+    }
+
+    public static function storageAvailable(WorkflowRun $model): bool
+    {
+        $connection = $model->getConnection();
+        $table = $model->getTable();
+        self::$storage ??= new WeakMap();
+        if (isset(self::$storage[$connection][$table])) {
+            return true;
+        }
+        if (! $connection->getSchemaBuilder()->hasColumn($table, self::REQUIRED_COLUMN)) {
+            return false;
+        }
+
+        self::$storage[$connection] = [
+            ...(self::$storage[$connection] ?? []),
+            $table => true,
+        ];
+
+        return true;
     }
 
     /**
-     * Embedded history can already carry the clock without a service-authored
-     * opening. A worker must also preserve that clock when replaying an import.
-     * @return Builder<WorkflowHistoryEvent>
+     * @param array<string, mixed> $payload
      */
-    public static function capabilityHistory(): Builder
+    public static function eventRequiresClock(HistoryEventType $eventType, array $payload): bool
     {
-        return ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
-            ->where(static function (Builder $history): void {
-                $history->where(self::markOpening(...))
-                    ->orWhere(static fn (Builder $resolution) => $resolution
-                        ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)
-                        ->where('payload->' . self::CLOCK_FIELD . '->schema', self::SCHEMA));
-            });
+        return match ($eventType) {
+            HistoryEventType::ConditionWaitOpened => ($payload[self::POLICY_FIELD] ?? null) === self::POLICY,
+            HistoryEventType::ConditionWaitSatisfied => self::read($payload[self::CLOCK_FIELD] ?? null) !== null,
+            default => false,
+        };
     }
 
     public static function hasPendingSignalWait(WorkflowRun $run, WorkflowTask $task): bool
@@ -79,34 +108,42 @@ final class ConditionWaitResolutionClock
             return false;
         }
 
-        $openWaitIds = [];
-        foreach (ConditionWaits::forRun($run) as $wait) {
-            if ($wait['status'] === 'open' && $wait['source_status'] !== 'timeout_fired') {
-                $openWaitIds[] = $wait['condition_wait_id'];
+        return self::openMarkedWait($run) !== null;
+    }
+
+    public static function openMarkedWait(WorkflowRun $run): ?WorkflowHistoryEvent
+    {
+        if (! self::requiredForRun($run)) {
+            return null;
+        }
+
+        $marked = ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
+            ->where('workflow_run_id', $run->id)
+            ->where('event_type', HistoryEventType::ConditionWaitOpened->value)
+            ->where('payload->' . self::POLICY_FIELD, self::POLICY)
+            ->get()
+            ->keyBy(
+                static fn (WorkflowHistoryEvent $opening): string => (string) ($opening->payload['condition_wait_id'] ?? '')
+            );
+        if ($marked->isEmpty()) {
+            return null;
+        }
+
+        // A completion may have recorded an opening after hydrating the run.
+        $current = clone $run;
+        $current->unsetRelation('historyEvents');
+
+        $opening = null;
+        foreach (ConditionWaits::forRun($current) as $wait) {
+            if ($wait['status'] === 'open' && $wait['source_status'] !== 'timeout_fired'
+                && $marked->has($wait['condition_wait_id'])) {
+                if ($opening !== null) {
+                    return null;
+                }
+                $opening = $marked->get($wait['condition_wait_id']);
             }
         }
 
-        return $openWaitIds !== [] && self::markedOpenings()
-            ->where('workflow_run_id', $run->id)
-            ->whereIn('payload->condition_wait_id', $openWaitIds)
-            ->exists();
-    }
-
-    /**
-     * @return Builder<WorkflowHistoryEvent>
-     */
-    private static function markedOpenings(): Builder
-    {
-        return self::markOpening(ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class));
-    }
-
-    /**
-     * @param Builder<WorkflowHistoryEvent> $history
-     * @return Builder<WorkflowHistoryEvent>
-     */
-    private static function markOpening(Builder $history): Builder
-    {
-        return $history->where('event_type', HistoryEventType::ConditionWaitOpened->value)
-            ->where('payload->' . self::POLICY_FIELD, self::POLICY);
+        return $opening;
     }
 }

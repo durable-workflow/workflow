@@ -9973,7 +9973,7 @@ final class V2WorkflowTaskBridgeTest extends TestCase
     }
 
     #[DataProvider('conditionResolutionCandidateAvailability')]
-    public function testMarkedRootConditionUsesTheSignalTaskClockAcrossWorkerReplacement(bool $hasCandidate): void
+    public function testMarkedRootConditionUsesTheSignalTaskClockAcrossWorkerReplacement(string $candidate): void
     {
         config()->set('workflows.v2.workflow_task_lease_seconds', 5);
         $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
@@ -10057,6 +10057,16 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             'condition_wait_resolution_clock_confirmation_required',
             $completeWithoutConfirming['reason']
         );
+        $advanceWithoutConfirming = $bridge->completeForLease($falseWakeTask->id, 'clock-worker', [[
+            'type' => 'start_timer',
+            'delay_seconds' => 10,
+        ]], $protocol);
+        $this->assertSame('condition_wait_resolution_clock_confirmation_required', $advanceWithoutConfirming['reason']);
+        $failWithoutConfirming = $bridge->completeForLease($falseWakeTask->id, 'clock-worker', [[
+            'type' => 'fail_workflow',
+            'message' => 'A result after the wait.',
+        ]], $protocol);
+        $this->assertSame('condition_wait_resolution_clock_confirmation_required', $failWithoutConfirming['reason']);
         $this->assertSame(SignalStatus::Received, $falseSignal->fresh()?->status);
         $this->assertFalse((clone $satisfiedEvents)->exists());
 
@@ -10077,14 +10087,18 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             $this->recordReceivedSignal($run, 'advance', 'true-wake');
             $trueWakeTask = PendingMessageTask::createForRun($run);
             $this->assertInstanceOf(WorkflowTask::class, $trueWakeTask);
-            if ($hasCandidate) {
+            if ($candidate === 'current') {
                 $expectedClock = [
                     'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
                     'resolved_at' => $creation->toJSON(),
                 ];
             } else {
                 $payload = $trueWakeTask->payload;
-                unset($payload['condition_wait_resolution_clock']);
+                if ($candidate === 'older than the opening') {
+                    $payload['condition_wait_resolution_clock']['resolved_at'] = $opened->recorded_at->copy()->subSecond()->toJSON();
+                } else {
+                    unset($payload['condition_wait_resolution_clock']);
+                }
                 $trueWakeTask->forceFill([
                     'payload' => $payload,
                 ])->save();
@@ -10092,6 +10106,10 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             $firstClaim = $bridge->claimStatus($trueWakeTask->id, 'clock-worker', true);
             $this->assertTrue($firstClaim['claimed']);
             $this->assertSame($expectedClock, $firstClaim['condition_wait_resolution_clock'] ?? null);
+            $this->assertSame(
+                $expectedClock === null ? null : $waitId,
+                $firstClaim['condition_wait_resolution_clock_wait_id'] ?? null
+            );
 
             Carbon::setTestNow($creation->copy()->addSeconds(6));
             $repaired = TaskRepair::recoverExistingTask($trueWakeTask->refresh(), $run->refresh());
@@ -10100,6 +10118,10 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             $replacement = $bridge->claimStatus($trueWakeTask->id, 'replacement-clock-worker', true);
             $this->assertTrue($replacement['claimed']);
             $this->assertSame($expectedClock, $replacement['condition_wait_resolution_clock'] ?? null);
+            $this->assertSame(
+                $expectedClock === null ? null : $waitId,
+                $replacement['condition_wait_resolution_clock_wait_id'] ?? null
+            );
             $stale = $bridge->completeForLease($trueWakeTask->id, 'clock-worker', [], $protocol, $waitId);
             $this->assertSame('lease_owner_mismatch', $stale['reason']);
 
@@ -10143,38 +10165,9 @@ final class V2WorkflowTaskBridgeTest extends TestCase
 
     public static function conditionResolutionCandidateAvailability(): iterable
     {
-        yield 'task created with the replay clock' => [true];
-        yield 'existing task without a replay clock' => [false];
-    }
-
-    public function testAnEmbeddedResolutionClockRequiresCapableWorkersWithoutAnOptInOpening(): void
-    {
-        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
-        $run = $this->createWaitingRun();
-        $task = $this->createLeasedTask($run);
-        $task->forceFill([
-            'status' => TaskStatus::Ready,
-        ])->save();
-        WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitOpened, [
-            'sequence' => 1,
-            'condition_wait_id' => 'embedded-approval',
-        ]);
-        WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, [
-            'sequence' => 1,
-            'condition_wait_id' => 'embedded-approval',
-            'condition_wait_resolution_clock' => [
-                'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
-                'resolved_at' => '2026-12-01T00:00:02.123456Z',
-            ],
-        ]);
-
-        $this->assertSame([], $bridge->poll('redis', 'default'));
-        $capablePoll = $bridge->poll('redis', 'default', supportsConditionWaitResolutionClock: true);
-        $this->assertSame([$task->id], array_column($capablePoll, 'task_id'));
-        $this->assertSame('condition_wait_resolution_clock_required', $bridge->claimStatus($task->id)['reason']);
-        $this->assertTrue(
-            $bridge->claimStatus($task->id, 'clock-worker', supportsConditionWaitResolutionClock: true)['claimed']
-        );
+        yield 'task created with the replay clock' => ['current'];
+        yield 'existing task without a replay clock' => ['absent'];
+        yield 'task candidate predates the physical opening' => ['older than the opening'];
     }
 
     public function testSignalResumedFlatMixedGroupUsesDurableCommandSequenceAcrossColdReplay(): void

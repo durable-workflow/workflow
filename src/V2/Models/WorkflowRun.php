@@ -15,6 +15,7 @@ use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Exceptions\WorkflowOutputCodecUnavailableException;
+use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\RunPayloadProtection;
@@ -32,7 +33,12 @@ class WorkflowRun extends Model
 
     protected $guarded = [];
 
-    protected $hidden = ['activity_history_index_through', 'step_history_index_through', 'activity_open_index_through'];
+    protected $hidden = [
+        'activity_history_index_through',
+        'step_history_index_through',
+        'activity_open_index_through',
+        ConditionWaitResolutionClock::REQUIRED_COLUMN,
+    ];
 
     protected $keyType = 'string';
 
@@ -46,6 +52,7 @@ class WorkflowRun extends Model
         'fairness_weight' => 'integer',
         'last_command_sequence' => 'integer',
         'message_cursor_position' => 'integer',
+        ConditionWaitResolutionClock::REQUIRED_COLUMN => 'boolean',
         'run_timeout_seconds' => 'integer',
         'execution_deadline_at' => 'datetime',
         'run_deadline_at' => 'datetime',

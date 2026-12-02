@@ -21,6 +21,7 @@ use Workflow\V2\Interceptors\WorkerInterceptors;
 use Workflow\V2\Interceptors\WorkflowTaskInterceptorFailed;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ContinueAsNewTaskRefusal;
 use Workflow\V2\Support\DeferredEntityReferenceResolution;
@@ -379,6 +380,16 @@ final class RunWorkflowTask implements ShouldQueue
 
             /** @var WorkflowRun $run */
             $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)->findOrFail($task->workflow_run_id);
+
+            if (ConditionWaitResolutionClock::requiredForRun($run)) {
+                $task->forceFill([
+                    'last_claim_failed_at' => now(),
+                    'last_claim_error' => 'condition_wait_resolution_clock_required',
+                ])->save();
+                $this->projectRun($run->fresh(['instance', 'tasks', 'activityExecutions', 'failures']));
+
+                return [null, null, 0];
+            }
 
             TaskCompatibility::sync($task, $run);
 

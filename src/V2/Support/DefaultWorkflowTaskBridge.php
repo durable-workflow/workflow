@@ -178,7 +178,8 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         $runModel = ConfiguredV2Models::resolve('run_model', WorkflowRun::class);
 
         $taskTable = (new $taskModel())->getTable();
-        $runTable = (new $runModel())->getTable();
+        $runModelInstance = new $runModel();
+        $runTable = $runModelInstance->getTable();
 
         // Polyglot routing fix: when the caller filters by workflow_type, we
         // join workflow_tasks to workflow_runs and constrain the join's
@@ -232,14 +233,13 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 ->whereIn($runTable . '.workflow_type', $requestedWorkflowTypes);
         }
 
-        if (! $supportsConditionWaitResolutionClock) {
-            $clockHistory = ConditionWaitResolutionClock::capabilityHistory();
-            $historyTable = $clockHistory->getModel()
-                ->getTable();
-            $query->whereNotExists($clockHistory->whereColumn(
-                $historyTable . '.workflow_run_id',
-                $taskTable . '.workflow_run_id',
-            )->toBase());
+        if (! $supportsConditionWaitResolutionClock && ConditionWaitResolutionClock::storageAvailable(
+            $runModelInstance
+        )) {
+            $query->whereNotExists($runModel::query()
+                ->whereColumn($runTable . '.id', $taskTable . '.workflow_run_id')
+                ->where($runTable . '.' . ConditionWaitResolutionClock::REQUIRED_COLUMN, true)
+                ->toBase());
         }
 
         $tasks = $query->get();
@@ -373,12 +373,19 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             $stickyReplayMode = StickyExecution::claimReplayMode($task, $resolvedLeaseOwner);
             $taskPayload = is_array($task->payload) ? $task->payload : [];
             $clock = $taskPayload[ConditionWaitResolutionClock::CLOCK_FIELD] ?? null;
-            $authoring = $supportsConditionWaitResolutionClock
+            $clockAuthoring = $supportsConditionWaitResolutionClock && ConditionWaitResolutionClock::hasLoadedStorage(
+                $run
+            );
+            $authoring = $clockAuthoring
                 ? [
                     ConditionWaitResolutionClock::AUTHORING_FIELD => true,
                 ]
                 : [];
-            unset($taskPayload[ConditionWaitResolutionClock::AUTHORING_FIELD]);
+            $clockWait = $clockAuthoring ? self::offeredConditionClockWait($run, $task, $clock) : null;
+            unset($taskPayload[ConditionWaitResolutionClock::AUTHORING_FIELD], $taskPayload[ConditionWaitResolutionClock::CLAIM_WAIT_FIELD]);
+            if ($clockWait !== null) {
+                $taskPayload[ConditionWaitResolutionClock::CLAIM_WAIT_FIELD] = $clockWait;
+            }
 
             $task->forceFill([
                 'status' => TaskStatus::Leased,
@@ -416,9 +423,10 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'lease_owner' => $resolvedLeaseOwner,
                 'lease_expires_at' => $leaseExpiresAt->toJSON(),
                 ...$authoring,
-                ...($supportsConditionWaitResolutionClock && ConditionWaitResolutionClock::read($clock) !== null
+                ...($clockWait !== null
                     ? [
                         ConditionWaitResolutionClock::CLOCK_FIELD => $clock,
+                        ConditionWaitResolutionClock::CLAIM_WAIT_FIELD => $clockWait,
                     ]
                     : []),
                 'reason' => null,
@@ -634,6 +642,10 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     ->lockForUpdate()
                     ->findOrFail($task->workflow_run_id);
 
+                if (ConditionWaitResolutionClock::requiredForRun($run)) {
+                    throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_required');
+                }
+
                 if ($run->status->isTerminal()) {
                     $task->forceFill([
                         'status' => $task->status === TaskStatus::Cancelled
@@ -649,6 +661,15 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
 
                 return $this->executor->run($run, $task);
             });
+        } catch (ConditionWaitResolutionClockRefused $refusal) {
+            return [
+                'executed' => false,
+                'task_id' => $taskId,
+                'workflow_run_id' => null,
+                'run_status' => null,
+                'next_task_id' => null,
+                'reason' => $refusal->getMessage(),
+            ];
         } catch (Throwable $throwable) {
             ConfiguredV2Models::connection()->transaction(static function () use ($taskId, $throwable): void {
                 /** @var WorkflowTask|null $task */
@@ -1690,7 +1711,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     $task,
                     $parsed['non_terminal'],
                     $conditionWaitResolutionClockWaitId,
-                    in_array($parsed['terminal']['type'] ?? null, ['complete_workflow', 'continue_as_new'], true),
+                    $parsed['terminal'] !== null,
                 );
 
                 foreach ($parsed['non_terminal'] as $command) {
@@ -1830,6 +1851,21 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             }
         }
         return null;
+    }
+
+    private static function offeredConditionClockWait(WorkflowRun $run, WorkflowTask $task, mixed $clock): ?string
+    {
+        $instant = self::isSignalResumeTask($task) ? ConditionWaitResolutionClock::read($clock) : null;
+        if ($instant === null) {
+            return null;
+        }
+
+        $opened = ConditionWaitResolutionClock::openMarkedWait($run);
+        if ($opened?->recorded_at === null || $instant->lt($opened->recorded_at)) {
+            return null;
+        }
+
+        return self::nonEmptyString($opened->payload['condition_wait_id'] ?? null);
     }
 
     /**
@@ -2103,7 +2139,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     $task,
                     $parsed['non_terminal'],
                     confirmedWaitId: null,
-                    closesSuccessfully: false,
+                    hasTerminalCommand: false,
                 );
                 $createdTaskIds = [];
                 $localActivities = [];
@@ -2902,6 +2938,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         $now = now();
+        $clock = ConditionWaitResolutionClock::openMarkedWait($freshRun) === null ? null : $now;
         /** @var WorkflowTask $signalTask */
         $signalTask = WorkflowTask::query()->create([
             'workflow_run_id' => $run->id,
@@ -2909,7 +2946,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             'task_type' => TaskType::Workflow->value,
             'status' => TaskStatus::Ready->value,
             'available_at' => $now,
-            'payload' => WorkflowTaskPayload::forSignal($signal, $now),
+            'payload' => WorkflowTaskPayload::forSignal($signal, $clock),
             'connection' => $run->connection,
             'queue' => $run->queue,
             'compatibility' => $run->compatibility,
@@ -3385,7 +3422,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         WorkflowTask $task,
         array $commands,
         ?string $confirmedWaitId,
-        bool $closesSuccessfully,
+        bool $hasTerminalCommand,
     ): ?WorkflowHistoryEvent {
         $taskPayload = is_array($task->payload) ? $task->payload : [];
 
@@ -3435,7 +3472,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         if ($marked && $confirmedWaitId === null) {
-            if ($closesSuccessfully) {
+            if ($hasTerminalCommand || ($commands !== [] && (! $reopened || count($commands) !== 1))) {
                 throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_confirmation_required');
             }
             $this->markConditionWaitSignalConsumed($run, $task, $wait);
@@ -3443,7 +3480,10 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         $this->markConditionWaitSignalConsumed($run, $task, $wait);
-        $clock = $confirmedWaitId === null ? null : ($taskPayload[ConditionWaitResolutionClock::CLOCK_FIELD] ?? null);
+        $clock = $confirmedWaitId !== null
+            && ($taskPayload[ConditionWaitResolutionClock::CLAIM_WAIT_FIELD] ?? null) === $confirmedWaitId
+                ? ($taskPayload[ConditionWaitResolutionClock::CLOCK_FIELD] ?? null)
+                : null;
         $satisfiedEvent = WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, array_filter([
             'condition_wait_id' => $wait['condition_wait_id'],
             'condition_wait_occurrence_id' => $wait['condition_wait_occurrence_id'],
@@ -4661,7 +4701,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             }
         }
 
-        $wait = $this->latestOpenConditionWait($run->fresh(['historyEvents']) ?? $run);
+        $current = clone $run;
+        $current->unsetRelation('historyEvents');
+        $wait = $this->latestOpenConditionWait($current);
         if ($wait === null || $wait['condition_wait_id'] !== ($opening['condition_wait_id'] ?? null)) {
             throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
         }
@@ -7793,6 +7835,10 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
             /** @var WorkflowRun $run */
             $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
                 ->findOrFail($task->workflow_run_id);
+
+            if (ConditionWaitResolutionClock::requiredForRun($run)) {
+                return false;
+            }
 
             TaskCompatibility::sync($task, $run);
 

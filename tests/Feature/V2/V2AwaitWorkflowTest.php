@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestAwaitSignalTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWithTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWorkflow;
+use Tests\Fixtures\V2\TestEmbeddedConditionClockWorkflow;
 use Tests\Fixtures\V2\TestInFlightSignalWorkflow;
 use Tests\Fixtures\V2\TestKeyedAwaitWithTimeoutWorkflow;
 use Tests\Fixtures\V2\TestKeyedAwaitWorkflow;
 use Tests\TestCase;
+use Workflow\V2\Contracts\WorkflowTaskBridge;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -129,6 +131,34 @@ final class V2AwaitWorkflowTest extends TestCase
             ->pluck('event_type')
             ->map(static fn ($eventType) => $eventType->value)
             ->all());
+    }
+
+    public function testAnEmbeddedClockDoesNotChangeRoutingForTheNextWait(): void
+    {
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestEmbeddedConditionClockWorkflow::class, 'embedded-clock-two-waits');
+        $workflow->start();
+        $this->runReadyWorkflowTask($workflow->runId());
+        $this->assertTrue($workflow->attemptUpdate('approve')->completed());
+        $this->assertSame('waiting', $workflow->refresh()->status());
+
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $satisfied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied)->sole();
+        $this->assertArrayHasKey('condition_wait_resolution_clock', $satisfied->payload);
+        $this->assertTrue($workflow->attemptSignal('finish', true)->accepted());
+
+        $ready = $run->tasks()
+            ->where('task_type', TaskType::Workflow)->where('status', TaskStatus::Ready)->sole();
+        $bridge = app(WorkflowTaskBridge::class);
+        $tasks = $bridge->poll($ready->connection, $ready->queue, namespace: $ready->namespace);
+        $this->assertCount(1, $tasks);
+        $taskId = $tasks[0]['task_id'];
+        $this->assertSame($ready->id, $taskId);
+        $this->assertTrue($bridge->claimStatus($taskId, 'embedded-worker')['claimed']);
+        $execution = $bridge->execute($taskId);
+        $this->assertTrue($execution['executed'], (string) $execution['reason']);
+        $this->assertTrue($workflow->refresh()->completed());
     }
 
     public function testSignalAcceptedBeforeReadyTaskParksAtConditionWaitCreatesResumeTask(): void

@@ -10,10 +10,15 @@ use LogicException;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
+use Workflow\V2\Enums\TaskStatus;
+use Workflow\V2\Enums\TaskType;
+use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
+use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CurrentRunResolver;
+use Workflow\V2\Support\DefaultWorkflowTaskBridge;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
 use Workflow\V2\Support\HistoryExport;
 
@@ -61,6 +66,35 @@ trait HistoryImportLiveRunScenarios
         $instance = WorkflowInstance::query()->findOrFail($closed->workflow_instance_id);
         $this->assertSame($bundle['workflow']['run_id'], $instance->current_run_id);
         $this->assertSame(2, (int) $instance->run_count);
+    }
+
+    public function testImportedEmbeddedClockRequiresAReplayCapableWorker(): void
+    {
+        $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Waiting, withConditionClock: true);
+        $report = $this->importLiveRunBundle($bundle);
+        $this->assertSame('imported', $report['status'], json_encode($report['eligibility'], JSON_THROW_ON_ERROR));
+
+        $task = WorkflowTask::query()->create([
+            'workflow_run_id' => $bundle['workflow']['run_id'],
+            'task_type' => TaskType::Workflow->value,
+            'status' => TaskStatus::Ready->value,
+            'connection' => 'redis',
+            'queue' => 'default',
+            'available_at' => now(),
+            'payload' => [],
+        ]);
+        $bridge = app(DefaultWorkflowTaskBridge::class);
+        $this->assertSame([], $bridge->poll('redis', 'default'));
+        $this->assertSame('condition_wait_resolution_clock_required', $bridge->claimStatus($task->id)['reason']);
+        $this->assertFalse($bridge->execute($task->id)['executed']);
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        $this->assertSame(TaskStatus::Ready, $task->refresh()->status);
+        $this->assertSame('condition_wait_resolution_clock_required', $task->last_claim_error);
+        $capablePoll = $bridge->poll('redis', 'default', supportsConditionWaitResolutionClock: true);
+        $this->assertSame([$task->id], array_column($capablePoll, 'task_id'));
+        $this->assertTrue(
+            $bridge->claimStatus($task->id, 'clock-worker', supportsConditionWaitResolutionClock: true)['claimed']
+        );
     }
 
     public function testImportMayAddAnOlderClosedRunBesideTheLiveCurrentRun(): void
@@ -462,6 +496,7 @@ trait HistoryImportLiveRunScenarios
         ?string $continuedFromRunId = null,
         ?string $laterStartedFromRunId = null,
         ?string $retryOfRunId = null,
+        bool $withConditionClock = false,
     ): array {
         config()
             ->set('workflows.v2.all_namespaces', true);
@@ -487,6 +522,21 @@ trait HistoryImportLiveRunScenarios
         ]);
         if ($laterStartedFromRunId !== null) {
             $this->recordStarted($run, $laterStartedFromRunId);
+        }
+        if ($withConditionClock) {
+            WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitOpened, [
+                'sequence' => 1,
+                'condition_wait_id' => 'embedded-approval',
+            ]);
+            WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, [
+                'sequence' => 1,
+                'condition_wait_id' => 'embedded-approval',
+                'condition_wait_resolution_clock' => [
+                    'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+                    'resolved_at' => now()
+                        ->toJSON(),
+                ],
+            ]);
         }
         if ($status->isTerminal()) {
             WorkflowHistoryEvent::record($run, HistoryEventType::WorkflowCompleted, [

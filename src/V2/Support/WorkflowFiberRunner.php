@@ -2209,12 +2209,19 @@ final class WorkflowFiberRunner
     {
         $outcomes = [];
         $timerFiredSequences = [];
+        $openings = [];
+        $settlements = [];
+        $clockEvents = [];
 
         foreach ($historyEvents as $event) {
             $type = self::eventType($event);
             $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
 
-            if (! in_array($type, ['ConditionWaitSatisfied', 'ConditionWaitTimedOut', 'TimerFired'], true)) {
+            if (! in_array(
+                $type,
+                ['ConditionWaitOpened', 'ConditionWaitSatisfied', 'ConditionWaitTimedOut', 'TimerFired'],
+                true
+            )) {
                 continue;
             }
 
@@ -2226,6 +2233,13 @@ final class WorkflowFiberRunner
 
             if ($sequence === null) {
                 continue;
+            }
+            if ($type === 'ConditionWaitOpened') {
+                $openings[$sequence][] = $event;
+                continue;
+            }
+            if ($type !== 'TimerFired') {
+                $settlements[$sequence] = ($settlements[$sequence] ?? 0) + 1;
             }
 
             // A recorded ConditionWaitSatisfied is the wait's outcome even when
@@ -2245,13 +2259,49 @@ final class WorkflowFiberRunner
             $outcomes[$sequence] = [
                 'result' => $type === 'ConditionWaitSatisfied',
                 'recorded_at' => self::eventRecordedAt($event, $payload, ['fired_at']),
-                'resolution_clock' => $type === 'ConditionWaitSatisfied'
-                    ? ConditionWaitResolutionClock::read($payload['condition_wait_resolution_clock'] ?? null)
-                    : null,
+                'resolution_clock' => null,
             ];
+            if ($type === 'ConditionWaitSatisfied' && isset($payload[ConditionWaitResolutionClock::CLOCK_FIELD])) {
+                $clockEvents[$sequence] = $event;
+            }
+        }
+
+        foreach ($clockEvents as $sequence => $event) {
+            $matchedOpenings = $openings[$sequence] ?? [];
+            if (count($matchedOpenings) === 1 && ($settlements[$sequence] ?? 0) === 1) {
+                $outcomes[$sequence]['resolution_clock'] = self::satisfiedConditionReplayClock(
+                    $matchedOpenings[0],
+                    $event
+                );
+            }
         }
 
         return $outcomes;
+    }
+
+    /**
+     * @param array<string, mixed> $opened
+     * @param array<string, mixed> $settled
+     */
+    private static function satisfiedConditionReplayClock(array $opened, array $settled): ?CarbonInterface
+    {
+        $opening = $opened['payload'];
+        $resolution = $settled['payload'];
+        $waitId = self::stringValue($opening['condition_wait_id'] ?? null);
+        $openingSequence = $opened['sequence'] ?? null;
+        $resolutionSequence = $settled['sequence'] ?? null;
+        if ($waitId === null || ($resolution['condition_wait_id'] ?? null) !== $waitId
+            || ! is_int($openingSequence) || ! is_int($resolutionSequence) || $openingSequence >= $resolutionSequence
+            || self::reusedEvidence($opening) || self::reusedEvidence($resolution)
+            || (($opening['condition_wait_input_order'] ?? null) === 'durable_receipt_order'
+                && ($opening[ConditionWaitResolutionClock::POLICY_FIELD] ?? null) !== ConditionWaitResolutionClock::POLICY)) {
+            return null;
+        }
+
+        $openTime = self::replayClockEvidence($opened);
+        $clock = ConditionWaitResolutionClock::read($resolution[ConditionWaitResolutionClock::CLOCK_FIELD] ?? null);
+
+        return $openTime !== null && $clock !== null && $clock->gte($openTime) ? $clock : null;
     }
 
     private function currentReplayClockV1(): ?CarbonInterface

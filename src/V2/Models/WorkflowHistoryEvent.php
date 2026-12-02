@@ -439,6 +439,7 @@ class WorkflowHistoryEvent extends Model
                 ]) {
                     $sequence += $offset === 0 ? 0 : 1;
                     $now = now();
+                    $clockStorage = ConditionWaitResolutionClock::hasLoadedStorage($lockedRun);
                     if ($recordConditionResolutionClock) {
                         $payload['condition_wait_resolution_clock'] = ConditionWaitResolutionClock::at($now);
                     }
@@ -475,6 +476,10 @@ class WorkflowHistoryEvent extends Model
                     $eventUpdates = [
                         'last_history_sequence' => $sequence,
                     ];
+                    if ($clockStorage && $eventType === HistoryEventType::ConditionWaitOpened
+                        && ConditionWaitResolutionClock::eventRequiresClock($eventType, $storedPayload)) {
+                        $eventUpdates[ConditionWaitResolutionClock::REQUIRED_COLUMN] = true;
+                    }
                     // An earlier unindexed append leaves a gap that later writers cannot certify.
                     if ($indexedActivity !== false
                         && (int) $lockedRun->activity_history_index_through === $sequence - 1) {

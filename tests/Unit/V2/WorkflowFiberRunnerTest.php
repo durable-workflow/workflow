@@ -408,6 +408,60 @@ final class WorkflowFiberRunnerTest extends TestCase
         yield 'unavailable prior' => [false, null, '2026-11-01T00:00:00.000000Z'];
     }
 
+    #[DataProvider('unprovedConditionClockCases')]
+    public function testRecordedConditionClockNeedsMatchingReplayEvidence(
+        array $openingFields,
+        array $resolutionFields,
+        bool $duplicateOpening = false,
+    ): void {
+        $fixture = self::replayClockFixture('recorded-condition-resolution-clock');
+        $history = $fixture['history'];
+        $history[1]['payload'] = array_replace($history[1]['payload'], $openingFields);
+        $history[2]['payload'] = array_replace($history[2]['payload'], $resolutionFields);
+        if ($duplicateOpening) {
+            $duplicate = $history[1];
+            $duplicate['sequence'] = 3;
+            $history[2]['sequence'] = 4;
+            array_splice($history, 2, 0, [$duplicate]);
+        }
+
+        $step = WorkflowFiberRunner::forClass(
+            $fixture['workflow']['type'],
+            'condition-clock-evidence',
+            'condition-clock-run',
+            [],
+            historyEvents: $history,
+        )->step();
+
+        $this->assertTrue($step->completed);
+        $this->assertSame(array_replace($fixture['expected']['result'], [
+            'portable' => null,
+        ]), $step->result);
+    }
+
+    public static function unprovedConditionClockCases(): iterable
+    {
+        yield 'different physical wait' => [[], [
+            'condition_wait_id' => 'other',
+        ]];
+        yield 'reused opening' => [[
+            'reused_from_run_id' => 'prior-run',
+        ], []];
+        yield 'reused settlement' => [[], [
+            'reused_from_run_id' => 'prior-run',
+        ]];
+        yield 'ordered legacy opening' => [[
+            'condition_wait_input_order' => 'durable_receipt_order',
+        ], []];
+        yield 'duplicate opening' => [[], [], true];
+        yield 'candidate predates the opening' => [[], [
+            'condition_wait_resolution_clock' => [
+                'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+                'resolved_at' => '2026-12-01T00:00:00.000000Z',
+            ],
+        ]];
+    }
+
     #[DataProvider('signalPriorClockCases')]
     public function testRunnerKeepsPortableTimeAcrossDeliveredSignalOnFirstExecutionAndReplay(
         bool $select,

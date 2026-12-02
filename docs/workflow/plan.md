@@ -280,6 +280,13 @@ The contract pins:
   primitive. Replay must produce identical decisions regardless of
   host wall-clock state.
 
+The portable worker clock can also use the recorded resolution instant of a
+resumed root condition. A Core claim offers the instant with the matching
+physical wait ID when the worker supports `condition_wait_resolution_clock`.
+An offline reader needs support for that capability to verify an exported
+history containing the versioned clock. Ordinary embedded execution uses the
+resolution it records before resuming the workflow.
+
 The exit criterion "replay never depends on ambient `Carbon::now()`"
 is verified by `tests/Feature/V2/V2DeterministicTimeReplayTest.php`,
 which freezes `Carbon::setTestNow()` to a value far from the
