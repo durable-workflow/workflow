@@ -49,7 +49,7 @@ final class FanOutWidthProbe
      * @param 'activity'|'child' $kind
      * @return array{
      *     width: int,
-     *     scheduling: array{seconds: float, queries: int, sql_seconds: float},
+     *     scheduling: array{seconds: float, queries: int, sql_seconds: float, longest_job_seconds: float, jobs: int},
      *     members: array{seconds: float, queries: int, tasks: int},
      *     final: array{seconds: float, queries: int, sql_seconds: float},
      *     workflow_task_seconds: float,
@@ -73,7 +73,28 @@ final class FanOutWidthProbe
         $workflow->start($width, $payloadBytes);
         $rootRunId = $workflow->runId();
 
-        $scheduling = $this->measure(fn () => $this->runOnly($this->readyRootWorkflowTask($rootRunId)));
+        $task = $this->readyRootWorkflowTask($rootRunId);
+        $passes = [];
+        do {
+            $passes[] = $this->measure(fn () => $this->runOnly($task));
+            $task = WorkflowTask::query()
+                ->where('workflow_run_id', $rootRunId)
+                ->where('task_type', TaskType::Workflow->value)
+                ->where('status', TaskStatus::Ready->value)
+                ->where('payload->resume_reason', 'parallel_child_scheduling')
+                ->first();
+
+            if ($task !== null && count($passes) >= $width) {
+                throw new RuntimeException('The fan-out scheduling jobs failed to make progress.');
+            }
+        } while ($task instanceof WorkflowTask);
+        $scheduling = [
+            'seconds' => array_sum(array_column($passes, 'seconds')),
+            'queries' => array_sum(array_column($passes, 'queries')),
+            'sql_seconds' => array_sum(array_column($passes, 'sql_seconds')),
+            'longest_job_seconds' => max(array_column($passes, 'seconds')),
+            'jobs' => count($passes),
+        ];
 
         $memberTasks = 0;
         $members = $this->measure(function () use ($rootRunId, $refreshMemberProjections, &$memberTasks): void {

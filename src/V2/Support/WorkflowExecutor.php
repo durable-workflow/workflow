@@ -75,6 +75,8 @@ final class WorkflowExecutor
      * An oversized ordinary deadline close cancelled one bounded batch of
      * open work; the run is still open and its close continues (#1116).
      */
+    private const PARALLEL_CHILD_SCHEDULING_BATCH = 256;
+
     public const DEADLINE_CLOSING = 'closing';
 
     /**
@@ -154,6 +156,13 @@ final class WorkflowExecutor
      */
     public function closeExpiredDeadline(WorkflowRun $run, WorkflowTask $task): string
     {
+        $childRelations = [
+            'childLinks.childRun.instance.currentRun',
+            'childLinks.childRun.failures',
+            'childLinks.childRun.historyEvents',
+        ];
+        $schedulingChildren = ($task->payload['resume_reason'] ?? null) === 'parallel_child_scheduling'
+            && ! $this->deadlineExpired($run);
         $sample = WorkflowExecutionProfile::begin('initial_history_load');
         try {
             $run->load([
@@ -165,9 +174,7 @@ final class WorkflowExecutor
                 'commands',
                 'updates',
                 'historyEvents',
-                'childLinks.childRun.instance.currentRun',
-                'childLinks.childRun.failures',
-                'childLinks.childRun.historyEvents',
+                ...($schedulingChildren ? ['childLinks'] : $childRelations),
             ]);
         } finally {
             WorkflowExecutionProfile::finish($sample);
@@ -177,6 +184,9 @@ final class WorkflowExecutor
             return self::DEADLINE_NOT_EXPIRED;
         }
 
+        if ($schedulingChildren) {
+            $run->loadMissing($childRelations);
+        }
         $cascadeBudget = null;
         if ($this->cancelOpenWorkBatchBeforeDeadlineClose($run, $task, $cascadeBudget)) {
             return self::DEADLINE_CLOSING;
@@ -2356,7 +2366,53 @@ final class WorkflowExecutor
             'run' => $run->id,
             'models' => [],
         ];
+        $boundedChildScheduling = $current::class === AllCall::class
+            && count($dispatchDescriptors) > self::PARALLEL_CHILD_SCHEDULING_BATCH;
+
+        foreach ($dispatchDescriptors as $descriptor) {
+            if (! $descriptor['call'] instanceof ChildWorkflowCall || $descriptor['call']->reservation !== null) {
+                $boundedChildScheduling = false;
+                break;
+            }
+        }
+
         try {
+            if ($boundedChildScheduling) {
+                $missing = [];
+                foreach ($dispatchDescriptors as $descriptor) {
+                    $itemSequence = $sequence + $descriptor['offset'];
+                    if (ChildRunHistory::startedEventForSequence($run, $itemSequence) === null
+                        && ChildRunHistory::scheduledEventForSequence($run, $itemSequence) === null
+                        && ChildRunHistory::latestLinkForSequence($run, $itemSequence) === null) {
+                        $missing[] = $descriptor;
+                    }
+                }
+                if ($missing !== []) {
+                    foreach (array_slice($missing, 0, self::PARALLEL_CHILD_SCHEDULING_BATCH) as $descriptor) {
+                        if (! $this->dispatchMissingParallelChild(
+                            $run,
+                            $task,
+                            $descriptor,
+                            $group,
+                            $sequence + $descriptor['offset'],
+                            ParallelChildGroup::payloadForPath($descriptor['group_path'])
+                        )) {
+                            return null;
+                        }
+                    }
+                    if (count($missing) === count($group->scheduledTasks)
+                        && ! $this->hasUnconsumedParallelChildFailure($run, $sequence, $dispatchDescriptors)) {
+                        return $this->finishParallelDispatch($run, $task, $frame, $leafDescriptors, $group);
+                    }
+                    $next = $this->requeueWorkflowStep($run, $task, 'parallel_child_scheduling');
+                    foreach ($group->scheduledTasks as $scheduledTask) {
+                        TaskDispatcher::dispatch($scheduledTask);
+                    }
+
+                    return $next;
+                }
+            }
+
             foreach ($dispatchDescriptors as $descriptor) {
                 if (! $this->dispatchParallelMember($run, $task, $descriptor, $group)) {
                     return null;
@@ -2366,6 +2422,28 @@ final class WorkflowExecutor
             $this->groupParentRows = null;
         }
         return $this->finishParallelDispatch($run, $task, $frame, $leafDescriptors, $group);
+    }
+
+    /** @param list<array{offset: int}> $descriptors */
+    private function hasUnconsumedParallelChildFailure(WorkflowRun $run, int $sequence, array $descriptors): bool
+    {
+        foreach ($descriptors as $descriptor) {
+            $resolution = ChildRunHistory::resolutionEventForSequence($run, $sequence + $descriptor['offset']);
+            if ($resolution !== null && $resolution->event_type !== HistoryEventType::ChildRunCompleted) {
+                return true;
+            }
+        }
+
+        $last = $sequence + count($descriptors) - 1;
+
+        return $run->childLinks()
+            ->where('link_type', 'child_workflow')
+            ->whereBetween('sequence', [$sequence, $last])
+            ->whereHas('childRun', static fn ($query) => $query->whereIn('status', [
+                RunStatus::Failed->value,
+                RunStatus::Cancelled->value,
+                RunStatus::Terminated->value,
+            ]))->exists();
     }
 
     /**
@@ -7566,6 +7644,11 @@ final class WorkflowExecutor
             $this->taskWorkflow->cancelPendingWorkflowLogs($this->taskWorkflow->executionCursor());
         }
 
+        return $this->requeueWorkflowStep($run, $task, 'pending_update_failed');
+    }
+
+    private function requeueWorkflowStep(WorkflowRun $run, WorkflowTask $task, string $reason): WorkflowTask
+    {
         $run->forceFill([
             'status' => RunStatus::Waiting,
             'last_progress_at' => now(),
@@ -7584,16 +7667,25 @@ final class WorkflowExecutor
             'status' => TaskStatus::Ready->value,
             'available_at' => now(),
             'payload' => [
-                'resume_reason' => 'pending_update_failed',
+                'resume_reason' => $reason,
             ],
             'connection' => $run->connection,
             'queue' => $run->queue,
             'compatibility' => $run->compatibility,
         ]);
 
-        $this->projectRun(
-            $run->fresh(['instance', 'tasks', 'activityExecutions', 'timers', 'failures', 'historyEvents'])
-        );
+        $sample = WorkflowExecutionProfile::begin('scheduling_continuation_projection');
+        try {
+            $projectionRun = $run->fresh(['instance', 'tasks', 'activityExecutions', 'timers', 'failures', 'historyEvents']);
+            $projection = $this->historyProjectionRole();
+            if ($reason === 'parallel_child_scheduling' && $projection instanceof DefaultHistoryProjectionRole) {
+                RunSummaryProjector::project($projectionRun, disposableRun: true);
+            } else {
+                $projection->projectRun($projectionRun);
+            }
+        } finally {
+            WorkflowExecutionProfile::finish($sample);
+        }
 
         return $nextTask;
     }

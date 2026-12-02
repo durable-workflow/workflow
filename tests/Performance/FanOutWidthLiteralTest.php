@@ -100,9 +100,10 @@ final class FanOutWidthLiteralTest extends TestCase
         ], $literal['output']);
 
         foreach (['scheduling', 'final'] as $phase) {
+            $isBatchedScheduling = $phase === 'scheduling' && $literal['scheduling']['jobs'] > 1;
             $this->assertLessThan(
-                self::MAX_WORKFLOW_TASK_SECONDS,
-                $literal[$phase]['seconds'],
+                $isBatchedScheduling ? 30.0 : self::MAX_WORKFLOW_TASK_SECONDS,
+                $phase === 'scheduling' ? $literal['scheduling']['longest_job_seconds'] : $literal['final']['seconds'],
                 "The {$phase} workflow task would outlast the default queue job timeout.\n{$report}",
             );
             $this->assertLessThanOrEqual(
