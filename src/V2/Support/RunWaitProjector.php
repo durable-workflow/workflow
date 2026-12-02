@@ -140,6 +140,8 @@ final class RunWaitProjector
      */
     public static function projectActivityWait(WorkflowRun $run, string $executionId, array $activity): bool
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $waitModel = self::waitModel();
         $waitId = 'activity:' . $executionId;
         $projectionId = self::projectionId($run->id, $waitId);
@@ -163,6 +165,9 @@ final class RunWaitProjector
         $run->unsetRelation('waits');
 
         return true;
+        } finally {
+            \generalFanOutProfile('RunWaitProjector::projectActivityWait', $generalProfileStart);
+        }
     }
 
     /**
@@ -171,6 +176,8 @@ final class RunWaitProjector
      */
     public static function project(WorkflowRun $run, ?array $waits = null, bool $collectRows = true): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $waits ??= RunWaitView::forRun($run);
         $waitModel = self::waitModel();
         $seen = [];
@@ -205,6 +212,9 @@ final class RunWaitProjector
         $run->unsetRelation('waits');
 
         return $projected;
+        } finally {
+            \generalFanOutProfile('RunWaitProjector::project', $generalProfileStart);
+        }
     }
 
     /**

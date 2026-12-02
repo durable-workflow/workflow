@@ -48,6 +48,8 @@ final class HistoryTimeline
      */
     public static function iterateFromHistory(WorkflowRun $run, ?string $activityExecutionId = null): \Generator
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $run->loadMissing(['historyEvents', 'commands', 'tasks', 'activityExecutions', 'timers', 'failures']);
 
         /** @var Collection<string, WorkflowCommand> $commands */
@@ -91,6 +93,9 @@ final class HistoryTimeline
             }
 
             yield self::mapEvent($event, $commands, $tasks, $activities, $timers, $failures);
+        }
+        } finally {
+            \generalFanOutProfile('HistoryTimeline::iterateFromHistory', $generalProfileStart);
         }
     }
 

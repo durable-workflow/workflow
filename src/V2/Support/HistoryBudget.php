@@ -62,6 +62,8 @@ final class HistoryBudget
      */
     public static function forRun(WorkflowRun $run): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $run->loadMissing('historyEvents');
 
         $historyEventCount = $run->historyEvents->count();
@@ -70,6 +72,9 @@ final class HistoryBudget
         $historyFanOut = self::maxParallelFanOut($run);
 
         return self::summarize($historyEventCount, $historySizeBytes, $historyFanOut);
+        } finally {
+            \generalFanOutProfile('HistoryBudget::forRun', $generalProfileStart);
+        }
     }
 
     /**

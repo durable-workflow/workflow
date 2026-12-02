@@ -36,7 +36,12 @@ final class RunActivityView
         bool $useDurableHistory = true,
         bool $decodePayloads = true,
     ): array {
+        $generalProfileStart = hrtime(true);
+        try {
         return self::activityStates($run, $useDurableHistory, $decodePayloads);
+        } finally {
+            \generalFanOutProfile('RunActivityView::activitiesForRun', $generalProfileStart);
+        }
     }
 
     /**

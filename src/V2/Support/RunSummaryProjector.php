@@ -127,6 +127,8 @@ final class RunSummaryProjector
 
     public static function project(WorkflowRun $run): WorkflowRunSummary
     {
+        $generalProfileStart = hrtime(true);
+        try {
         if (ImportedLineageReferences::imported($run)) {
             RunInstanceMetadata::detachForeign($run);
         }
@@ -564,6 +566,9 @@ final class RunSummaryProjector
         RunLineageProjector::project($run);
 
         return $summary;
+        } finally {
+            \generalFanOutProfile('RunSummaryProjector::project', $generalProfileStart);
+        }
     }
 
     public static function projectRepairedWorkflowTask(WorkflowRun $run, WorkflowTask $task): WorkflowRunSummary
