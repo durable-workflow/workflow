@@ -11114,6 +11114,14 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             $retryStarted->payload['retry_of_child_workflow_run_id'] ?? null,
         );
 
+        $failedChild = WorkflowRun::query()->findOrFail($childLink->child_workflow_run_id);
+        $detail = RunDetailView::forRun($failedChild);
+        $this->assertSame($retryRun->id, $detail['current_run_id']);
+        $this->assertSame('child_retry_lineage', $detail['current_run_source']);
+        $export = HistoryExport::forRun($failedChild);
+        $this->assertSame($retryRun->id, $export['workflow']['current_run_id']);
+        $this->assertSame('child_retry_lineage', $export['workflow']['current_run_source']);
+
         // Every supervision of the child now names the retry run.
         $this->assertSame(
             array_fill(0, $hops, $retryRun->id),
