@@ -10,10 +10,13 @@ use RuntimeException;
 /**
  * Loader for the packaged, machine-readable SDK neutrality contract.
  *
- * The platform ships PHP, Python, and Rust SDKs and tracks Go as an approved
- * prototype. The embedded Laravel engine and replay owner is the
- * `durable-workflow/workflow` package. Public contracts must support the Go
- * prototype and future TypeScript, Java, and .NET SDKs without protocol redesign.
+ * The platform ships a deliberately narrow set of first-party SDKs
+ * (PHP `durable-workflow/sdk`, Python `durable_workflow`, and Rust
+ * `durable-workflow`). The `durable-workflow/workflow` package remains the
+ * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
+ * Go is an approved prototype with conformance pending. Public contracts must
+ * support Go and future TypeScript, Java, and .NET SDKs without protocol
+ * redesign.
  *
  * The exact field-shape authority ships at
  * `resources/sdk-neutrality-contract.json`. This class re-exports that
