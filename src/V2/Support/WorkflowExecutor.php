@@ -4725,14 +4725,15 @@ final class WorkflowExecutor
             return null;
         }
 
+        $now = now();
         /** @var WorkflowTask $signalTask */
         $signalTask = WorkflowTask::query()->create([
             'workflow_run_id' => $run->id,
             'namespace' => $run->namespace,
             'task_type' => TaskType::Workflow->value,
             'status' => TaskStatus::Ready->value,
-            'available_at' => now(),
-            'payload' => WorkflowTaskPayload::forSignal($signal),
+            'available_at' => $now,
+            'payload' => WorkflowTaskPayload::forSignal($signal, $now),
             'connection' => $run->connection,
             'queue' => $run->queue,
             'compatibility' => $run->compatibility,

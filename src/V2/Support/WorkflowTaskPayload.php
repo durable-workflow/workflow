@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Workflow\V2\Support;
 
+use Carbon\CarbonInterface;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRunSummary;
@@ -30,7 +31,7 @@ final class WorkflowTaskPayload
     /**
      * @return array<string, mixed>
      */
-    public static function forSignal(WorkflowSignal $signal): array
+    public static function forSignal(WorkflowSignal $signal, ?CarbonInterface $taskCreatedAt = null): array
     {
         return array_filter([
             'workflow_wait_kind' => 'signal',
@@ -41,6 +42,9 @@ final class WorkflowTaskPayload
             'signal_name' => $signal->signal_name,
             'signal_wait_id' => $signal->signal_wait_id,
             'workflow_command_id' => $signal->workflow_command_id,
+            ConditionWaitResolutionClock::CLOCK_FIELD => $taskCreatedAt === null
+                ? null
+                : ConditionWaitResolutionClock::at($taskCreatedAt),
         ], static fn (mixed $value): bool => $value !== null);
     }
 
