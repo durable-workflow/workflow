@@ -41,12 +41,12 @@ round-trip with identical observable behaviour:
 
 | Wire shape | PHP type | Python type | Go type |
 | --- | --- | --- | --- |
-| `null` | `null` | `None` | `nil`, including nil pointers, interfaces, slices, maps, and byte slices |
+| `null` | `null` | `None` | `nil`, including nil pointers, interfaces, supported slices, and supported string-keyed maps. Typed decoding into `[]byte` yields a nil slice. |
 | `boolean` | `bool` | `bool` | `bool` |
-| `integer` | `int` | `int` | Signed integer types and unsigned integer types through `math.MaxInt64`. Decoding into `any` yields `int64`. |
+| `integer` | `int` | `int` | Signed integer types and unsigned integer types through `math.MaxInt64`. `uintptr` and `time.Duration` require explicit conversion. Decoding into `any` yields `int64`. |
 | `double` | `float` | `float` | Finite `float32` and `float64`, including negative zero |
 | `string` | `string` | `str` | UTF-8 `string` |
-| `bytes` | `AvroBinaryValue` | `bytes` | Non-nil `[]byte`, including an empty slice |
+| `bytes` | `AvroBinaryValue` | `bytes` | Non-nil `[]byte`. Typed decoding of zero-length bytes yields a non-nil empty slice. |
 | `ArrayValue` | indexed `array<int, mixed>` | `list[Any]` | Go arrays and non-nil slices other than byte slices |
 | `MapValue` | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` | String-keyed maps and structs using `json` field names |
 
@@ -92,7 +92,11 @@ must adapt the value back at the consumer.
 | Python `datetime` / `date` / `time` | Avro `StringValue` containing ISO 8601 text | PHP `string` (parse with `Carbon`/`DateTimeImmutable`) | Time zone is preserved when the producer emits a tz-aware `datetime`; naive datetimes are wire-ambiguous and SHOULD be avoided. |
 | Python `UUID` | Avro `StringValue` | PHP `string` | Parse on the consumer with `Ramsey\Uuid\Uuid::fromString()` or equivalent. |
 | Empty PHP `array` `[]` | Avro `ArrayValue` | Python `list` | PHP uses `array_is_list()`, so `[]` is a list. Use `AvroMapValue::fromPairs([])` when the intended value is an empty map. |
-| Go `time.Time` through an explicit adapter | Avro `StringValue` containing RFC 3339 text with an offset and up to nine fractional digits | PHP `string`, Python `str`, Rust `String` | Use an explicit consumer-side time adapter when a time object is needed. Preserve the text when the consumer's time type has lower precision. |
+| Go `time.Time` | Avro `StringValue` containing RFC 3339 text with an offset and up to nine fractional digits | PHP `string`, Python `str`, Rust `String` | Use an explicit consumer-side time adapter when a time object is needed. Preserve the text when the consumer's time type has lower precision. |
+
+The Go codec applies its built-in RFC 3339 mapping to a `time.Time` value or
+destination. A Go decoder targeting `any` receives the string branch as
+`string`. An application can also pass an RFC 3339 string directly.
 
 For a portable duration, an application can define a field such as
 `timeout_ns` with a signed 64-bit nanosecond value. It uses the regular Avro
@@ -181,7 +185,9 @@ The sample app's polyglot smoke is a release gate alongside the
 sdk-python integration tests: a regression in either is a release
 blocker for both packages.
 
-Go qualification needs byte-exact shared Avro fixtures and Go mapping cases
+The [Go byte-slice change](https://github.com/durable-workflow/sdk-go/pull/15)
+adds the typed nil and empty bytes assertions. Go qualification needs
+byte-exact shared Avro fixtures and Go mapping cases
 for int64 limits, unsigned overflow, negative zero, non-finite float
 rejection, nil and empty collections, sorted map keys, and time strings
 with an offset and fractional seconds. It also needs a published-artifact
