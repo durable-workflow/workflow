@@ -226,9 +226,19 @@ class CacheLongPollWakeStore implements LongPollWakeStore
             ->select('workflow_instance_id')
             ->whereKey($task->workflow_run_id)
             ->where('workflow_instance_id', '!=', '');
-        $namespace = WorkflowInstance::query()
-            ->where('id', '=', $instanceId)
-            ->value('namespace');
+        $instances = WorkflowInstance::query();
+        $connection = $instances->getModel()->getConnection();
+        $stored = TaskScopeMemo::remember(
+            'long-poll-namespace:'.spl_object_id($connection).':'.$task->workflow_run_id,
+            static function () use ($instances, $instanceId): ?array {
+                $instance = $instances->where('id', '=', $instanceId)->first(['namespace']);
+
+                // A stored unnamed namespace can be reused during this task.
+                // A missing instance may still be committed by another writer.
+                return $instance === null ? null : [$instance->namespace];
+            },
+        );
+        $namespace = $stored[0] ?? null;
 
         return is_string($namespace) && $namespace !== '' ? $namespace : null;
     }
