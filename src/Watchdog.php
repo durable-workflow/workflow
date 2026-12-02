@@ -7,8 +7,10 @@ namespace Workflow;
 use Illuminate\Bus\Queueable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Contracts\Database\ConcurrencyErrorDetector;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\QueryException;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Carbon;
@@ -66,12 +68,25 @@ class Watchdog implements ShouldBeEncrypted, ShouldQueue
         ): void {
             $generation = self::newGeneration();
 
-            if (! CacheThrottle::acquire(
-                self::LOOP_THROTTLE_KEY,
-                $generation,
-                self::bootstrapWindow($timeout),
-                self::CACHE_KEY,
-            ) || Cache::has(self::CACHE_KEY)) {
+            try {
+                if (! CacheThrottle::acquire(
+                    self::LOOP_THROTTLE_KEY,
+                    $generation,
+                    self::bootstrapWindow($timeout),
+                    self::CACHE_KEY,
+                ) || Cache::has(self::CACHE_KEY)) {
+                    return;
+                }
+            } catch (QueryException $exception) {
+                $driverException = $exception->getPrevious() ?? $exception;
+                if (! app(ConcurrencyErrorDetector::class)->causedByConcurrencyError($driverException)) {
+                    throw $exception;
+                }
+
+                // Laravel calls wake before it dequeues a job. Let the next poll
+                // retry the throttle after the competing cache writer finishes.
+                report($exception);
+
                 return;
             }
 
