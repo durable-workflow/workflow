@@ -2516,6 +2516,12 @@ final class WorkflowExecutor
                 return $this->resumeParallelSelection($run, $task, $frame, $groupSize, $group, $selection);
             }
         } elseif ($group->failure !== null) {
+            foreach ($group->scheduledTasks as $scheduledTask) {
+                if ($scheduledTask->task_type === TaskType::Workflow && $scheduledTask->workflow_run_id !== $run->id) {
+                    TaskDispatcher::dispatch($scheduledTask);
+                }
+            }
+
             return $this->resumeParallelFailure($run, $task, $frame, $groupSize, $group);
         }
         if (! $group->pending) {
