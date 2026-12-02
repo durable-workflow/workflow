@@ -93,7 +93,8 @@ final class EmbeddedV2ImportContract
                 'partial_or_interrupted_import' => 'no imported rows are committed when the transaction rolls back',
                 'retry_same_bundle' => 'returns already_imported when namespace, import source, run_id and import_dedupe_key match',
                 'conflicting_existing_run' => 'rejected before writing any rows',
-                'live_current_run' => 'target.live_current_run rejects, with no rows committed, an import that would become current, outrank by run number, or become the continue-as-new lineage tail over a non-terminal run of the same instance; target.current_run_changed rejects a current-run change observed while the import locks the instance; target.current_run_missing rejects an instance whose current-run pointer names no run',
+                'live_current_run' => 'target.live_current_run rejects, with no rows committed, an import that would become current or outrank by run number a non-terminal run of the same instance, or after which run resolution would not select the live run, existing or imported; target.current_run_changed rejects a current-run pointer to a run outside the instance found while the import locks it; target.current_run_missing rejects an instance whose current-run pointer names no run; a dry run reports each of these refusals',
+                'run_number_conflict' => 'target.run_number_conflict rejects, before writing any rows and in a dry run, a run whose run number another run of the instance already has',
                 'predecessor_with_successor' => 'target.predecessor_has_successor rejects, before writing any rows, a run whose WorkflowStarted continued_from_run_id already has a successor in the target instance',
             ],
             'visibility_and_audit' => [
