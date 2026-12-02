@@ -26,6 +26,7 @@ use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
+use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\QueryStateReplayer;
 use Workflow\V2\Support\RunDetailView;
 use Workflow\V2\Support\RunSummaryProjector;
@@ -79,7 +80,15 @@ final class V2AwaitWorkflowTest extends TestCase
         $this->assertFalse($conditionWait['task_backed']);
         $this->assertSame('Waiting for condition.', $conditionWait['summary']);
 
-        $update = $workflow->attemptUpdate('approve', true);
+        $resolvedAt = now()
+            ->addMinute()
+            ->setMicrosecond(123456);
+        Carbon::setTestNow($resolvedAt);
+        try {
+            $update = $workflow->attemptUpdate('approve', true);
+        } finally {
+            Carbon::setTestNow(null);
+        }
 
         $this->assertTrue($update->accepted());
         $this->assertTrue($update->completed());
@@ -93,6 +102,16 @@ final class V2AwaitWorkflowTest extends TestCase
 
         $this->assertSame(9, $workflow->summary()?->history_event_count);
         $this->assertTrue($workflow->summary()?->continue_as_new_recommended);
+
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $export = HistoryExport::forRun($run);
+        $resolution = collect($export['history_events'])->firstWhere('type', 'ConditionWaitSatisfied');
+        $this->assertIsArray($resolution);
+        $this->assertSame($resolvedAt->toJSON(), $resolution['recorded_at']);
+        $this->assertSame([
+            'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+            'resolved_at' => $resolution['recorded_at'],
+        ], $resolution['payload']['condition_wait_resolution_clock']);
 
         $this->assertSame([
             'StartAccepted',

@@ -8107,7 +8107,7 @@ final class WorkflowExecutor
             return $existingEvent;
         }
 
-        return WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, array_filter([
+        $payload = array_filter([
             'condition_wait_id' => $waitId,
             'condition_key' => $current->conditionKey,
             'condition_definition_fingerprint' => $current->conditionDefinitionFingerprint,
@@ -8115,7 +8115,11 @@ final class WorkflowExecutor
             'timer_id' => $timer?->id,
             'timeout_seconds' => $current instanceof AwaitWithTimeoutCall ? $current->seconds : null,
             ...($parallelMetadata ?? []),
-        ], static fn (mixed $value): bool => $value !== null), $task);
+        ], static fn (mixed $value): bool => $value !== null);
+
+        return $parallelMetadata === null
+            ? WorkflowHistoryEvent::recordEmbeddedConditionWaitSatisfied($run, $payload, $task)
+            : WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, $payload, $task);
     }
 
     private function recordConditionWaitTimedOut(

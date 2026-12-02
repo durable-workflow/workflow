@@ -78,7 +78,7 @@ final class WorkflowFiberRunner
     private array $openTimerWaits = [];
 
     /**
-     * @var array<int, array{result: bool, recorded_at: CarbonInterface|null}>
+     * @var array<int, array{result: bool, recorded_at: CarbonInterface|null, resolution_clock: CarbonInterface|null}>
      */
     private array $recordedConditionOutcomes = [];
 
@@ -815,16 +815,16 @@ final class WorkflowFiberRunner
                     ? null
                     : ($this->recordedConditionOutcomes[$historySequence] ?? null);
 
-                // Portable time (.github#215): a satisfied wait keeps the value
-                // read before it, because ConditionWaitSatisfied is written only
-                // after this task completes. A timeout reads its fired timer.
+                // A portable resolution instant was known when the wait first
+                // returned. Legacy satisfied waits keep the prior clock because
+                // the insertion time wasn't available then. Timeouts use timer evidence.
                 if ($recorded !== null) {
                     ++$this->sequence;
                     $this->sendToWorkflow(
                         $recorded['result'],
                         $recorded['recorded_at'],
                         replayClockV1: $recorded['result']
-                            ? $this->currentReplayClockV1()
+                            ? ($recorded['resolution_clock'] ?? $this->currentReplayClockV1())
                             : $this->conditionTimeoutReplayClockV1($historySequence),
                     );
 
@@ -2203,7 +2203,7 @@ final class WorkflowFiberRunner
 
     /**
      * @param list<array<string, mixed>> $historyEvents
-     * @return array<int, array{result: bool, recorded_at: CarbonInterface|null}>
+     * @return array<int, array{result: bool, recorded_at: CarbonInterface|null, resolution_clock: CarbonInterface|null}>
      */
     private static function indexRecordedConditionOutcomes(array $historyEvents): array
     {
@@ -2245,6 +2245,9 @@ final class WorkflowFiberRunner
             $outcomes[$sequence] = [
                 'result' => $type === 'ConditionWaitSatisfied',
                 'recorded_at' => self::eventRecordedAt($event, $payload, ['fired_at']),
+                'resolution_clock' => $type === 'ConditionWaitSatisfied'
+                    ? ConditionWaitResolutionClock::read($payload['condition_wait_resolution_clock'] ?? null)
+                    : null,
             ];
         }
 

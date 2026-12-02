@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use WeakMap;
 use Workflow\Traits\ResolvesStorageConnection;
 use Workflow\V2\Enums\HistoryEventType;
+use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExecutionTracing;
 use Workflow\V2\Support\ExternalPayloads;
@@ -187,6 +188,26 @@ class WorkflowHistoryEvent extends Model
     }
 
     /**
+     * The embedded executor records a root condition's decision before resuming
+     * user code. Use that exact time for both the legacy clock and the portable payload.
+     *
+     * @internal
+     * @param array<string, mixed> $payload
+     */
+    public static function recordEmbeddedConditionWaitSatisfied(
+        WorkflowRun $run,
+        array $payload,
+        WorkflowTask $task
+    ): self {
+        return self::appendEvents(
+            $run,
+            [[HistoryEventType::ConditionWaitSatisfied, $payload, $task, null, null]],
+            runLockHeld: false,
+            recordConditionResolutionClock: true,
+        )[0];
+    }
+
+    /**
      * @internal The caller holds the run's write lock on the history connection.
      * @param array<string, mixed> $payload
      */
@@ -353,8 +374,12 @@ class WorkflowHistoryEvent extends Model
      * }> $events
      * @return non-empty-list<self>
      */
-    private static function appendEvents(WorkflowRun $run, array $events, bool $runLockHeld): array
-    {
+    private static function appendEvents(
+        WorkflowRun $run,
+        array $events,
+        bool $runLockHeld,
+        bool $recordConditionResolutionClock = false,
+    ): array {
         $prepared = [];
         foreach ($events as [$eventType, $payload, $task, $command, $terminalHistory]) {
             if ($eventType === HistoryEventType::MemoUpserted) {
@@ -390,7 +415,12 @@ class WorkflowHistoryEvent extends Model
         $recorded = ConfiguredV2Models::query('history_event_model', self::class)
             ->getModel()
             ->getConnection()
-            ->transaction(static function () use ($run, $prepared, $runLockHeld): array {
+            ->transaction(static function () use (
+                $run,
+                $prepared,
+                $runLockHeld,
+                $recordConditionResolutionClock
+            ): array {
                 [$lockedRun, $sequence] = self::readAppendPosition($run, $runLockHeld);
                 // A metered completion (#930) charges each event as stored,
                 // and the run row whose history position it advances.
@@ -409,6 +439,9 @@ class WorkflowHistoryEvent extends Model
                 ]) {
                     $sequence += $offset === 0 ? 0 : 1;
                     $now = now();
+                    if ($recordConditionResolutionClock) {
+                        $payload['condition_wait_resolution_clock'] = ConditionWaitResolutionClock::at($now);
+                    }
                     $storedPayload = self::snapshotPayload($payload, $taskModel, $commandModel, $terminalHistory);
                     $meter?->chargeEvent($eventType->value, $storedPayload);
                     $meter?->chargeRows(1);

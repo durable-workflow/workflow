@@ -614,6 +614,7 @@ final class HistoryEventPayloadContract
         ],
         'ConditionWaitSatisfied' => [
             'condition_wait_id',
+            'condition_wait_resolution_clock',
             'condition_wait_occurrence_id',
             'condition_key',
             'condition_definition_fingerprint',
