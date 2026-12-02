@@ -99,6 +99,7 @@ use Workflow\V2\Support\WorkflowCommandNormalizer;
 use Workflow\V2\Support\WorkflowExecutionGate;
 use Workflow\V2\Support\WorkflowFiberRunner;
 use Workflow\V2\Support\WorkflowReplayer;
+use Workflow\V2\Support\WorkflowStepHistory;
 use Workflow\V2\Support\WorkflowTaskOwnership;
 use Workflow\V2\Support\WorkflowTaskPayload;
 use Workflow\V2\TaskWatchdog;
@@ -13914,11 +13915,14 @@ final class V2WorkflowTaskBridgeTest extends TestCase
 
     /**
      * A false wake reopens the same wait with the remaining time and can pin
-     * the signal view its predicate read with version markers.
+     * the signal view its predicate read with version markers. Markers never
+     * advance the run, so they need no confirmation.
      */
     #[DataProvider('unconfirmedReopenTerminals')]
-    public function testUnconfirmedMarkedReopenAcceptsRemainingTimeoutAndVersionMarkers(?string $terminal): void
-    {
+    public function testUnconfirmedMarkedReopenAcceptsRemainingTimeoutAndVersionMarkers(
+        bool $withReopen,
+        ?string $terminal,
+    ): void {
         Queue::fake();
         $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
         $worker = 'clock-worker';
@@ -13956,14 +13960,24 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             ...$reopen(45),
             'timeout_seconds' => null,
         ]])['reason']);
-        foreach ([[$marker], [$reopen(45), $marker, [
+        $timer = [
             'type' => 'start_timer',
             'delay_seconds' => 5,
-        ]]] as $advancing) {
+        ];
+        foreach ([[$marker, $timer], [$reopen(45), $marker, $timer]] as $advancing) {
             $this->assertSame('condition_wait_resolution_clock_confirmation_required', $complete($advancing)['reason']);
         }
 
-        $commands = [$reopen(45), $marker];
+        $confirmedReopen = $bridge->completeForLease(
+            $signalTask->id,
+            $worker,
+            [$reopen(45), $marker],
+            $protocol,
+            $waitId,
+        );
+        $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $confirmedReopen['reason']);
+
+        $commands = $withReopen ? [$reopen(45), $marker] : [$marker];
         if ($terminal !== null) {
             $commands[] = [
                 'type' => $terminal,
@@ -13998,8 +14012,9 @@ final class V2WorkflowTaskBridgeTest extends TestCase
 
     public static function unconfirmedReopenTerminals(): iterable
     {
-        yield 'reopen with a version marker' => [null];
-        yield 'reopen with a version marker and failure' => ['fail_workflow'];
+        yield 'reopen with a version marker' => [true, null];
+        yield 'reopen with a version marker and failure' => [true, 'fail_workflow'];
+        yield 'version marker alone' => [false, null];
     }
 
     /**
@@ -14058,6 +14073,139 @@ final class V2WorkflowTaskBridgeTest extends TestCase
             ConditionWaitResolutionClock::openMarkedWait($run->refresh())?->payload['condition_wait_id'],
         );
         $this->assertSame(1, $run->timers()->where('status', TimerStatus::Pending->value)->count());
+    }
+
+    /**
+     * The first retained checkpoint after a marked wait can carry the
+     * confirmation. It records the satisfaction once, and the completion on
+     * the same claim never records it again.
+     */
+    #[DataProvider('completionsAfterConfirmedCheckpoint')]
+    public function testRetainedCheckpointConfirmsAMarkedWaitOnce(bool $resendConfirmation): void
+    {
+        Queue::fake();
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $worker = 'clock-worker';
+        $protocol = WorkerProtocolVersion::VERSION;
+        [$run, $waitId, $conditionTimer] = $this->openMarkedWaitBesideTimer($bridge, $worker, besideTimer: false);
+        $signal = $this->recordReceivedSignal($run);
+        $signalTask = PendingMessageTask::createForRun($run);
+        $this->assertInstanceOf(WorkflowTask::class, $signalTask);
+        $claim = $bridge->claimStatus($signalTask->id, $worker, true);
+        $this->assertSame($waitId, $claim['condition_wait_resolution_clock_wait_id'] ?? null);
+        $attempt = $signalTask->refresh()
+->attempt_count;
+        $start = WorkflowStepHistory::nextDurableCommandSequence($run->refresh());
+        $prefix = [[
+            'type' => 'start_timer',
+            'delay_seconds' => 30,
+        ]];
+        $checkpoint = static fn (?string $confirmation, string $id = 'after-wait'): array => $bridge
+            ->checkpointLocalActivityPrefix(
+                $signalTask->id,
+                $worker,
+                $attempt,
+                $id,
+                $start,
+                $prefix,
+                $protocol,
+                $confirmation,
+            );
+        $satisfied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value);
+
+        $this->assertSame('condition_wait_resolution_clock_requires_completion', $checkpoint(null)['reason']);
+        $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $checkpoint('other-wait')['reason']);
+        $this->assertFalse((clone $satisfied)->exists());
+
+        $first = $checkpoint($waitId);
+        $this->assertTrue($first['checkpointed'], (string) $first['reason']);
+        $this->assertFalse($first['duplicate']);
+        $event = (clone $satisfied)->sole();
+        $this->assertSame($waitId, $event->payload['condition_wait_id']);
+        $this->assertSame(
+            $claim['condition_wait_resolution_clock'],
+            $event->payload['condition_wait_resolution_clock']
+        );
+        $this->assertTrue($run->historyEvents()
+            ->where('event_type', HistoryEventType::TimerScheduled->value)
+            ->where('sequence', '>', $event->sequence)
+            ->exists());
+        $this->assertSame(TimerStatus::Cancelled, $conditionTimer->refresh()->status);
+        $this->assertSame(SignalStatus::Applied, $signal->refresh()->status);
+
+        $duplicate = $checkpoint($waitId);
+        $this->assertTrue($duplicate['checkpointed'], (string) $duplicate['reason']);
+        $this->assertTrue($duplicate['duplicate']);
+        $this->assertSame('local_activity_checkpoint_mismatch', $checkpoint(null)['reason']);
+        $this->assertSame(1, (clone $satisfied)->count());
+
+        $completed = $bridge->completeForLease($signalTask->id, $worker, [[
+            'type' => 'complete_workflow',
+            'result' => Serializer::serialize(true),
+        ]], $protocol, $resendConfirmation ? $waitId : null);
+        $this->assertTrue($completed['completed'], (string) $completed['reason']);
+        $this->assertSame(RunStatus::Completed, $run->refresh()->status);
+        $this->assertSame(1, (clone $satisfied)->count());
+    }
+
+    public static function completionsAfterConfirmedCheckpoint(): iterable
+    {
+        yield 'completion repeats the confirmation' => [true];
+        yield 'completion omits the confirmation' => [false];
+    }
+
+    /**
+     * Local-activity preparation never carries a confirmation. On a signal
+     * resume with an open marked wait it waits until the confirmation commits.
+     */
+    public function testLocalActivityPreparationWaitsForACommittedConfirmation(): void
+    {
+        Queue::fake();
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $worker = 'clock-worker';
+        $protocol = WorkerProtocolVersion::VERSION;
+        [$run, $waitId] = $this->openMarkedWaitBesideTimer($bridge, $worker, besideTimer: false);
+        $this->recordReceivedSignal($run);
+        $signalTask = PendingMessageTask::createForRun($run);
+        $this->assertInstanceOf(WorkflowTask::class, $signalTask);
+        $this->assertTrue($bridge->claimStatus($signalTask->id, $worker, true)['claimed']);
+        $attempt = $signalTask->refresh()
+->attempt_count;
+        $start = WorkflowStepHistory::nextDurableCommandSequence($run->refresh());
+        $prepare = static fn (): array => $bridge->prepareLocalActivity(
+            $signalTask->id,
+            $worker,
+            $attempt,
+            $start,
+            'local-attempt-1',
+            [
+                'type' => 'record_local_activity',
+                'activity_type' => 'tests.after-wait',
+                'arguments' => Serializer::serializeWithCodec('avro', []),
+                'payload_codec' => 'avro',
+            ],
+            $protocol,
+        );
+
+        $this->assertSame('condition_wait_resolution_clock_requires_completion', $prepare()['reason']);
+
+        $confirmed = $bridge->checkpointLocalActivityPrefix(
+            $signalTask->id,
+            $worker,
+            $attempt,
+            'confirm-wait',
+            $start,
+            [],
+            $protocol,
+            $waitId,
+        );
+        $this->assertTrue($confirmed['checkpointed'], (string) $confirmed['reason']);
+        $this->assertTrue($run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)->exists());
+
+        $prepared = $prepare();
+        $this->assertTrue($prepared['prepared'], (string) ($prepared['reason'] ?? ''));
     }
 
     /**
