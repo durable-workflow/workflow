@@ -37,6 +37,11 @@ final class ChildClosureParentState
 
     public static function hydrate(WorkflowRun $parentRun): void
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $parentRun->loadMissing(['historyEvents', 'childLinks']);
+        } finally {
+            \generalFanOutProfile('ChildClosureParentState::hydrate', $generalProfileStart);
+        }
     }
 }

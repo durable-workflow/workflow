@@ -21,6 +21,8 @@ final class RunTimelineProjector
      */
     public static function project(WorkflowRun $run, ?iterable $entries = null, bool $collectRows = true): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $entryModel = self::entryModel();
         $seen = [];
         $projected = [];
@@ -89,6 +91,9 @@ final class RunTimelineProjector
         $run->unsetRelation('timelineEntries');
 
         return $projected;
+        } finally {
+            \generalFanOutProfile('RunTimelineProjector::project', $generalProfileStart);
+        }
     }
 
     /**

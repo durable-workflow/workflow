@@ -20,6 +20,8 @@ final class RunLineageView
      */
     public static function parentsForRun(WorkflowRun $run): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $run->loadMissing(['historyEvents', 'parentLinks', 'instance.runs.summary']);
 
         $entries = [];
@@ -76,6 +78,9 @@ final class RunLineageView
         }
 
         return array_values($entries);
+        } finally {
+            \generalFanOutProfile('RunLineageView::parentsForRun', $generalProfileStart);
+        }
     }
 
     /**
@@ -83,6 +88,8 @@ final class RunLineageView
      */
     public static function continuedWorkflowsForRun(WorkflowRun $run): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $run->loadMissing([
             'historyEvents',
             'childLinks.childRun.summary',
@@ -264,6 +271,9 @@ final class RunLineageView
         });
 
         return array_values($entries);
+        } finally {
+            \generalFanOutProfile('RunLineageView::continuedWorkflowsForRun', $generalProfileStart);
+        }
     }
 
     /**

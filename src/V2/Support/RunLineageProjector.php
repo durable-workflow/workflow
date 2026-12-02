@@ -28,6 +28,8 @@ final class RunLineageProjector
         ?array $parents = null,
         ?array $continuedWorkflows = null,
     ): array {
+        $generalProfileStart = hrtime(true);
+        try {
         $parents ??= RunLineageView::parentsForRun($run);
         $continuedWorkflows ??= RunLineageView::continuedWorkflowsForRun($run);
 
@@ -56,6 +58,9 @@ final class RunLineageProjector
         $run->unsetRelation('lineageEntries');
 
         return array_values(array_filter($projected));
+        } finally {
+            \generalFanOutProfile('RunLineageProjector::project', $generalProfileStart);
+        }
     }
 
     /**

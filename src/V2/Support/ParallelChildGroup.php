@@ -134,6 +134,8 @@ final class ParallelChildGroup
      */
     public static function metadataPathForSequence(WorkflowRun $run, int $sequence): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         // Each fan-out member looks up its own path. Index the loaded history
         // as far as each lookup needs instead of scanning it per member (#1231).
         /** @var WorkflowHistoryEvent|null $event */
@@ -166,6 +168,9 @@ final class ParallelChildGroup
         }
 
         return self::metadataPathFromPayload($event->payload);
+        } finally {
+            \generalFanOutProfile('ParallelChildGroup::metadataPathForSequence', $generalProfileStart);
+        }
     }
 
     /**
@@ -716,6 +721,8 @@ final class ParallelChildGroup
      */
     private static function hasOpenActivityMember(WorkflowRun $run, array $group): bool
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $start = $group['parallel_group_base_sequence'];
         $end = $start + $group['parallel_group_size'] - 1;
         // Mutable rows locate a candidate only. The current typed history must
@@ -741,6 +748,9 @@ final class ParallelChildGroup
         }
 
         return false;
+        } finally {
+            \generalFanOutProfile('ParallelChildGroup::hasOpenActivityMember', $generalProfileStart);
+        }
     }
 
     /**
@@ -857,6 +867,8 @@ final class ParallelChildGroup
         array $metadata,
         bool $lockHistoryForUpdate,
     ): bool {
+        $generalProfileStart = hrtime(true);
+        try {
         if ($metadata['parallel_group_size'] < 1) {
             return true;
         }
@@ -943,6 +955,9 @@ final class ParallelChildGroup
         }
 
         return true;
+        } finally {
+            \generalFanOutProfile('ParallelChildGroup::groupCompletedSuccessfully', $generalProfileStart);
+        }
     }
 
     /**

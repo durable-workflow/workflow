@@ -76,19 +76,21 @@ final class FanOutWidthProbe
         $scheduling = $this->measure(fn () => $this->runOnly($this->readyRootWorkflowTask($rootRunId)));
 
         $memberTasks = 0;
-        $members = $this->measure(function () use ($rootRunId, $refreshMemberProjections, &$memberTasks): void {
+        $members = $this->measure(function () use ($rootRunId, $refreshMemberProjections, $kind, $width, &$memberTasks): void {
             $role = $this->app->make(HistoryProjectionRole::class);
 
             if (! $refreshMemberProjections) {
                 $this->app->instance(HistoryProjectionRole::class, new MemberPhaseProjectionRole());
             }
 
+            $GLOBALS["general_fan_out_phase"] = "$kind:$width";
             try {
                 while (($task = $this->nextReadyTask($rootRunId)) !== null) {
                     $this->runOnly($task);
                     $memberTasks++;
                 }
             } finally {
+                unset($GLOBALS["general_fan_out_phase"]);
                 $this->app->instance(HistoryProjectionRole::class, $role);
             }
 

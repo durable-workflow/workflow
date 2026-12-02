@@ -127,6 +127,8 @@ final class RunSummaryProjector
 
     public static function project(WorkflowRun $run): WorkflowRunSummary
     {
+        $generalProfileStart = hrtime(true);
+        try {
         if (ImportedLineageReferences::imported($run)) {
             RunInstanceMetadata::detachForeign($run);
         }
@@ -598,6 +600,9 @@ final class RunSummaryProjector
         RunLineageProjector::project($run);
 
         return $summary;
+        } finally {
+            \generalFanOutProfile('RunSummaryProjector::project', $generalProfileStart);
+        }
     }
 
     public static function projectRepairedWorkflowTask(WorkflowRun $run, WorkflowTask $task): WorkflowRunSummary
@@ -629,6 +634,8 @@ final class RunSummaryProjector
         WorkflowHistoryEvent $event,
         WorkflowRunSummary $previous,
     ): ?WorkflowRunSummary {
+        $generalProfileStart = hrtime(true);
+        try {
         $waitId = self::nonEmptyString($previous->open_wait_id);
         if ($run->status !== RunStatus::Waiting || $previous->status !== RunStatus::Waiting->value
             || $previous->wait_kind !== 'child' || $previous->liveness_state !== 'waiting_for_child'
@@ -695,6 +702,9 @@ final class RunSummaryProjector
         RunTimelineProjector::projectChildResolutionEvent($run, $event);
 
         return $summary;
+        } finally {
+            \generalFanOutProfile('RunSummaryProjector::projectWaitingChildGroup', $generalProfileStart);
+        }
     }
 
     /**
@@ -1632,6 +1642,8 @@ final class RunSummaryProjector
         ?string $waitKind,
         string $livenessState,
     ): bool {
+        $generalProfileStart = hrtime(true);
+        try {
         if ($replayBlockedTask !== null) {
             return true;
         }
@@ -1663,6 +1675,9 @@ final class RunSummaryProjector
         }
 
         return $livenessState === 'repair_needed' && $waitKind === null;
+        } finally {
+            \generalFanOutProfile('RunSummaryProjector::taskProblemDetected', $generalProfileStart);
+        }
     }
 
     private static function workflowTaskProblemEvidence(WorkflowTask $task): bool
@@ -1687,6 +1702,8 @@ final class RunSummaryProjector
 
     private static function nextOpenTask(WorkflowRun $run): ?WorkflowTask
     {
+        $generalProfileStart = hrtime(true);
+        try {
         /** @var WorkflowTask|null $task */
         $task = $run->tasks
             ->filter(static fn (WorkflowTask $task): bool => in_array(
@@ -1730,6 +1747,9 @@ final class RunSummaryProjector
             ->first();
 
         return $task;
+        } finally {
+            \generalFanOutProfile('RunSummaryProjector::nextOpenTask', $generalProfileStart);
+        }
     }
 
     private static function replayBlockedTask(WorkflowRun $run): ?WorkflowTask

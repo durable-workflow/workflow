@@ -22,6 +22,8 @@ final class FailureSnapshots
      */
     public static function forRun(WorkflowRun $run): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $run->loadMissing(['historyEvents', 'failures']);
 
         $snapshots = [];
@@ -99,6 +101,9 @@ final class FailureSnapshots
         });
 
         return array_values($snapshots);
+        } finally {
+            \generalFanOutProfile('FailureSnapshots::forRun', $generalProfileStart);
+        }
     }
 
     /**

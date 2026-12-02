@@ -21,6 +21,8 @@ final class ActivityAttemptSnapshots
      */
     public static function forRun(WorkflowRun $run, bool $useDurableHistory = true): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $relations = ['activityExecutions.attempts'];
 
         if ($useDurableHistory) {
@@ -108,6 +110,9 @@ final class ActivityAttemptSnapshots
         }
 
         return $states;
+        } finally {
+            \generalFanOutProfile('ActivityAttemptSnapshots::forRun', $generalProfileStart);
+        }
     }
 
     /**
