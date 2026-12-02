@@ -1,8 +1,11 @@
 # Polyglot Codec Round-Trip Contract
 
 This document is the language-neutral contract for which payload values
-round-trip cleanly across the PHP and Python SDKs and which require an
-explicit codec adapter at the call site. It sits downstream of the SDK
+round-trip cleanly across SDKs and which require an explicit codec adapter
+at the call site. The Go mappings below define the prototype contract.
+Live interoperability remains part of the
+[Go qualification plan](https://github.com/durable-workflow/sdk-go/issues/1).
+This contract sits downstream of the SDK
 neutrality contract (`docs/architecture/sdk-neutrality.md`) and the
 codec-name advertisement rule (`codec_neutrality`), and is enforced by
 the platform conformance suite.
@@ -36,16 +39,16 @@ explicit adapter the workflow author writes before encode.
 These values have direct branches in the fixed Avro Value schema and
 round-trip with identical observable behaviour:
 
-| Wire shape | PHP type | Python type |
-| --- | --- | --- |
-| `null` | `null` | `None` |
-| `boolean` | `bool` | `bool` |
-| `integer` | `int` | `int` |
-| `double` | `float` | `float` |
-| `string` | `string` | `str` |
-| `bytes` | `AvroBinaryValue` | `bytes` |
-| `ArrayValue` | indexed `array<int, mixed>` | `list[Any]` |
-| `MapValue` | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` |
+| Wire shape | PHP type | Python type | Go type |
+| --- | --- | --- | --- |
+| `null` | `null` | `None` | `nil`, including nil pointers, interfaces, slices, maps, and byte slices |
+| `boolean` | `bool` | `bool` | `bool` |
+| `integer` | `int` | `int` | Signed integer types and unsigned integer types through `math.MaxInt64`. Decoding into `any` yields `int64`. |
+| `double` | `float` | `float` | Finite `float32` and `float64`, including negative zero |
+| `string` | `string` | `str` | UTF-8 `string` |
+| `bytes` | `AvroBinaryValue` | `bytes` | Non-nil `[]byte`, including an empty slice |
+| `ArrayValue` | indexed `array<int, mixed>` | `list[Any]` | Go arrays and non-nil slices other than byte slices |
+| `MapValue` | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` | String-keyed maps and structs using `json` field names |
 
 The Avro codec selects a named branch for every value, so booleans cannot be
 inferred as numbers and bytes cannot be inferred as text. New PHP-authored v2
@@ -59,9 +62,25 @@ map arrays (or `AvroMapValue`). Every nested value must come from the same set.
 The encoder uses `array_is_list()` to distinguish a list from a map; it does not
 treat an object as a map.
 
+Go sorts map keys by their UTF-8 bytes when encoding and accepts valid map
+entries in any wire order. Non-nil empty collections keep their array, map, or
+bytes branch. A nil collection uses null. Use PHP `AvroMapValue::fromPairs([])`
+for an empty map and `AvroBinaryValue::fromBytes('')` for empty bytes. An empty
+native PHP array represents an empty list.
+
+When a Go map has string keys `"0"` and `"1"`, a PHP activity can preserve
+those keys by returning the decoded `AvroMapValue` adapter. Converting the
+adapter to a native sequential PHP array selects the array branch. The
+Go-to-PHP activity fixture must assert that the adapter path returns the map
+branch and both original string keys.
+
+Typed Go struct decoding ignores unknown field names by default. Tests can
+request strict decoding, which reports `unknown_field`. Any language consuming
+that struct's wire payload sees a map.
+
 ### Round-trip with documented coercion
 
-These values decode in both languages but to a different concrete type
+These values decode across languages but to a different concrete type
 on the receiving side. Workflows that need the original concrete type
 must adapt the value back at the consumer.
 
@@ -73,6 +92,15 @@ must adapt the value back at the consumer.
 | Python `datetime` / `date` / `time` | Avro `StringValue` containing ISO 8601 text | PHP `string` (parse with `Carbon`/`DateTimeImmutable`) | Time zone is preserved when the producer emits a tz-aware `datetime`; naive datetimes are wire-ambiguous and SHOULD be avoided. |
 | Python `UUID` | Avro `StringValue` | PHP `string` | Parse on the consumer with `Ramsey\Uuid\Uuid::fromString()` or equivalent. |
 | Empty PHP `array` `[]` | Avro `ArrayValue` | Python `list` | PHP uses `array_is_list()`, so `[]` is a list. Use `AvroMapValue::fromPairs([])` when the intended value is an empty map. |
+| Go `time.Time` through an explicit adapter | Avro `StringValue` containing RFC 3339 text with an offset and up to nine fractional digits | PHP `string`, Python `str`, Rust `String` | Use an explicit consumer-side time adapter when a time object is needed. Preserve the text when the consumer's time type has lower precision. |
+
+For a portable duration, an application can define a field such as
+`timeout_ns` with a signed 64-bit nanosecond value. It uses the regular Avro
+`long` branch. Go, PHP, Python, and Rust can pass the integer as data. Before
+converting to a language duration type, check its range and precision. In
+Python, for example, use integer arithmetic and check for a whole number of
+microseconds before converting to `timedelta`. Calendar intervals need an
+application-specific representation.
 
 ### Requires an explicit adapter at the call site
 
@@ -99,6 +127,18 @@ encoder raises:
 - PHP Eloquent models, `ModelIdentifier` values and Eloquent collections
   (pass the model key and load the model inside the activity; the
   `unsupported_value_type` message names the model class)
+- Go `time.Duration` and other language-native duration or interval objects
+  (adapt explicitly to the application's documented field representation).
+
+Go reports stable call-site codes for invalid mappings:
+
+| Input | Code |
+| --- | --- |
+| An unsigned value above `math.MaxInt64` | `integer_overflow` |
+| NaN or either infinity | `non_finite_float` |
+| Non-UTF-8 strings or map keys | `invalid_utf8_string` |
+| Maps whose key type is neither `string` nor a named string type | `invalid_map_key` |
+| Implicit duration adaptation or a Go time offset with a seconds component | `unsupported_value_type` |
 
 A producer that does not adapt one of these values gets a synchronous
 `TypeError` (Python) or `InvalidArgumentException` with an
@@ -140,6 +180,13 @@ when it crosses category boundaries:
 The sample app's polyglot smoke is a release gate alongside the
 sdk-python integration tests: a regression in either is a release
 blocker for both packages.
+
+Go qualification needs byte-exact shared Avro fixtures and Go mapping cases
+for int64 limits, unsigned overflow, negative zero, non-finite float
+rejection, nil and empty collections, sorted map keys, and time strings
+with an offset and fractional seconds. It also needs a published-artifact
+round trip through a PHP activity with a Go map containing integer-like
+string keys. See the [Go mapping and shared fixtures issue](https://github.com/durable-workflow/workflow/issues/1380).
 
 ## Operator guidance
 
