@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestAwaitSignalTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWithTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWorkflow;
+use Tests\Fixtures\V2\TestEmbeddedConditionClockWorkflow;
 use Tests\Fixtures\V2\TestInFlightSignalWorkflow;
 use Tests\Fixtures\V2\TestKeyedAwaitWithTimeoutWorkflow;
 use Tests\Fixtures\V2\TestKeyedAwaitWorkflow;
 use Tests\TestCase;
+use Workflow\V2\Contracts\WorkflowTaskBridge;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -26,6 +28,7 @@ use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
+use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\QueryStateReplayer;
 use Workflow\V2\Support\RunDetailView;
 use Workflow\V2\Support\RunSummaryProjector;
@@ -79,7 +82,15 @@ final class V2AwaitWorkflowTest extends TestCase
         $this->assertFalse($conditionWait['task_backed']);
         $this->assertSame('Waiting for condition.', $conditionWait['summary']);
 
-        $update = $workflow->attemptUpdate('approve', true);
+        $resolvedAt = now()
+            ->addMinute()
+            ->setMicrosecond(123456);
+        Carbon::setTestNow($resolvedAt);
+        try {
+            $update = $workflow->attemptUpdate('approve', true);
+        } finally {
+            Carbon::setTestNow(null);
+        }
 
         $this->assertTrue($update->accepted());
         $this->assertTrue($update->completed());
@@ -93,6 +104,16 @@ final class V2AwaitWorkflowTest extends TestCase
 
         $this->assertSame(9, $workflow->summary()?->history_event_count);
         $this->assertTrue($workflow->summary()?->continue_as_new_recommended);
+
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $export = HistoryExport::forRun($run);
+        $resolution = collect($export['history_events'])->firstWhere('type', 'ConditionWaitSatisfied');
+        $this->assertIsArray($resolution);
+        $this->assertSame($resolvedAt->toJSON(), $resolution['recorded_at']);
+        $this->assertSame([
+            'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+            'resolved_at' => $resolution['recorded_at'],
+        ], $resolution['payload']['condition_wait_resolution_clock']);
 
         $this->assertSame([
             'StartAccepted',
@@ -110,6 +131,34 @@ final class V2AwaitWorkflowTest extends TestCase
             ->pluck('event_type')
             ->map(static fn ($eventType) => $eventType->value)
             ->all());
+    }
+
+    public function testAnEmbeddedClockDoesNotChangeRoutingForTheNextWait(): void
+    {
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestEmbeddedConditionClockWorkflow::class, 'embedded-clock-two-waits');
+        $workflow->start();
+        $this->runReadyWorkflowTask($workflow->runId());
+        $this->assertTrue($workflow->attemptUpdate('approve')->completed());
+        $this->assertSame('waiting', $workflow->refresh()->status());
+
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $satisfied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied)->sole();
+        $this->assertArrayHasKey('condition_wait_resolution_clock', $satisfied->payload);
+        $this->assertTrue($workflow->attemptSignal('finish', true)->accepted());
+
+        $ready = $run->tasks()
+            ->where('task_type', TaskType::Workflow)->where('status', TaskStatus::Ready)->sole();
+        $bridge = app(WorkflowTaskBridge::class);
+        $tasks = $bridge->poll($ready->connection, $ready->queue, namespace: $ready->namespace);
+        $this->assertCount(1, $tasks);
+        $taskId = $tasks[0]['task_id'];
+        $this->assertSame($ready->id, $taskId);
+        $this->assertTrue($bridge->claimStatus($taskId, 'embedded-worker')['claimed']);
+        $execution = $bridge->execute($taskId);
+        $this->assertTrue($execution['executed'], (string) $execution['reason']);
+        $this->assertTrue($workflow->refresh()->completed());
     }
 
     public function testSignalAcceptedBeforeReadyTaskParksAtConditionWaitCreatesResumeTask(): void

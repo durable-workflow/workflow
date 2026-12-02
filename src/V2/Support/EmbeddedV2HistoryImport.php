@@ -430,6 +430,11 @@ final class EmbeddedV2HistoryImport
             'imported_at' => $importedAt,
             'created_at' => self::timestamp($workflow['started_at'] ?? null) ?? $importedAt,
             'updated_at' => self::timestamp($workflow['last_progress_at'] ?? null) ?? $importedAt,
+            ...(self::requiresConditionResolutionClock($bundle)
+                ? [
+                    ConditionWaitResolutionClock::REQUIRED_COLUMN => true,
+                ]
+                : []),
         ]);
         $rows['workflow_runs']++;
 
@@ -877,6 +882,21 @@ final class EmbeddedV2HistoryImport
         }
 
         return $count;
+    }
+
+    private static function requiresConditionResolutionClock(array $bundle): bool
+    {
+        foreach (self::listValue($bundle['history_events'] ?? null) as $event) {
+            $type = is_string($event['type'] ?? null) ? HistoryEventType::tryFrom($event['type']) : null;
+            if ($type !== null && ConditionWaitResolutionClock::eventRequiresClock(
+                $type,
+                self::arrayValue($event['payload'] ?? null) ?? []
+            )) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1428,6 +1448,24 @@ final class EmbeddedV2HistoryImport
                 'target.import_markers_missing',
                 'Run import marker columns are missing; run migrations before importing.'
             );
+        }
+
+        if (self::requiresConditionResolutionClock($bundle)) {
+            if (! ConfiguredV2Models::connection()->getSchemaBuilder()
+                ->hasColumn('workflow_runs', ConditionWaitResolutionClock::REQUIRED_COLUMN)) {
+                self::addFinding(
+                    $errors,
+                    'target.condition_wait_clock_storage_missing',
+                    'The target needs the condition resolution clock migration to preserve replay.'
+                );
+            }
+            if ($runStatus !== null && ! $runStatus->isTerminal()) {
+                self::addFinding(
+                    $warnings,
+                    'target.condition_wait_clock_worker_required',
+                    'This run can resume only on workers that support condition_wait_resolution_clock.'
+                );
+            }
         }
 
         if (($integrity['status'] ?? null) === BundleIntegrityVerifier::STATUS_FAILED) {

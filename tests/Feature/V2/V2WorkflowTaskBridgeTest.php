@@ -9972,6 +9972,265 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         $this->assertSame('rust:condition-wait:0', $cancelled->payload['condition_wait_occurrence_id'] ?? null);
     }
 
+    #[DataProvider('conditionResolutionCandidateAvailability')]
+    public function testMarkedRootConditionUsesTheSignalTaskClockAcrossWorkerReplacement(string $candidate): void
+    {
+        config()->set('workflows.v2.workflow_task_lease_seconds', 5);
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $run = $this->createWaitingRun();
+        $openTask = $this->createLeasedTask($run);
+        $protocol = WorkerProtocolVersion::VERSION;
+        $openCommand = [
+            'type' => 'open_condition_wait',
+            'condition_key' => 'approval.ready',
+            'condition_wait_occurrence_id' => 'condition-approval',
+            'condition_wait_resolution_clock_policy' => 'task_start_v1',
+            'timeout_seconds' => 60,
+            'deadline_policy' => 'occurrence',
+            'condition_wait_timeout_budget_seconds' => 60,
+        ];
+        $reopenCommand = array_replace($openCommand, [
+            'timeout_seconds' => 45,
+        ]);
+
+        $refused = $bridge->completeForLease($openTask->id, 'external-worker-1', [$openCommand], $protocol);
+        $this->assertSame('condition_wait_resolution_clock_authoring_required', $refused['reason']);
+
+        $openTask->forceFill([
+            'status' => TaskStatus::Ready,
+        ])->save();
+        $claim = $bridge->claimStatus($openTask->id, 'clock-worker', supportsConditionWaitResolutionClock: true);
+        $this->assertTrue($claim['condition_wait_resolution_clock_authoring']);
+        $this->assertTrue(
+            $bridge->completeForLease($openTask->id, 'clock-worker', [$openCommand], $protocol)['completed']
+        );
+
+        $events = WorkflowHistoryEvent::query()->where('workflow_run_id', $run->id);
+        $openedEvents = (clone $events)->where('event_type', HistoryEventType::ConditionWaitOpened->value);
+        $satisfiedEvents = (clone $events)->where('event_type', HistoryEventType::ConditionWaitSatisfied->value);
+        $opened = (clone $openedEvents)->sole();
+        $this->assertSame('task_start_v1', $opened->payload['condition_wait_resolution_clock_policy']);
+        $waitId = $opened->payload['condition_wait_id'];
+        $timer = WorkflowTimer::query()->where('workflow_run_id', $run->id)->sole();
+
+        $falseSignal = $this->recordReceivedSignal($run, 'advance', 'false-wake');
+        $falseWakeTask = PendingMessageTask::createForRun($run);
+        $this->assertInstanceOf(WorkflowTask::class, $falseWakeTask);
+        $this->assertSame([], $bridge->poll('redis', 'default'));
+        $capablePoll = $bridge->poll('redis', 'default', supportsConditionWaitResolutionClock: true);
+        $this->assertSame([$falseWakeTask->id], array_column($capablePoll, 'task_id'));
+        $legacyClaim = $bridge->claimStatus($falseWakeTask->id, 'legacy-worker');
+        $this->assertSame('condition_wait_resolution_clock_required', $legacyClaim['reason']);
+
+        $this->assertTrue($bridge->claimStatus($falseWakeTask->id, 'clock-worker', true)['claimed']);
+        $falseWakeTask->refresh();
+        $checkpoint = $bridge->checkpointLocalActivityPrefix(
+            $falseWakeTask->id,
+            'clock-worker',
+            $falseWakeTask->attempt_count,
+            'prefix-after-wait',
+            2,
+            [],
+            $protocol,
+        );
+        $this->assertSame('condition_wait_resolution_clock_requires_completion', $checkpoint['reason']);
+        $wrongWait = $bridge->completeForLease($falseWakeTask->id, 'clock-worker', [], $protocol, 'other-wait');
+        $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $wrongWait['reason']);
+        $reopenAndConfirm = $bridge->completeForLease(
+            $falseWakeTask->id,
+            'clock-worker',
+            [$reopenCommand],
+            $protocol,
+            $waitId
+        );
+        $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $reopenAndConfirm['reason']);
+        $completeWithoutConfirming = $bridge->completeForLease(
+            $falseWakeTask->id,
+            'clock-worker',
+            [[
+                'type' => 'complete_workflow',
+                'result' => Serializer::serialize(true),
+            ]],
+            $protocol,
+        );
+        $this->assertSame(
+            'condition_wait_resolution_clock_confirmation_required',
+            $completeWithoutConfirming['reason']
+        );
+        $timerCommand = [
+            'type' => 'start_timer',
+            'delay_seconds' => 10,
+        ];
+        foreach ([[$timerCommand], [$reopenCommand, $timerCommand]] as $commands) {
+            $advanceWithoutConfirming = $bridge->completeForLease(
+                $falseWakeTask->id,
+                'clock-worker',
+                $commands,
+                $protocol,
+            );
+            $this->assertSame(
+                'condition_wait_resolution_clock_confirmation_required',
+                $advanceWithoutConfirming['reason']
+            );
+        }
+        $this->assertSame(SignalStatus::Received, $falseSignal->fresh()?->status);
+        $this->assertFalse((clone $satisfiedEvents)->exists());
+
+        $this->assertTrue(
+            $bridge->completeForLease($falseWakeTask->id, 'clock-worker', [$reopenCommand], $protocol)['completed']
+        );
+        $this->assertSame(SignalStatus::Applied, $falseSignal->fresh()?->status);
+        $this->assertFalse((clone $satisfiedEvents)->exists());
+        $this->assertSame($opened->id, (clone $openedEvents)->sole()->id);
+        $this->assertSame($timer->fire_at?->toJSON(), $timer->fresh()?->fire_at?->toJSON());
+
+        $expectedClock = null;
+        $creation = now()
+            ->addSecond()
+            ->setMicrosecond(123456);
+        Carbon::setTestNow($creation);
+        try {
+            $this->recordReceivedSignal($run, 'advance', 'true-wake');
+            $trueWakeTask = PendingMessageTask::createForRun($run);
+            $this->assertInstanceOf(WorkflowTask::class, $trueWakeTask);
+            if ($candidate === 'current') {
+                $expectedClock = [
+                    'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+                    'resolved_at' => $creation->toJSON(),
+                ];
+            } else {
+                $payload = $trueWakeTask->payload;
+                if ($candidate === 'older than the opening') {
+                    $payload['condition_wait_resolution_clock']['resolved_at'] = $opened->recorded_at->copy()->subSecond()->toJSON();
+                } elseif ($candidate === 'unsupported schema') {
+                    $payload['condition_wait_resolution_clock']['schema'] = 'durable-workflow.condition-wait-resolution-clock/v2';
+                } else {
+                    unset($payload['condition_wait_resolution_clock']);
+                }
+                $trueWakeTask->forceFill([
+                    'payload' => $payload,
+                ])->save();
+            }
+            $firstClaim = $bridge->claimStatus($trueWakeTask->id, 'clock-worker', true);
+            $this->assertTrue($firstClaim['claimed']);
+            $this->assertSame($expectedClock, $firstClaim['condition_wait_resolution_clock'] ?? null);
+            $this->assertSame(
+                $expectedClock === null ? null : $waitId,
+                $firstClaim['condition_wait_resolution_clock_wait_id'] ?? null
+            );
+
+            Carbon::setTestNow($creation->copy()->addSeconds(6));
+            $repaired = TaskRepair::recoverExistingTask($trueWakeTask->refresh(), $run->refresh());
+            $this->assertSame($trueWakeTask->id, $repaired?->id);
+            $this->assertSame(TaskStatus::Ready, $repaired?->status);
+            $replacement = $bridge->claimStatus($trueWakeTask->id, 'replacement-clock-worker', true);
+            $this->assertTrue($replacement['claimed']);
+            $this->assertSame($expectedClock, $replacement['condition_wait_resolution_clock'] ?? null);
+            $this->assertSame(
+                $expectedClock === null ? null : $waitId,
+                $replacement['condition_wait_resolution_clock_wait_id'] ?? null
+            );
+            $stale = $bridge->completeForLease($trueWakeTask->id, 'clock-worker', [], $protocol, $waitId);
+            $this->assertSame('lease_owner_mismatch', $stale['reason']);
+
+            $result = $bridge->completeForLease(
+                $trueWakeTask->id,
+                'replacement-clock-worker',
+                [],
+                $protocol,
+                $waitId,
+            );
+            $this->assertTrue($result['completed'], (string) $result['reason']);
+            $this->assertCount(1, $result['created_task_ids']);
+            $replayTaskId = $result['created_task_ids'][0];
+            $replayClaim = $bridge->claimStatus($replayTaskId, 'replacement-clock-worker', true);
+            $this->assertTrue($replayClaim['claimed']);
+            $this->assertArrayNotHasKey('condition_wait_resolution_clock', $replayClaim);
+
+            $completed = $bridge->completeForLease(
+                $replayTaskId,
+                'replacement-clock-worker',
+                [[
+                    'type' => 'complete_workflow',
+                    'result' => Serializer::serialize(true),
+                ]],
+                $protocol,
+            );
+            $this->assertTrue($completed['completed'], (string) $completed['reason']);
+        } finally {
+            Carbon::setTestNow(null);
+        }
+
+        $satisfied = (clone $satisfiedEvents)->sole();
+        $this->assertNotSame($creation->toJSON(), $satisfied->recorded_at?->toJSON());
+        $this->assertSame($expectedClock, $satisfied->payload['condition_wait_resolution_clock'] ?? null);
+
+        $export = HistoryExport::forRun($run->fresh());
+        $resolution = collect($export['history_events'])->firstWhere('type', 'ConditionWaitSatisfied');
+        $this->assertIsArray($resolution);
+        $this->assertSame($expectedClock, $resolution['payload']['condition_wait_resolution_clock'] ?? null);
+    }
+
+    public static function conditionResolutionCandidateAvailability(): iterable
+    {
+        yield 'task created with the replay clock' => ['current'];
+        yield 'existing task without a replay clock' => ['absent'];
+        yield 'task candidate predates the physical opening' => ['older than the opening'];
+        yield 'task candidate has an unsupported schema' => ['unsupported schema'];
+    }
+
+    #[DataProvider('conditionResolutionFailures')]
+    public function testMarkedConditionSignalCanFailWithoutConfirmingSatisfaction(RunStatus $expectedStatus): void
+    {
+        Queue::fake();
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $run = $this->createWaitingRun();
+        $openTask = $this->createLeasedTask($run);
+        $openTask->forceFill([
+            'status' => TaskStatus::Ready,
+        ])->save();
+        $worker = 'clock-worker';
+        $protocol = WorkerProtocolVersion::VERSION;
+        $this->assertTrue($bridge->claimStatus($openTask->id, $worker, true)['claimed']);
+        $this->assertTrue($bridge->completeForLease($openTask->id, $worker, [[
+            'type' => 'open_condition_wait',
+            'condition_key' => 'approval.ready',
+            'condition_wait_occurrence_id' => 'condition-approval',
+            'condition_wait_resolution_clock_policy' => 'task_start_v1',
+            'timeout_seconds' => 60,
+        ]], $protocol)['completed']);
+
+        $signal = $this->recordReceivedSignal($run);
+        $signalTask = PendingMessageTask::createForRun($run);
+        $this->assertInstanceOf(WorkflowTask::class, $signalTask);
+        $claim = $bridge->claimStatus($signalTask->id, $worker, true);
+        $this->assertTrue($claim['claimed']);
+        $this->assertArrayHasKey('condition_wait_resolution_clock', $claim);
+        if ($expectedStatus === RunStatus::Cancelled) {
+            $cancellation = WorkflowStub::load($run->workflow_instance_id)->requestCancellation('maintenance', 60);
+            $this->assertTrue($cancellation->accepted());
+        }
+
+        $result = $bridge->completeForLease($signalTask->id, $worker, [[
+            'type' => 'fail_workflow',
+            'message' => 'Workflow could not finish processing the signal.',
+            'non_retryable' => true,
+        ]], $protocol);
+
+        $this->assertTrue($result['completed'], (string) $result['reason']);
+        $this->assertSame($expectedStatus, $run->refresh()->status);
+        $this->assertSame(SignalStatus::Applied, $signal->refresh()->status);
+        $this->assertSame(TimerStatus::Cancelled, $run->timers()->sole()->status);
+        $this->assertFalse($run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)->exists());
+    }
+
+    public static function conditionResolutionFailures(): iterable
+    {
+        yield 'signal handler failed' => [RunStatus::Failed];
+        yield 'cooperative cancellation' => [RunStatus::Cancelled];
+    }
+
     public function testSignalResumedFlatMixedGroupUsesDurableCommandSequenceAcrossColdReplay(): void
     {
         $this->assertSignalResumedMixedGroupSurvivesColdReplay(false, true);

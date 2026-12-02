@@ -201,14 +201,17 @@ final class PendingMessageTask
 
     private static function createSignalTask(WorkflowRun $run, WorkflowSignal $signal): WorkflowTask
     {
+        $now = now();
+        $current = $run->fresh() ?? $run;
+        $clock = ConditionWaitResolutionClock::openMarkedWait($current) === null ? null : $now;
         /** @var WorkflowTask $task */
         $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)->create([
             'workflow_run_id' => $run->id,
             'namespace' => $run->namespace,
             'task_type' => TaskType::Workflow->value,
             'status' => TaskStatus::Ready->value,
-            'available_at' => now(),
-            'payload' => WorkflowTaskPayload::forSignal($signal),
+            'available_at' => $now,
+            'payload' => WorkflowTaskPayload::forSignal($signal, $clock),
             'connection' => $run->connection,
             'queue' => $run->queue,
             'compatibility' => $run->compatibility,
