@@ -3256,6 +3256,68 @@ final class V2WebhookWorkflowTest extends TestCase
             ->assertJsonValidationErrors(['commands']);
     }
 
+    public function testWorkflowTaskCompleteWebhookPassesAConditionWaitConfirmationToTheBridge(): void
+    {
+        config()->set('queue.default', 'redis');
+        config()
+            ->set('queue.connections.redis.driver', 'redis');
+        Queue::fake();
+
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'wf-task-confirm-webhook');
+        $workflow->start('Taylor');
+
+        /** @var WorkflowTask $task */
+        $task = WorkflowTask::query()
+            ->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->firstOrFail();
+
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+            'lease_owner' => 'webhook-worker',
+        ])->assertOk();
+
+        $complete = fn (mixed $waitId) => $this->withHeader(
+            'X-Durable-Workflow-Protocol-Version',
+            WorkerProtocolVersion::VERSION,
+        )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
+            'lease_owner' => 'webhook-worker',
+            'commands' => [],
+            'condition_wait_resolution_clock_wait_id' => $waitId,
+        ]);
+
+        foreach ([['not-a-wait-id'], str_repeat('w', 192)] as $malformed) {
+            $complete($malformed)
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['condition_wait_resolution_clock_wait_id']);
+        }
+
+        // A webhook claim never opts in to authoring, so the bridge refuses
+        // the confirmation instead of completing the task without it.
+        $complete('condition-wait-1')
+            ->assertStatus(409)
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('reason', 'condition_wait_resolution_clock_authoring_required');
+        $this->assertSame(TaskStatus::Leased, $task->refresh()->status);
+    }
+
+    public function testWorkflowTaskCompleteWebhookRefusesAConfirmationACustomBridgeCannotRecord(): void
+    {
+        $bridge = Mockery::mock(LeaseAwareWorkflowTaskBridge::class);
+        $bridge->shouldNotReceive('completeForLease');
+        $this->app->instance(WorkflowTaskBridgeContract::class, $bridge);
+
+        $this->withHeader('X-Durable-Workflow-Protocol-Version', WorkerProtocolVersion::VERSION)
+            ->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+                'lease_owner' => 'server-worker',
+                'commands' => [],
+                'condition_wait_resolution_clock_wait_id' => 'condition-wait-1',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('reason', 'condition_wait_resolution_clock_authoring_required');
+    }
+
     #[DataProvider('supportedWorkflowTaskCompletionProtocols')]
     public function testWorkflowTaskCompleteWebhookForwardsTheWorkerProtocolHeader(string $protocolVersion): void
     {

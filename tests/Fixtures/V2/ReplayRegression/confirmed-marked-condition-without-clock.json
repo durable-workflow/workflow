@@ -1,0 +1,107 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "confirmed-marked-condition-without-clock",
+  "protocol_version": "1.23",
+  "bindings": [
+    "php"
+  ],
+  "consumers": [
+    "workflow-fiber-runner"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestRecordedConditionResolutionClockWorkflow",
+    "arguments": [
+      true
+    ],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "event_type": "WorkflowStarted",
+      "sequence": 1,
+      "recorded_at": "2026-12-01T00:00:00.000000Z",
+      "payload": {}
+    },
+    {
+      "event_type": "ConditionWaitOpened",
+      "sequence": 2,
+      "recorded_at": "2026-12-01T00:00:00.100000Z",
+      "payload": {
+        "sequence": 1,
+        "condition_wait_id": "prior"
+      }
+    },
+    {
+      "event_type": "ConditionWaitSatisfied",
+      "sequence": 3,
+      "recorded_at": "2026-12-01T00:00:00.500000Z",
+      "payload": {
+        "sequence": 1,
+        "condition_wait_id": "prior",
+        "condition_wait_resolution_clock": {
+          "schema": "durable-workflow.condition-wait-resolution-clock/v1",
+          "resolved_at": "2026-12-01T00:00:00.300000Z"
+        }
+      }
+    },
+    {
+      "event_type": "ConditionWaitOpened",
+      "sequence": 4,
+      "recorded_at": "2026-12-01T00:00:01.000000Z",
+      "payload": {
+        "sequence": 2,
+        "condition_wait_id": "approval",
+        "condition_wait_occurrence_id": "approval-occurrence",
+        "condition_wait_resolution_clock_policy": "task_start_v1",
+        "timeout_seconds": 60
+      }
+    },
+    {
+      "event_type": "ConditionWaitSatisfied",
+      "sequence": 5,
+      "recorded_at": "2026-12-01T00:00:03.654321Z",
+      "payload": {
+        "sequence": 2,
+        "condition_wait_id": "approval",
+        "condition_wait_occurrence_id": "approval-occurrence",
+        "timeout_seconds": 60
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": {
+      "satisfied": true,
+      "portable": "2026-12-01T00:00:00.300000Z",
+      "legacy": "2026-12-01T00:00:03.654321Z"
+    },
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  },
+  "bridge_confirmation": {
+    "description": "A timer-resumed task runs past an open marked wait and confirms it with no new commands.",
+    "open_commands": [
+      {
+        "type": "open_condition_wait",
+        "condition_key": "approval.ready",
+        "condition_wait_occurrence_id": "approval-occurrence",
+        "condition_wait_resolution_clock_policy": "task_start_v1",
+        "timeout_seconds": 60
+      },
+      {
+        "type": "start_timer",
+        "delay_seconds": 0
+      }
+    ],
+    "confirmation_commands": [],
+    "satisfied_payload_omits": [
+      "condition_wait_resolution_clock",
+      "workflow_signal_id",
+      "signal_name"
+    ]
+  }
+}

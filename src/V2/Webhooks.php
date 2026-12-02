@@ -28,7 +28,9 @@ use Workflow\V2\Exceptions\UpdateValidationFailedException;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\CommandResponse;
+use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
+use Workflow\V2\Support\DefaultWorkflowTaskBridge;
 use Workflow\V2\Support\EntryMethod;
 use Workflow\V2\Support\HeartbeatProgress;
 use Workflow\V2\Support\NamespaceScope;
@@ -1132,7 +1134,28 @@ final class Webhooks
      * @param array<string, mixed> $payload
      * @return list<array{type: string, ...}>
      */
-    private static function resolveWorkflowTaskCommands(array $payload): array
+    private static function resolveConditionWaitResolutionClockWaitId(array $payload): ?string
+    {
+        $waitId = $payload[ConditionWaitResolutionClock::CLAIM_WAIT_FIELD] ?? null;
+        if ($waitId === null) {
+            return null;
+        }
+        if (! is_string($waitId) || ! ConditionWaitResolutionClock::wellFormedWaitId($waitId)) {
+            throw ValidationException::withMessages([
+                ConditionWaitResolutionClock::CLAIM_WAIT_FIELD => [sprintf(
+                    'The condition wait ID must be a non-empty string of at most %d characters.',
+                    ConditionWaitResolutionClock::MAX_WAIT_ID_LENGTH,
+                )],
+            ]);
+        }
+
+        return $waitId;
+    }
+
+    /**
+     * A condition wait confirmation can settle the task with no new commands.
+     */
+    private static function resolveWorkflowTaskCommands(array $payload, bool $allowEmpty = false): array
     {
         if (! array_key_exists('commands', $payload)) {
             throw ValidationException::withMessages([
@@ -1148,7 +1171,7 @@ final class Webhooks
             ]);
         }
 
-        if ($commands === []) {
+        if ($commands === [] && ! $allowEmpty) {
             throw ValidationException::withMessages([
                 'commands' => ['At least one command must be provided.'],
             ]);
@@ -1283,8 +1306,19 @@ final class Webhooks
         }
 
         $leaseOwner = self::resolveRequiredWorkflowLeaseOwner($request->all());
-        $commands = self::resolveWorkflowTaskCommands($request->all());
-        $payload = $bridge->completeForLease($taskId, $leaseOwner, $commands, $protocolVersion);
+        $confirmedWaitId = self::resolveConditionWaitResolutionClockWaitId($request->all());
+        $commands = self::resolveWorkflowTaskCommands($request->all(), allowEmpty: $confirmedWaitId !== null);
+        if ($confirmedWaitId === null) {
+            $payload = $bridge->completeForLease($taskId, $leaseOwner, $commands, $protocolVersion);
+        } elseif ($bridge instanceof DefaultWorkflowTaskBridge) {
+            $payload = $bridge->completeForLease($taskId, $leaseOwner, $commands, $protocolVersion, $confirmedWaitId);
+        } else {
+            // A bridge that cannot record the confirmation must not drop it.
+            $payload = self::protocolCompletionRefusal(
+                $taskId,
+                'condition_wait_resolution_clock_authoring_required'
+            );
+        }
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,

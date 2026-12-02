@@ -27,6 +27,10 @@ final class ConditionWaitResolutionClock
 
     public const REQUIRED_COLUMN = 'condition_wait_resolution_clock_required';
 
+    public const CONFIRMED_FIELD = 'condition_wait_resolution_clock_confirmed';
+
+    public const MAX_WAIT_ID_LENGTH = 191;
+
     private const SCHEMA = 'durable-workflow.condition-wait-resolution-clock/v1';
 
     /**
@@ -100,11 +104,43 @@ final class ConditionWaitResolutionClock
         };
     }
 
+    public static function wellFormedWaitId(string $waitId): bool
+    {
+        return $waitId !== '' && strlen($waitId) <= self::MAX_WAIT_ID_LENGTH;
+    }
+
+    /**
+     * Waits a retained checkpoint confirmed for this task, across all of its
+     * claims, including re-claims after a lease expires.
+     *
+     * @return list<string>
+     */
+    public static function confirmedByTask(WorkflowTask $task): array
+    {
+        $confirmed = is_array($task->payload) ? ($task->payload[self::CONFIRMED_FIELD] ?? null) : null;
+        if (! is_array($confirmed) || ! is_array($confirmed['condition_wait_ids'] ?? null)) {
+            return [];
+        }
+
+        return array_values(array_filter($confirmed['condition_wait_ids'], 'is_string'));
+    }
+
+    /**
+     * @return array{condition_wait_ids: list<string>}
+     */
+    public static function taskConfirmation(WorkflowTask $task, string $waitId): array
+    {
+        return [
+            'condition_wait_ids' => array_values(array_unique([...self::confirmedByTask($task), $waitId])),
+        ];
+    }
+
     public static function hasPendingSignalWait(WorkflowRun $run, WorkflowTask $task): bool
     {
         $payload = $task->payload;
         if (($payload[self::AUTHORING_FIELD] ?? null) !== true
-            || ($payload['resume_source_kind'] ?? null) !== 'workflow_signal') {
+            || ($payload['resume_source_kind'] ?? null) !== 'workflow_signal'
+            || self::confirmedByTask($task) !== []) {
             return false;
         }
 
