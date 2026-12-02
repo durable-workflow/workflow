@@ -42,7 +42,7 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.sdk-neutrality.contract', $manifest['schema']);
-        $this->assertSame(4, $manifest['version']);
+        $this->assertSame(5, $manifest['version']);
         $this->assertSame(
             'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md',
             $manifest['authority_doc'],
@@ -84,11 +84,6 @@ final class SdkNeutralityContractTest extends TestCase
         $this->assertArrayHasKey('present_priority', $scope);
         $this->assertArrayHasKey('future_posture', $scope);
 
-        $this->assertStringContainsString(
-            'TypeScript, Go, Java, or .NET',
-            $scope['goal'],
-            'goal explicitly names the languages this contract protects against',
-        );
         $this->assertStringContainsString(
             'narrow',
             $scope['non_goal'],
@@ -322,7 +317,7 @@ final class SdkNeutralityContractTest extends TestCase
             $rustConformance['scenario_ids'],
         );
 
-        $expectedDemandDriven = ['typescript_sdk', 'go_sdk', 'java_sdk', 'dotnet_sdk'];
+        $expectedDemandDriven = ['typescript_sdk', 'java_sdk', 'dotnet_sdk'];
         $this->assertSame($expectedDemandDriven, array_keys($policy['demand_driven']));
 
         foreach ($policy['demand_driven'] as $name => $entry) {
@@ -339,9 +334,37 @@ final class SdkNeutralityContractTest extends TestCase
         $this->assertArrayHasKey('no_protocol_redesign', $criteria);
     }
 
+    public function testApprovedGoPrototypeRecordsOwnershipAndPendingConformance(): void
+    {
+        $policy = SdkNeutralityContract::manifest()['sdk_breadth_policy'];
+        $this->assertSame(['go_sdk'], array_keys($policy['approved_prototypes']));
+        $go = $policy['approved_prototypes']['go_sdk'];
+
+        $this->assertSame('go', $go['language']);
+        $this->assertSame(SdkNeutralityContract::POSTURE_APPROVED_PROTOTYPE, $go['posture']);
+        $this->assertSame('https://github.com/durable-workflow/sdk-go', $go['repository_url']);
+        $this->assertSame('github.com/durable-workflow/sdk-go', $go['module_path']);
+        $this->assertSame('sdk-go', $go['owner']);
+        $this->assertNotEmpty($go['adoption_signal']);
+        $this->assertNotEmpty($go['maintenance_commitment']);
+        $this->assertSame([
+            'status' => 'pending',
+            'qualification_plan_url' => 'https://github.com/durable-workflow/sdk-go/issues/1',
+        ], $go['conformance']);
+        $this->assertSame([
+            'payload_mapping_and_map_key_order' => 'https://github.com/durable-workflow/workflow/issues/1380',
+            'sdk_behaviour_flags' => 'https://github.com/durable-workflow/workflow/issues/1378',
+            'staged_patch_activation' => 'https://github.com/durable-workflow/workflow/issues/1379',
+            'compiled_definition_identity' => 'https://github.com/durable-workflow/workflow/issues/1381',
+        ], $go['protocol_contract_additions']);
+    }
+
     public function testPostureVocabularyIsClosed(): void
     {
-        $this->assertSame(['priority', 'demand_driven', 'out_of_scope'], SdkNeutralityContract::postureValues());
+        $this->assertSame(
+            ['priority', 'demand_driven', 'out_of_scope', 'approved_prototype'],
+            SdkNeutralityContract::postureValues(),
+        );
     }
 
     public function testReleaseGatesAreDeclared(): void
