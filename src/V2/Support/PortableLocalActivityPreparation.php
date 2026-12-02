@@ -859,6 +859,9 @@ final class PortableLocalActivityPreparation
             if (RunPayloadProtection::version($run) !== null) {
                 return self::response('payload_envelope_unsupported');
             }
+            if (ConditionWaitResolutionClock::hasPendingSignalWait($run, $task)) {
+                return self::response('condition_wait_resolution_clock_requires_completion');
+            }
             if (! CancellationScopeHistory::isRecordedBefore(
                 $run,
                 $normalized['cancellation_scope_id'] ?? CancellationScopeHistory::ROOT_SCOPE_ID,

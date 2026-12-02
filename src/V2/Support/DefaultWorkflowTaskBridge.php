@@ -1685,7 +1685,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 }
 
                 $this->recordAppliedSignalForSignalResume($run, $task);
-                $conditionSelectionResolution = $this->recordSatisfiedConditionWaitForSignalResume(
+                $conditionResumeEvent = $this->recordSatisfiedConditionWaitForSignalResume(
                     $run,
                     $task,
                     $parsed['non_terminal'],
@@ -1739,7 +1739,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                         $task,
                         $parsed['non_terminal'],
                         $createdTaskIds,
-                        $conditionSelectionResolution,
+                        $conditionResumeEvent,
                         $childStartTurn,
                     );
                 }
@@ -1978,6 +1978,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 if (RunPayloadProtection::version($run) !== null) {
                     return $refused('payload_envelope_unsupported');
                 }
+                if (ConditionWaitResolutionClock::hasPendingSignalWait($run, $task)) {
+                    return $refused('condition_wait_resolution_clock_requires_completion');
+                }
                 $serviceError = $this->serviceOperationAuthorityError($run, $parsed['non_terminal'], $startSequence);
                 if ($serviceError !== null) {
                     return $refused($serviceError);
@@ -2095,7 +2098,13 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     }
                 }
                 $this->recordAppliedSignalForSignalResume($run, $task);
-                $this->recordSatisfiedConditionWaitForSignalResume($run, $task, $parsed['non_terminal']);
+                $this->recordSatisfiedConditionWaitForSignalResume(
+                    $run,
+                    $task,
+                    $parsed['non_terminal'],
+                    confirmedWaitId: null,
+                    closesSuccessfully: false,
+                );
                 $createdTaskIds = [];
                 $localActivities = [];
                 foreach ($parsed['non_terminal'] as $command) {
@@ -2457,7 +2466,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         WorkflowTask $task,
         array $nonTerminalCommands,
         array &$createdTaskIds,
-        ?WorkflowHistoryEvent $conditionSelectionResolution = null,
+        ?WorkflowHistoryEvent $conditionResumeEvent = null,
         ?WorkflowHistoryEvent $childStartTurn = null,
     ): void {
         $run->forceFill([
@@ -2480,7 +2489,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
 
         $this->createPendingChildResumeTask($run, $task, $createdTaskIds);
 
-        if ($conditionSelectionResolution !== null
+        if ($conditionResumeEvent !== null
             && ! WorkflowTask::query()->where('workflow_run_id', $run->id)
                 ->where('task_type', TaskType::Workflow->value)
                 ->whereIn('status', [TaskStatus::Ready->value, TaskStatus::Leased->value])
@@ -2491,7 +2500,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 'task_type' => TaskType::Workflow->value,
                 'status' => TaskStatus::Ready->value,
                 'available_at' => now(),
-                'payload' => WorkflowTaskPayload::forConditionResolution($conditionSelectionResolution),
+                'payload' => WorkflowTaskPayload::forConditionResolution($conditionResumeEvent),
                 'connection' => $run->connection,
                 'queue' => $run->queue,
                 'compatibility' => $run->compatibility,
@@ -3456,7 +3465,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
 
         $this->cancelOpenConditionTimer($run, $task, $wait);
 
-        return $selectionResolved ? $satisfiedEvent : null;
+        // A bare confirmation lets the next claim replay the settled wait
+        // before it prepares any retained-claim work.
+        return $selectionResolved || ($marked && $commands === []) ? $satisfiedEvent : null;
     }
 
     /**
@@ -4488,11 +4499,9 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         int $sequence,
         array &$createdTaskIds,
     ): int {
-        if ($this->keepsMarkedConditionWaitOpen($run, $task, $command)) {
-            return $sequence;
-        }
         $deadline = ConditionOccurrenceDeadline::resolve($run, $command);
-        if ($deadline['keep_open']) {
+        if ($this->keepsMarkedConditionWaitOpen($run, $task, $command, $deadline['keep_open'])
+            || $deadline['keep_open']) {
             return $sequence;
         }
         $deadlineMetadata = [
@@ -4610,8 +4619,12 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
      * A false wake keeps the original physical opening and its timeout.
      * @param array<string, mixed> $command
      */
-    private function keepsMarkedConditionWaitOpen(WorkflowRun $run, WorkflowTask $task, array $command): bool
-    {
+    private function keepsMarkedConditionWaitOpen(
+        WorkflowRun $run,
+        WorkflowTask $task,
+        array $command,
+        bool $fixedDeadlineKeepsOpen,
+    ): bool {
         $policy = $command[ConditionWaitResolutionClock::POLICY_FIELD] ?? null;
         $occurrence = $command['condition_wait_occurrence_id'] ?? null;
         if (! is_string($occurrence) || ($policy === null
@@ -4638,9 +4651,13 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         if ($recordedPolicy !== $policy) {
             throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_policy_mismatch');
         }
-        foreach (['condition_key', 'condition_definition_fingerprint', 'timeout_seconds'] as $field) {
-            if (($command[$field] ?? null) !== ($opening[$field] ?? null)) {
-                throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
+        // The fixed-deadline resolver already checked the identity and original
+        // budget. Its remaining timeout is allowed to be smaller on replay.
+        if (! $fixedDeadlineKeepsOpen) {
+            foreach (['condition_key', 'condition_definition_fingerprint', 'timeout_seconds'] as $field) {
+                if (($command[$field] ?? null) !== ($opening[$field] ?? null)) {
+                    throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
+                }
             }
         }
 

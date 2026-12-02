@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
+use Workflow\V2\Models\WorkflowTask;
 
 /** @internal */
 final class ConditionWaitResolutionClock
@@ -51,6 +52,27 @@ final class ConditionWaitResolutionClock
     {
         return self::markedOpenings()
             ->where('workflow_run_id', $run->id)
+            ->exists();
+    }
+
+    public static function hasPendingSignalWait(WorkflowRun $run, WorkflowTask $task): bool
+    {
+        $payload = $task->payload;
+        if (($payload[self::AUTHORING_FIELD] ?? null) !== true
+            || ($payload['resume_source_kind'] ?? null) !== 'workflow_signal') {
+            return false;
+        }
+
+        $openWaitIds = [];
+        foreach (ConditionWaits::forRun($run) as $wait) {
+            if ($wait['status'] === 'open' && $wait['source_status'] !== 'timeout_fired') {
+                $openWaitIds[] = $wait['condition_wait_id'];
+            }
+        }
+
+        return $openWaitIds !== [] && self::markedOpenings()
+            ->where('workflow_run_id', $run->id)
+            ->whereIn('payload->condition_wait_id', $openWaitIds)
             ->exists();
     }
 
