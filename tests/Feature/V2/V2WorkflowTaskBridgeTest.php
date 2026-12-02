@@ -71,6 +71,7 @@ use Workflow\V2\Models\WorkflowUpdate;
 use Workflow\V2\Support\ChildResolutionProjectionContext;
 use Workflow\V2\Support\ChildRunHistory;
 use Workflow\V2\Support\ConditionWaits;
+use Workflow\V2\Support\CurrentRunResolver;
 use Workflow\V2\Support\DefaultHistoryProjectionRole;
 use Workflow\V2\Support\DefaultWorkflowTaskBridge;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
@@ -11275,6 +11276,93 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function childRetryInstanceCommands(): iterable
+    {
+        yield 'signal' => ['signal'];
+        yield 'repair' => ['repair'];
+        yield 'cancel' => ['cancel'];
+        yield 'terminate' => ['terminate'];
+    }
+
+    #[DataProvider('childRetryInstanceCommands')]
+    public function testChildRetryAfterTheChildContinuedAsNewStaysTheCurrentRun(string $command): void
+    {
+        // A retrying child that had continued as new: run 1 continued to run
+        // 2, run 2 failed, and run 3 is the pending retry of run 2. The retry
+        // names its predecessor only through retry_of_child_workflow_run_id.
+        $run = $this->createWaitingRun();
+        $this->bridge->complete($this->createLeasedTask($run)->id, [
+            [
+                'type' => 'start_child_workflow',
+                'workflow_type' => 'test-greeting-workflow',
+                'arguments' => Serializer::serialize(['child-arg']),
+                'retry_policy' => [
+                    'max_attempts' => 3,
+                    'backoff_seconds' => [0],
+                ],
+            ],
+        ]);
+        /** @var WorkflowLink $childLink */
+        $childLink = WorkflowLink::query()
+            ->where('parent_workflow_run_id', $run->id)
+            ->where('link_type', 'child_workflow')
+            ->sole();
+        $first = WorkflowRun::query()->findOrFail($childLink->child_workflow_run_id);
+        $firstTask = $this->readyWorkflowTask($first);
+        $this->bridge->claimStatus($firstTask->id, 'external-child-worker');
+        $this->assertTrue($this->bridge->complete($firstTask->id, [
+            [
+                'type' => 'continue_as_new',
+                'arguments' => Serializer::serialize(['continued-child-arg']),
+            ],
+        ])['completed']);
+        /** @var WorkflowRun $continued */
+        $continued = WorkflowRun::query()
+            ->where('workflow_instance_id', $first->workflow_instance_id)
+            ->where('run_number', 2)
+            ->sole();
+        $continuedTask = $this->readyWorkflowTask($continued);
+        $this->bridge->claimStatus($continuedTask->id, 'external-child-worker');
+        $this->assertSame('failed', $this->bridge->complete($continuedTask->id, [
+            [
+                'type' => 'fail_workflow',
+                'message' => 'retryable child failure',
+                'exception_class' => RuntimeException::class,
+            ],
+        ])['run_status']);
+        /** @var WorkflowRun $retry */
+        $retry = WorkflowRun::query()
+            ->where('workflow_instance_id', $first->workflow_instance_id)
+            ->where('run_number', 3)
+            ->sole();
+        $this->assertSame(RunStatus::Pending, $retry->status);
+        $this->assertSame($continued->id, WorkflowHistoryEvent::query()
+            ->where('workflow_run_id', $retry->id)
+            ->where('event_type', HistoryEventType::WorkflowStarted->value)
+            ->sole()
+            ->payload['retry_of_child_workflow_run_id'] ?? null);
+
+        $instance = WorkflowInstance::query()->findOrFail($first->workflow_instance_id);
+        $this->assertSame($retry->id, $instance->current_run_id);
+        $this->assertSame($retry->id, CurrentRunResolver::forInstance($instance)?->id);
+        $this->assertSame($retry->id, CurrentRunResolver::forInstance($instance->fresh(), lockForUpdate: true)?->id);
+
+        // Instance commands reach the live retry rather than the failed run.
+        $stub = WorkflowStub::load($first->workflow_instance_id);
+        $result = match ($command) {
+            'signal' => $stub->attemptSignal('nudge'),
+            'repair' => $stub->attemptRepair(),
+            'cancel' => $stub->attemptCancel('child retry'),
+            'terminate' => $stub->attemptTerminate('child retry'),
+        };
+        $this->assertSame($retry->id, $result->resolvedRunId() ?? $result->runId(), $command);
+        $this->assertSame($retry->id, $instance->fresh()->current_run_id);
+        $this->assertSame(RunStatus::Failed, $continued->fresh()->status);
+    }
+
     public function testChildWorkflowCompletionCreatesParentResumeTaskWithChildContext(): void
     {
         $run = $this->createWaitingRun();
@@ -14262,6 +14350,18 @@ SQL);
         }
 
         return $value;
+    }
+
+    private function readyWorkflowTask(WorkflowRun $run): WorkflowTask
+    {
+        /** @var WorkflowTask $task */
+        $task = WorkflowTask::query()
+            ->where('workflow_run_id', $run->id)
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->sole();
+
+        return $task;
     }
 
     private function createLeasedTask(WorkflowRun $run): WorkflowTask

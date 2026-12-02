@@ -196,6 +196,34 @@ trait HistoryImportLiveRunScenarios
         }
     }
 
+    public function testImportedChildRetryStaysCurrentAfterTheChildContinuedAsNew(): void
+    {
+        // A mid-retry child: run 1 continued to run 2, run 2 failed, and the
+        // imported run 3 retries run 2. The retry names run 2 only through
+        // retry_of_child_workflow_run_id, which is a successor edge.
+        $failedRunId = (string) Str::ulid();
+        $bundle = $this->liveRunSourceBundle(runNumber: 3, status: RunStatus::Pending, retryOfRunId: $failedRunId);
+        $first = $this->liveRunTarget($bundle, runNumber: 1, status: RunStatus::Completed);
+        $this->assertInstanceOf(WorkflowRun::class, $first);
+        $instance = WorkflowInstance::query()->findOrFail($first->workflow_instance_id);
+        $this->recordStarted($first, null);
+        $failed = $this->liveRunRow($instance, 2, RunStatus::Failed, $failedRunId);
+        $this->recordStarted($failed, $first->id);
+        $instance->forceFill([
+            'current_run_id' => $failed->id,
+            'run_count' => 2,
+        ])->save();
+
+        $report = $this->importLiveRunBundle($bundle);
+
+        $this->assertSame('imported', $report['status'], json_encode($report['eligibility'], JSON_THROW_ON_ERROR));
+        $instance = $instance->fresh();
+        $this->assertSame($bundle['workflow']['run_id'], $instance->current_run_id);
+        $this->assertSame($bundle['workflow']['run_id'], CurrentRunResolver::forInstance($instance)?->id);
+        CurrentRunResolver::syncPointer($instance, CurrentRunResolver::forInstance($instance, lockForUpdate: true));
+        $this->assertSame($bundle['workflow']['run_id'], $instance->fresh()->current_run_id);
+    }
+
     public function testLineageResolutionChoosesOneSuccessorDeterministically(): void
     {
         config()
@@ -345,6 +373,7 @@ trait HistoryImportLiveRunScenarios
         bool $successor = false,
         ?string $continuedFromRunId = null,
         ?string $laterStartedFromRunId = null,
+        ?string $retryOfRunId = null,
     ): array {
         config()
             ->set('workflows.v2.all_namespaces', true);
@@ -363,6 +392,9 @@ trait HistoryImportLiveRunScenarios
             'workflow_type' => $instance->workflow_type,
             ...($continuedFromRunId === null ? [] : [
                 'continued_from_run_id' => $continuedFromRunId,
+            ]),
+            ...($retryOfRunId === null ? [] : [
+                'retry_of_child_workflow_run_id' => $retryOfRunId,
             ]),
         ]);
         if ($laterStartedFromRunId !== null) {
