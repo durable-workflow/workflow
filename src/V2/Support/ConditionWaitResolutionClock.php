@@ -50,9 +50,25 @@ final class ConditionWaitResolutionClock
 
     public static function requiredForRun(WorkflowRun $run): bool
     {
-        return self::markedOpenings()
+        return self::capabilityHistory()
             ->where('workflow_run_id', $run->id)
             ->exists();
+    }
+
+    /**
+     * Embedded history can already carry the clock without a service-authored
+     * opening. A worker must also preserve that clock when replaying an import.
+     * @return Builder<WorkflowHistoryEvent>
+     */
+    public static function capabilityHistory(): Builder
+    {
+        return ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
+            ->where(static function (Builder $history): void {
+                $history->where(self::markOpening(...))
+                    ->orWhere(static fn (Builder $resolution) => $resolution
+                        ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)
+                        ->where('payload->' . self::CLOCK_FIELD . '->schema', self::SCHEMA));
+            });
     }
 
     public static function hasPendingSignalWait(WorkflowRun $run, WorkflowTask $task): bool
@@ -79,10 +95,18 @@ final class ConditionWaitResolutionClock
     /**
      * @return Builder<WorkflowHistoryEvent>
      */
-    public static function markedOpenings(): Builder
+    private static function markedOpenings(): Builder
     {
-        return ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class)
-            ->where('event_type', HistoryEventType::ConditionWaitOpened->value)
+        return self::markOpening(ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class));
+    }
+
+    /**
+     * @param Builder<WorkflowHistoryEvent> $history
+     * @return Builder<WorkflowHistoryEvent>
+     */
+    private static function markOpening(Builder $history): Builder
+    {
+        return $history->where('event_type', HistoryEventType::ConditionWaitOpened->value)
             ->where('payload->' . self::POLICY_FIELD, self::POLICY);
     }
 }

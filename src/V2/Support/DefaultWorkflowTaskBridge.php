@@ -233,10 +233,10 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         if (! $supportsConditionWaitResolutionClock) {
-            $openings = ConditionWaitResolutionClock::markedOpenings();
-            $historyTable = $openings->getModel()
+            $clockHistory = ConditionWaitResolutionClock::capabilityHistory();
+            $historyTable = $clockHistory->getModel()
                 ->getTable();
-            $query->whereNotExists($openings->whereColumn(
+            $query->whereNotExists($clockHistory->whereColumn(
                 $historyTable . '.workflow_run_id',
                 $taskTable . '.workflow_run_id',
             )->toBase());

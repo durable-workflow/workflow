@@ -10147,6 +10147,36 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         yield 'existing task without a replay clock' => [false];
     }
 
+    public function testAnEmbeddedResolutionClockRequiresCapableWorkersWithoutAnOptInOpening(): void
+    {
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $run = $this->createWaitingRun();
+        $task = $this->createLeasedTask($run);
+        $task->forceFill([
+            'status' => TaskStatus::Ready,
+        ])->save();
+        WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitOpened, [
+            'sequence' => 1,
+            'condition_wait_id' => 'embedded-approval',
+        ]);
+        WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, [
+            'sequence' => 1,
+            'condition_wait_id' => 'embedded-approval',
+            'condition_wait_resolution_clock' => [
+                'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',
+                'resolved_at' => '2026-12-01T00:00:02.123456Z',
+            ],
+        ]);
+
+        $this->assertSame([], $bridge->poll('redis', 'default'));
+        $capablePoll = $bridge->poll('redis', 'default', supportsConditionWaitResolutionClock: true);
+        $this->assertSame([$task->id], array_column($capablePoll, 'task_id'));
+        $this->assertSame('condition_wait_resolution_clock_required', $bridge->claimStatus($task->id)['reason']);
+        $this->assertTrue(
+            $bridge->claimStatus($task->id, 'clock-worker', supportsConditionWaitResolutionClock: true)['claimed']
+        );
+    }
+
     public function testSignalResumedFlatMixedGroupUsesDurableCommandSequenceAcrossColdReplay(): void
     {
         $this->assertSignalResumedMixedGroupSurvivesColdReplay(false, true);
