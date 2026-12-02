@@ -8117,7 +8117,10 @@ final class WorkflowExecutor
             ...($parallelMetadata ?? []),
         ], static fn (mixed $value): bool => $value !== null);
 
-        return $parallelMetadata === null
+        $opening = $this->conditionWaitOpenedEvent($run, $sequence);
+        $resumed = $opening?->workflow_task_id !== null && $opening->workflow_task_id !== $task->id;
+
+        return $parallelMetadata === null && $resumed
             ? WorkflowHistoryEvent::recordEmbeddedConditionWaitSatisfied($run, $payload, $task)
             : WorkflowHistoryEvent::record($run, HistoryEventType::ConditionWaitSatisfied, $payload, $task);
     }
