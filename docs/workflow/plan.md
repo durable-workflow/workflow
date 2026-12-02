@@ -290,8 +290,17 @@ resolution it records before resuming the workflow.
 Upgrade every Core replica and run the database migration before enabling
 capable workers. A live import that requires the capability reports the worker
 requirement before the run can be resumed. An unconfirmed wake can acknowledge
-the signal, reopen the same occurrence as its sole non-terminal command, or
-fail the workflow without settling the wait as satisfied.
+the signal, reopen the same occurrence, or fail the workflow without settling
+the wait as satisfied. The reopen can carry version markers and the remaining
+timeout.
+
+A worker confirms a marked wait in the task that first runs past it, whether a
+signal, timer, update or activity result resumed that task. The confirmation
+names the exact wait and can arrive with no new commands. Core then records the
+satisfaction and cancels the condition timeout. A bare confirmation also
+schedules a follow-up task. The satisfaction carries a clock only when the
+claim offered one for that wait. Core offers no clock while more than one
+marked wait is open.
 
 A missing history clock preserves the prior portable time. An invalid history
 clock makes portable time unavailable. Core omits a stale or malformed task

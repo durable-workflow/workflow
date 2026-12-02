@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestAwaitSignalTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWithTimeoutWorkflow;
 use Tests\Fixtures\V2\TestAwaitWorkflow;
+use Tests\Fixtures\V2\TestEmbeddedConcurrentConditionsWorkflow;
 use Tests\Fixtures\V2\TestEmbeddedConditionClockWorkflow;
 use Tests\Fixtures\V2\TestInFlightSignalWorkflow;
 use Tests\Fixtures\V2\TestKeyedAwaitWithTimeoutWorkflow;
@@ -159,6 +160,57 @@ final class V2AwaitWorkflowTest extends TestCase
         $execution = $bridge->execute($taskId);
         $this->assertTrue($execution['executed'], (string) $execution['reason']);
         $this->assertTrue($workflow->refresh()->completed());
+    }
+
+    /**
+     * Each concurrent wait settles in the task that first runs past it. One
+     * branch passing does not settle, or wait on, the other branch.
+     */
+    public function testEmbeddedConcurrentWaitsSettleInTheTaskThatFirstPassesEach(): void
+    {
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestEmbeddedConcurrentConditionsWorkflow::class, 'embedded-concurrent-waits');
+        $workflow->start();
+        $this->runReadyWorkflowTask($workflow->runId());
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $this->assertSame(2, $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitOpened)->count());
+
+        $satisfiedBy = static fn (): array => $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied)
+            ->orderBy('sequence')
+            ->get()
+            ->mapWithKeys(static fn (WorkflowHistoryEvent $event): array => [
+                $event->payload['condition_key'] => $event->workflow_task_id,
+            ])
+            ->all();
+        $appliedBy = static fn (string $update): ?string => $run->historyEvents()
+            ->where('event_type', HistoryEventType::UpdateApplied)
+            ->get()
+            ->first(
+                static fn (WorkflowHistoryEvent $event): bool => ($event->payload['update_name'] ?? null) === $update
+            )
+            ?->workflow_task_id;
+
+        $this->assertTrue($workflow->attemptUpdate('releaseSecond')->completed());
+        $this->assertSame('waiting', $workflow->refresh()->status());
+        $secondTask = $appliedBy('releaseSecond');
+        $this->assertNotNull($secondTask);
+        $this->assertSame([
+            'second' => $secondTask,
+        ], $satisfiedBy());
+
+        $this->assertTrue($workflow->attemptUpdate('releaseFirst')->completed());
+        $this->assertTrue($workflow->refresh()->completed());
+        $firstTask = $appliedBy('releaseFirst');
+        $this->assertNotNull($firstTask);
+        $this->assertNotSame($secondTask, $firstTask);
+        $this->assertSame([
+            'second' => $secondTask,
+            'first' => $firstTask,
+        ], $satisfiedBy());
+        $this->assertSame([true, true], $workflow->output());
+        $this->assertSame(0, $run->timers()->where('status', TimerStatus::Pending)->count());
     }
 
     public function testSignalAcceptedBeforeReadyTaskParksAtConditionWaitCreatesResumeTask(): void
