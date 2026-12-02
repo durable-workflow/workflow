@@ -167,6 +167,8 @@ final class RunWaitProjector
 
     public static function projectCompletedChildWait(WorkflowRun $run, WorkflowHistoryEvent $event): bool
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $sequence = self::intValue($event->payload['sequence'] ?? null);
         $childCallId = self::stringValue($event->payload['child_call_id'] ?? null);
         $childRunId = self::stringValue($event->payload['child_workflow_run_id'] ?? null);
@@ -204,6 +206,9 @@ final class RunWaitProjector
         $run->unsetRelation('waits');
 
         return true;
+        } finally {
+            \generalFanOutProfile('RunWaitProjector::projectCompletedChildWait', $generalProfileStart);
+        }
     }
 
     public static function openChildWaitAfterCompletion(
@@ -250,6 +255,8 @@ final class RunWaitProjector
      */
     public static function project(WorkflowRun $run, ?array $waits = null, bool $collectRows = true): array
     {
+        $generalProfileStart = hrtime(true);
+        try {
         $waits ??= RunWaitView::forRun($run);
         $waitModel = self::waitModel();
         $seen = [];
@@ -284,6 +291,9 @@ final class RunWaitProjector
         $run->unsetRelation('waits');
 
         return $projected;
+        } finally {
+            \generalFanOutProfile('RunWaitProjector::project', $generalProfileStart);
+        }
     }
 
     /**

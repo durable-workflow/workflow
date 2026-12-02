@@ -42,6 +42,8 @@ final class ActivityOutcomeRecorder
         ?string $codec = null,
         ?int $admissionDeadline = null,
     ): array {
+        $generalProfileStart = hrtime(true);
+        try {
         $sqlite = (new ActivityAttempt())->getConnection()
             ->getDriverName() === 'sqlite';
         $attemptedOutcome = $throwable === null ? 'completed' : 'failed';
@@ -589,6 +591,9 @@ final class ActivityOutcomeRecorder
 
             return self::recorded($resumeTask);
         }, admissionDeadline: $admissionDeadline);
+        } finally {
+            \generalFanOutProfile('ActivityOutcomeRecorder::record', $generalProfileStart);
+        }
     }
 
     /**

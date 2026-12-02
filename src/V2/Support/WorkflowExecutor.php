@@ -4127,6 +4127,8 @@ final class WorkflowExecutor
         int $sequence,
         WorkflowRun $childRun,
     ): WorkflowHistoryEvent {
+        $generalProfileStart = hrtime(true);
+        try {
         $link = ChildRunHistory::latestLinkForSequence($run, $sequence);
         $eventType = match (ChildRunHistory::resolvedStatus(null, $childRun)) {
             RunStatus::Completed => HistoryEventType::ChildRunCompleted,
@@ -4215,6 +4217,9 @@ final class WorkflowExecutor
                 : null,
             ...($parallelMetadata ?? []),
         ], static fn ($value): bool => $value !== null), $task);
+        } finally {
+            \generalFanOutProfile('WorkflowExecutor::recordChildResolution', $generalProfileStart);
+        }
     }
 
     private function waitForNextResumeSource(
@@ -5929,11 +5934,16 @@ final class WorkflowExecutor
         WorkflowRun $parentRun,
         bool $intermediateClosure = false,
     ): void {
+        $generalProfileStart = hrtime(true);
+        try {
         $role = $this->historyProjectionRole();
         $relations = $intermediateClosure && $role instanceof DefaultHistoryProjectionRole
             ? [] : ChildClosureParentState::PROJECTION_RELATIONS;
 
         $role->projectRun($parentRun->fresh($relations) ?? $parentRun);
+        } finally {
+            \generalFanOutProfile('WorkflowExecutor::projectParentAfterChildClosure', $generalProfileStart);
+        }
     }
 
     /**
