@@ -31,11 +31,13 @@ recovers the original activation, carried claim and effective set.
 
 Persist activation as a versioned history event that identifies the emitting
 logical task and the effective position in history. A cold reader uses that
-position even when the original task row and retry chain are unavailable. An
+position even when the original task row and retry chain are unavailable.
+Export and supported import preserve the activation event and each affected
+logical turn's history start position. The cold reader applies the additions
+at the first successor whose start includes the effective position. An
 activation accepted by a terminal completion is ordered before the terminal
-event. Export and supported import preserve the activation event and its
-position. A target that cannot interpret it refuses a live import before it
-creates runnable work. Worker configuration, current time, and current SDK
+event. A target that cannot interpret the event refuses a live import before
+it creates runnable work. Worker configuration, current time, and current SDK
 defaults have no effect on a recorded turn. Existing histories without an
 activation use the legacy path. Read-only replay does not author flags.
 
@@ -61,9 +63,10 @@ as queries and validation. An activity continuation running from sticky state
 needs the same flag projection and eligibility check. Use ordinary claims for
 work that can observe or author flags until the activity continuation path
 implements those checks. Offline replay reports the unsupported flag and
-logical boundary when it cannot reconstruct the behavior. A flag-aware reader
-keeps support for a recorded ID as long as it may be asked to replay histories
-containing it.
+logical boundary before executing the first affected turn. Missing or
+inconsistent boundary evidence in flag-aware history is a history validity
+failure. A flag-aware reader keeps support for a recorded ID as long as it
+may be asked to replay histories containing it.
 
 ## Required conformance cases
 
@@ -75,6 +78,7 @@ containing it.
 | Flag-aware work reaches an activity continuation that lacks the projection. | The ordinary claim path applies the flag and eligibility rules. |
 | Commit activation with a carried claim, lose the response, then retry the exact completion. | The retry returns the original activation and carried claim. The emitting turn still replays under its inherited set. |
 | Replay the emitting and following tasks from an exported bundle. | Offline replay and a supported import reconstruct the same task boundaries and flag sets. |
+| Replay adjacent turns with the same command cursor and an unknown flag activated between them. | The emitter-only prefix succeeds. A prefix containing the successor reports the flag before invoking workflow code. |
 | Roll back to a reader that understands the envelope but lacks the recorded flag. | The reader can replay the prefix through the emitting task. At the first effective task it releases the claim without consuming the run's retries. A compatible worker resumes the same logical work. |
 | Attempt an incompatibility release from a different incarnation of the claiming worker ID. | The producer refuses the stale release. The valid claim and its eligibility stay intact. |
 | Poll for a flagged run with a reader that predates this capability. | The flagged task remains available to compatible pollers. Ordinary legacy work can still proceed. |
