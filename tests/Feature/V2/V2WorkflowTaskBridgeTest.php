@@ -14134,6 +14134,18 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         $this->assertSame(TimerStatus::Cancelled, $conditionTimer->refresh()->status);
         $this->assertSame(SignalStatus::Applied, $signal->refresh()->status);
 
+        // A mid-claim boundary after the confirmed checkpoint proceeds normally.
+        $scope = $bridge->openCancellationScope(
+            $signalTask->id,
+            $worker,
+            $attempt,
+            $first['next_sequence'],
+            'root',
+            false,
+            $protocol,
+        );
+        $this->assertTrue($scope['opened'], (string) ($scope['reason'] ?? ''));
+
         $duplicate = $checkpoint($waitId);
         $this->assertTrue($duplicate['checkpointed'], (string) $duplicate['reason']);
         $this->assertTrue($duplicate['duplicate']);
@@ -14153,6 +14165,55 @@ final class V2WorkflowTaskBridgeTest extends TestCase
     {
         yield 'completion repeats the confirmation' => [true];
         yield 'completion omits the confirmation' => [false];
+    }
+
+    /**
+     * A claim that confirms a wait before a mid-claim boundary sends a bare
+     * confirmation. The follow-up claim replays the settled wait and opens
+     * the scope normally.
+     */
+    public function testBareConfirmationLetsTheFollowUpClaimOpenAScope(): void
+    {
+        Queue::fake();
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $worker = 'clock-worker';
+        $protocol = WorkerProtocolVersion::VERSION;
+        [$run, $waitId] = $this->openMarkedWaitBesideTimer($bridge, $worker, besideTimer: false);
+        $this->recordReceivedSignal($run);
+        $signalTask = PendingMessageTask::createForRun($run);
+        $this->assertInstanceOf(WorkflowTask::class, $signalTask);
+        $this->assertTrue($bridge->claimStatus($signalTask->id, $worker, true)['claimed']);
+
+        $confirmed = $bridge->completeForLease($signalTask->id, $worker, [], $protocol, $waitId);
+        $this->assertTrue($confirmed['completed'], (string) $confirmed['reason']);
+        $followUp = WorkflowTask::query()->whereKey($confirmed['created_task_ids'])->sole();
+        $this->assertSame('condition_resolution', $followUp->payload['resume_source_kind'] ?? null);
+
+        $claim = $bridge->claimStatus($followUp->id, $worker, true);
+        $this->assertTrue($claim['claimed']);
+        $this->assertArrayNotHasKey('condition_wait_resolution_clock_wait_id', $claim);
+        $history = array_column($bridge->historyPayload($followUp->id)['history_events'] ?? [], 'event_type');
+        $this->assertContains(HistoryEventType::ConditionWaitSatisfied->value, $history);
+
+        $scope = $bridge->openCancellationScope(
+            $followUp->id,
+            $worker,
+            $followUp->refresh()
+->attempt_count,
+            WorkflowStepHistory::nextDurableCommandSequence($run->refresh()),
+            'root',
+            false,
+            $protocol,
+        );
+        $this->assertTrue($scope['opened'], (string) ($scope['reason'] ?? ''));
+
+        $completed = $bridge->completeForLease($followUp->id, $worker, [[
+            'type' => 'complete_workflow',
+            'result' => Serializer::serialize(true),
+        ]], $protocol);
+        $this->assertTrue($completed['completed'], (string) $completed['reason']);
+        $this->assertSame(1, $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)->count());
     }
 
     /**
