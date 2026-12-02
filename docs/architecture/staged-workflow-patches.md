@@ -41,10 +41,13 @@ outside staged rollout retain their defined behavior.
 A committed marker determines the result at its recorded position. Repeated
 calls for the same change ID use that decision. A committed historical turn
 that took the unmarked legacy branch replays that branch without a marker or a
-sequence advance. The worker retains that decision for the run. A patch site
-reached for the first time at the live edge uses the policy for the current
-claim. History export and import must preserve the evidence needed to make
-this distinction during cold replay.
+sequence advance. Matching the last recorded command does not finish a
+committed logical turn. A patch call at the tail of that turn still records
+its legacy decision only in the replay worker's state. The worker retains
+that decision when it reaches live work in the same run. A patch site reached
+for the first time on an uncommitted turn uses the policy for the current
+claim. History export and import must preserve the logical turn boundary
+during cold replay.
 
 If a worker understands staged patches but lacks support for a marker in the
 run, it releases the claim with a distinct worker-incompatibility reason that
@@ -67,7 +70,7 @@ the rollout and any rollback.
 | --- | --- |
 | Keep an old poller and a staged-capable poller on one queue. Run workflows across the patch site and attempt activation. | Both pollers can complete compatible work. The staged worker returns `false`, history contains no marker, and activation is refused. |
 | Drain the old poller. Pass the site on a new run while the patch is inactive, then activate and cold replay that run. | The run records one `-1` marker and continues on the legacy branch during cold replay. Repeated calls create no further markers. |
-| Cold replay the first case after activation, and start another run that reaches the site for the first time. | The old history retains its unmarked commands and sequence. The new run records one `1` marker. |
+| After activation, cold replay a run whose committed unmarked turn first reaches the patch site after matching its last recorded command. Revisit the same site on that run's live suffix and reach it from a fresh run. | The historical call and the revisit both return `false` without consuming a sequence slot. Only the fresh run records a `1` marker. |
 | Let an unsupported poller join or become live again after a claim but before the marker-bearing completion or checkpoint commits. | The write is refused atomically. A new attempt can take the unready branch. |
 | Roll back to a worker that understands the protocol but lacks the change ID. Poll with it again, then register a compatible worker. | The rollback worker releases the claim. Its next polls leave the same logical work pending. The compatible worker completes it using the recorded decision, and no run is failed. |
 | Poll with a worker that predates the staged-patch protocol when both marked and ordinary runs have ready work. | The old worker can still take compatible work. The marked run remains available to compatible pollers. |
