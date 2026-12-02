@@ -122,6 +122,7 @@ use Workflow\V2\Support\ServiceCallScheduler;
 use Workflow\V2\Support\SignalWaits;
 use Workflow\V2\Support\TaskRepairPolicy;
 use Workflow\V2\Support\VersionUsageQuery;
+use Workflow\V2\Support\WorkerProtocolVersion;
 use Workflow\V2\Support\WorkflowCommandNormalizer;
 use Workflow\V2\Support\WorkflowDefinition;
 use Workflow\V2\Support\WorkflowDefinitionFingerprint;
@@ -1567,6 +1568,76 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $this->assertSame($scenario['result'], $stub->refresh()->inspectUpdate($updateId)->result());
         $this->assertTrue($stub->refresh()->completed());
         $this->assertSame($scenario['output'], $stub->output());
+    }
+
+    public function testClocklessMarkedConfirmationCorpusSettlesTheWaitFromATimerTask(): void
+    {
+        $path = self::FIXTURE_DIR . '/confirmed-marked-condition-without-clock.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('The clockless marked confirmation evidence is absent.');
+        }
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $scenario = $fixture['bridge_confirmation'];
+        self::stopWorkers();
+        Queue::fake();
+
+        $stub = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $stub->start(false);
+        $run = WorkflowRun::query()->findOrFail($stub->runId());
+        $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
+        $worker = 'clock-corpus-worker';
+        $protocol = WorkerProtocolVersion::VERSION;
+        $claimNext = function () use ($run, $bridge, $worker): WorkflowTask {
+            $task = $run->tasks()
+                ->where('task_type', TaskType::Workflow)
+                ->where('status', TaskStatus::Ready)
+                ->sole();
+            $this->assertTrue($bridge->claimStatus($task->id, $worker, true)['claimed']);
+
+            return $task;
+        };
+
+        $opened = $bridge->completeForLease($claimNext()->id, $worker, $scenario['open_commands'], $protocol);
+        $this->assertTrue($opened['completed'], (string) $opened['reason']);
+        $opening = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitOpened)
+            ->sole();
+        $waitId = $opening->payload['condition_wait_id'];
+        $timerTask = $run->tasks()
+            ->where('task_type', TaskType::Timer)
+            ->get()
+            ->sortBy('available_at')
+            ->first();
+        $this->app->call([new RunTimerTask($timerTask->id), 'handle']);
+
+        $resumed = $claimNext();
+        $this->assertSame('timer', $resumed->fresh()->payload['resume_source_kind'] ?? null);
+        $confirmed = $bridge->completeForLease(
+            $resumed->id,
+            $worker,
+            $scenario['confirmation_commands'],
+            $protocol,
+            $waitId,
+        );
+        $this->assertTrue($confirmed['completed'], (string) $confirmed['reason']);
+
+        $satisfied = $run->historyEvents()
+            ->where('event_type', HistoryEventType::ConditionWaitSatisfied)
+            ->sole();
+        $this->assertSame($waitId, $satisfied->payload['condition_wait_id']);
+        $this->assertSame($resumed->id, $satisfied->workflow_task_id);
+        foreach ($scenario['satisfied_payload_omits'] as $field) {
+            $this->assertArrayNotHasKey($field, $satisfied->payload);
+        }
+        $this->assertCount(1, $confirmed['created_task_ids']);
+        $this->assertSame(
+            ['condition_resolution'],
+            $run->tasks()
+                ->whereKey($confirmed['created_task_ids'])
+                ->get()
+                ->map(static fn (WorkflowTask $task): ?string => $task->payload['resume_source_kind'] ?? null)
+                ->all(),
+        );
     }
 
     public function testWorkflowFailureBudgetCorpusKeepsTheLeaseAndAcceptedUpdates(): void

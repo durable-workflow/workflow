@@ -81,5 +81,27 @@
         "type": "complete_workflow"
       }
     ]
+  },
+  "bridge_confirmation": {
+    "description": "A timer-resumed task runs past an open marked wait and confirms it with no new commands.",
+    "open_commands": [
+      {
+        "type": "open_condition_wait",
+        "condition_key": "approval.ready",
+        "condition_wait_occurrence_id": "approval-occurrence",
+        "condition_wait_resolution_clock_policy": "task_start_v1",
+        "timeout_seconds": 60
+      },
+      {
+        "type": "start_timer",
+        "delay_seconds": 0
+      }
+    ],
+    "confirmation_commands": [],
+    "satisfied_payload_omits": [
+      "condition_wait_resolution_clock",
+      "workflow_signal_id",
+      "signal_name"
+    ]
   }
 }
