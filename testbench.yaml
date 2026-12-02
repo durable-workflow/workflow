@@ -1,5 +1,8 @@
 laravel: '@testbench'
 
+providers:
+  - 'Workflow\Providers\WorkflowServiceProvider'
+
 migrations:
   - workbench/database/migrations
 
