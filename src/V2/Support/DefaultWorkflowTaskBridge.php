@@ -2239,7 +2239,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                         ...$payload,
                         $receiptKey => $receipt,
                         ...($conditionWaitResolutionClockWaitId === null ? [] : [
-                            ConditionWaitResolutionClock::CONFIRMED_FIELD => ConditionWaitResolutionClock::claimConfirmation(
+                            ConditionWaitResolutionClock::CONFIRMED_FIELD => ConditionWaitResolutionClock::taskConfirmation(
                                 $task,
                                 $conditionWaitResolutionClockWaitId,
                             ),
@@ -3476,16 +3476,14 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         $taskPayload = is_array($task->payload) ? $task->payload : [];
         $signalResume = ($taskPayload['resume_source_kind'] ?? null) === 'workflow_signal';
 
-        // A retained checkpoint already settled this claim's confirmation.
-        // Omitting it later records nothing more. Repeating it is refused.
-        $claimConfirmed = ConditionWaitResolutionClock::confirmedByClaim($task);
-        if ($claimConfirmed !== []) {
-            if ($confirmedWaitId === null) {
-                return null;
-            }
-            if (in_array($confirmedWaitId, $claimConfirmed, true)) {
+        // A retained checkpoint already settled this task's confirmation, for
+        // every later claim of the task. Omitting it records nothing more.
+        // Any further confirmation, of that wait or another, is refused.
+        if (ConditionWaitResolutionClock::confirmedByTask($task) !== []) {
+            if ($confirmedWaitId !== null) {
                 throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_wait_mismatch');
             }
+            return null;
         }
 
         if (! $signalResume && $confirmedWaitId === null) {

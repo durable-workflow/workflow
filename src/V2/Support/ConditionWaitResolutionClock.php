@@ -110,17 +110,15 @@ final class ConditionWaitResolutionClock
     }
 
     /**
-     * Waits a retained checkpoint confirmed for the task's current claim.
+     * Waits a retained checkpoint confirmed for this task, across all of its
+     * claims, including re-claims after a lease expires.
      *
      * @return list<string>
      */
-    public static function confirmedByClaim(WorkflowTask $task): array
+    public static function confirmedByTask(WorkflowTask $task): array
     {
         $confirmed = is_array($task->payload) ? ($task->payload[self::CONFIRMED_FIELD] ?? null) : null;
-        if (! is_array($confirmed)
-            || ($confirmed['workflow_task_attempt'] ?? null) !== (int) $task->attempt_count
-            || ($confirmed['lease_owner'] ?? null) !== $task->lease_owner
-            || ! is_array($confirmed['condition_wait_ids'] ?? null)) {
+        if (! is_array($confirmed) || ! is_array($confirmed['condition_wait_ids'] ?? null)) {
             return [];
         }
 
@@ -128,14 +126,12 @@ final class ConditionWaitResolutionClock
     }
 
     /**
-     * @return array{workflow_task_attempt: int, lease_owner: string|null, condition_wait_ids: list<string>}
+     * @return array{condition_wait_ids: list<string>}
      */
-    public static function claimConfirmation(WorkflowTask $task, string $waitId): array
+    public static function taskConfirmation(WorkflowTask $task, string $waitId): array
     {
         return [
-            'workflow_task_attempt' => (int) $task->attempt_count,
-            'lease_owner' => $task->lease_owner,
-            'condition_wait_ids' => array_values(array_unique([...self::confirmedByClaim($task), $waitId])),
+            'condition_wait_ids' => array_values(array_unique([...self::confirmedByTask($task), $waitId])),
         ];
     }
 
@@ -144,7 +140,7 @@ final class ConditionWaitResolutionClock
         $payload = $task->payload;
         if (($payload[self::AUTHORING_FIELD] ?? null) !== true
             || ($payload['resume_source_kind'] ?? null) !== 'workflow_signal'
-            || self::confirmedByClaim($task) !== []) {
+            || self::confirmedByTask($task) !== []) {
             return false;
         }
 

@@ -296,7 +296,7 @@ timeout. Version markers are accepted only beside exactly one such reopen.
 
 A worker confirms a marked wait in the task that first runs past it, whether a
 signal, timer, update or activity result resumed that task. The confirmation
-names the exact wait, has at most 191 characters, and can arrive on a
+names the exact wait, has at most 191 bytes, and can arrive on a
 completion with no new commands. Core then records the satisfaction and
 cancels the condition timeout. A bare confirmation also schedules a follow-up
 task. The satisfaction carries a clock only when the claim offered one for
@@ -304,9 +304,10 @@ that wait. Core offers no clock while more than one marked wait is open.
 
 The first retained-claim checkpoint after the wait can carry the confirmation
 instead, alongside at least one command. Core records the satisfaction there
-once. A later completion on the same claim omits the confirmation and records
-nothing more. Repeating it is refused. A signal resume with an open marked
-wait refuses an unconfirmed checkpoint and local-activity preparation with
+once, and it stays settled for every later claim of that task. A later
+completion omits the confirmation and records nothing more. Any further
+confirmation on the task is refused. A signal resume with an open marked wait
+refuses an unconfirmed checkpoint and local-activity preparation with
 `condition_wait_resolution_clock_requires_completion`. Preparation never
 carries a confirmation. The worker first commits it through a checkpoint or
 through the completion.

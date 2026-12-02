@@ -14174,6 +14174,8 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         ]];
         $repeated = $bridge->completeForLease($signalTask->id, $worker, $close, $protocol, $waitId);
         $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $repeated['reason']);
+        $overlong = $bridge->completeForLease($signalTask->id, $worker, $close, $protocol, str_repeat('w', 192));
+        $this->assertSame('invalid_commands', $overlong['reason']);
         $completed = $bridge->completeForLease($signalTask->id, $worker, $close, $protocol);
         $this->assertTrue($completed['completed'], (string) $completed['reason']);
         $this->assertSame(RunStatus::Completed, $run->refresh()->status);
@@ -14181,13 +14183,17 @@ final class V2WorkflowTaskBridgeTest extends TestCase
     }
 
     /**
-     * After a checkpoint confirms one wait, the claim's later completion
-     * omits the confirmation. Core never re-evaluates that completion against
-     * another open wait, marked or not.
+     * After a checkpoint confirms one wait, the task's later completion omits
+     * the confirmation, even on a re-claim after the lease expires. Core never
+     * re-evaluates it against another open wait, marked or not, and refuses
+     * any further confirmation on the task.
      */
     #[DataProvider('otherConcurrentWaits')]
-    public function testCompletionAfterAConfirmedCheckpointLeavesTheOtherWaitOpen(bool $otherMarked): void
-    {
+    public function testCompletionAfterAConfirmedCheckpointLeavesTheOtherWaitOpen(
+        bool $otherMarked,
+        ?string $reclaimedBy,
+    ): void {
+        config()->set('workflows.v2.workflow_task_lease_seconds', 5);
         Queue::fake();
         $bridge = $this->app->make(DefaultWorkflowTaskBridge::class);
         $worker = 'clock-worker';
@@ -14235,14 +14241,46 @@ final class V2WorkflowTaskBridgeTest extends TestCase
         ]], $protocol, $waits['first.ready']);
         $this->assertTrue($confirmed['checkpointed'], (string) $confirmed['reason']);
 
-        $close = [[
-            'type' => 'complete_workflow',
-            'result' => Serializer::serialize(true),
-        ]];
-        $repeated = $bridge->completeForLease($signalTask->id, $worker, $close, $protocol, $waits['first.ready']);
-        $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $repeated['reason']);
-        $completed = $bridge->completeForLease($signalTask->id, $worker, $close, $protocol);
-        $this->assertTrue($completed['completed'], (string) $completed['reason']);
+        $owner = $worker;
+        if ($reclaimedBy !== null) {
+            Carbon::setTestNow(now()->addSeconds(6));
+            $repaired = TaskRepair::recoverExistingTask($signalTask->refresh(), $run->refresh());
+            $this->assertSame(TaskStatus::Ready, $repaired?->status);
+            $this->assertTrue($bridge->claimStatus($signalTask->id, $reclaimedBy, true)['claimed']);
+            $owner = $reclaimedBy;
+        }
+        try {
+            $claim = $signalTask->refresh();
+            $this->assertSame($reclaimedBy === null ? $attempt : $attempt + 1, $claim->attempt_count);
+
+            // The settled task no longer waits on the other wait to checkpoint.
+            $next = $bridge->checkpointLocalActivityPrefix(
+                $signalTask->id,
+                $owner,
+                $claim->attempt_count,
+                'after-first-wait',
+                WorkflowStepHistory::nextDurableCommandSequence($run->refresh()),
+                [[
+                    'type' => 'start_timer',
+                    'delay_seconds' => 40,
+                ]],
+                $protocol,
+            );
+            $this->assertTrue($next['checkpointed'], (string) $next['reason']);
+
+            $close = [[
+                'type' => 'complete_workflow',
+                'result' => Serializer::serialize(true),
+            ]];
+            foreach (['first.ready', 'second.ready'] as $wait) {
+                $refused = $bridge->completeForLease($signalTask->id, $owner, $close, $protocol, $waits[$wait]);
+                $this->assertSame('condition_wait_resolution_clock_wait_mismatch', $refused['reason'], $wait);
+            }
+            $completed = $bridge->completeForLease($signalTask->id, $owner, $close, $protocol);
+            $this->assertTrue($completed['completed'], (string) $completed['reason']);
+        } finally {
+            Carbon::setTestNow(null);
+        }
 
         $satisfied = $run->historyEvents()
             ->where('event_type', HistoryEventType::ConditionWaitSatisfied->value)
@@ -14253,8 +14291,14 @@ final class V2WorkflowTaskBridgeTest extends TestCase
 
     public static function otherConcurrentWaits(): iterable
     {
-        yield 'other wait is marked' => [true];
-        yield 'other wait is unmarked' => [false];
+        foreach ([
+            'marked' => true,
+            'unmarked' => false,
+        ] as $label => $marked) {
+            yield "other wait is {$label}" => [$marked, null];
+            yield "other wait is {$label}, re-claimed by the same owner" => [$marked, 'clock-worker'];
+            yield "other wait is {$label}, re-claimed by another owner" => [$marked, 'replacement-worker'];
+        }
     }
 
     /**
