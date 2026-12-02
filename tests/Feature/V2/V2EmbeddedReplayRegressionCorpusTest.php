@@ -1579,6 +1579,9 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
         $scenario = $fixture['bridge_confirmation'];
         self::stopWorkers();
+        config([
+            'queue.default' => 'database',
+        ]);
         Queue::fake();
 
         $stub = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
