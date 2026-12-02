@@ -10,8 +10,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use PDOException;
 use RuntimeException;
 use Tests\Fixtures\TestSimpleWorkflow;
 use Tests\SchemaTestCase;
@@ -113,6 +115,38 @@ final class WatchdogDatabaseCacheTest extends SchemaTestCase
                 $this->assertDoesNotMatchRegularExpression('/^(delete|insert)/i', $query['query']);
             }
         }
+    }
+
+    public function testBusyThrottleSkipsTheWakeAndAllowsTheNextPollToRecover(): void
+    {
+        $this->seedExpiredThrottle();
+        $this->createPendingWorkflow();
+        Exceptions::fake();
+
+        $failure = new QueryException('watchdog-cache', 'update watchdog_cache', [], new PDOException('database is locked'));
+        $injected = false;
+        DB::connection('watchdog-cache')->beforeExecuting(static function (string $sql, array $bindings) use (
+            $failure,
+            &$injected
+        ): void {
+            if (! $injected && str_starts_with($sql, 'update')
+                && in_array(self::PREFIX . 'workflow:watchdog:looping', $bindings, true)) {
+                $injected = true;
+                throw $failure;
+            }
+        });
+
+        Watchdog::wake('redis');
+
+        Exceptions::assertReported(static fn (QueryException $reported): bool => $reported === $failure);
+        $this->assertFalse(Cache::has('workflow:watchdog'));
+        $this->assertChainLockAttempts(0);
+        Queue::assertNothingPushed();
+
+        Watchdog::wake('redis');
+
+        Queue::assertPushed(Watchdog::class, 1);
+        $this->assertChainLockAttempts(1);
     }
 
     public function testExpiredMarkerCanBeReplacedAfterTheThrottleExpires(): void
