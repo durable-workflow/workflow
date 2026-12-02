@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 2.48.0
+
+- Embedded V2 history exports include the recorded resolution instant when a
+  root condition wait is satisfied. Portable replay can use that instant after
+  the wait. Histories that lack a recorded clock keep the previous portable
+  time. (#1370)
+- Service workers that advertise `condition_wait_resolution_clock` can use the
+  same instant during execution and replay. A worker confirms the exact marked
+  wait in the task that first passes it. A confirmation recorded at a retained
+  checkpoint stays settled even if the task is claimed again. (#1370, #1371)
+- Run `php artisan migrate` when upgrading. The migration adds the persisted
+  worker capability requirement for live imports of histories that use the
+  new clock. Upgrade all Core replicas before enabling capable service
+  workers. The migration refuses rollback while it retains this requirement.
+  (#1370)
+
 ## 2.47.2 - 2026-12-02
 
 - Embedded V2 history-import dry runs report the same refusal as the write.
