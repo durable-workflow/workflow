@@ -3493,6 +3493,7 @@ final class WorkflowExecutor
         bool $parkRun = true,
         bool $startMilestone = false,
     ): WorkflowTask {
+        $phaseStart = hrtime(true);
         $reservedChild = $childWorkflowCall->reservation === null ? null
             : ChildReservationStore::lockForAdmission($run, $childWorkflowCall);
         StructuralLimits::guardPendingChildren($run);
@@ -3525,6 +3526,9 @@ final class WorkflowExecutor
         );
         StructuralLimits::guardPayloadSize($storedChildArguments);
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['input_and_routing'] = ($GLOBALS['generalChildNs']['input_and_routing'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         // Choosing the run's id first lets the instance's one write name its
         // current run (#1286).
         $childRunId = (new WorkflowRun())->newUniqueId();
@@ -3573,6 +3577,9 @@ final class WorkflowExecutor
             'last_command_sequence' => 1,
         ]);
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['instance_and_run'] = ($GLOBALS['generalChildNs']['instance_and_run'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         $this->inheritTypedVisibilityMetadata($run, $childRun);
 
         $childCallId = (string) Str::ulid();
@@ -3633,6 +3640,9 @@ final class WorkflowExecutor
             'parallel_group_path' => self::parallelGroupPath($parallelMetadata),
         ]);
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['command_call_link'] = ($GLOBALS['generalChildNs']['command_call_link'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         WorkflowHistoryEvent::recordChildStart($run, [[HistoryEventType::ChildWorkflowScheduled, array_merge([
             'sequence' => $sequence,
             ...($childWorkflowCall->reservation === null ? [] : [
@@ -3665,6 +3675,9 @@ final class WorkflowExecutor
             'cancellation_policy' => $cancellationPolicy->value,
         ], $parallelMetadata ?? [])]], $task);
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['parent_history'] = ($GLOBALS['generalChildNs']['parent_history'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         WorkflowHistoryEvent::recordChildRunStartWhileRunLocked($childRun, [[HistoryEventType::StartAccepted, [
             'workflow_command_id' => $startCommand->id,
             'workflow_instance_id' => $childRun->workflow_instance_id,
@@ -3695,6 +3708,9 @@ final class WorkflowExecutor
             'declared_entry_declaring_class' => $commandContract['entry_declaring_class'],
         ]]], $startCommand);
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['child_history'] = ($GLOBALS['generalChildNs']['child_history'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         $role = $this->historyProjectionRole();
         // The child's stored row is final before its task exists: one read
         // serves the task's run inheritance and the child's projection.
@@ -3718,6 +3734,9 @@ final class WorkflowExecutor
         $childTask->save();
         $childTask->unsetRelation('run');
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['first_task'] = ($GLOBALS['generalChildNs']['first_task'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         if ($parkRun) {
             $this->markRunWaiting($run, $task);
         }
@@ -3734,6 +3753,9 @@ final class WorkflowExecutor
         ];
         $role->projectRun($storedChildRun ?? $childRun->fresh($relations));
 
+        $time = hrtime(true);
+        $GLOBALS['generalChildNs']['first_projection'] = ($GLOBALS['generalChildNs']['first_projection'] ?? 0) + $time - $phaseStart;
+        $phaseStart = $time;
         if ($childWorkflowCall->reservation !== null) {
             ChildReservationStore::recordAdmission(
                 $childInstance,

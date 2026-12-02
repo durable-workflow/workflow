@@ -74,6 +74,9 @@ final class TaskDispatcher
         self::$deferredPublishes = [];
         self::$deferredRunSummaries = [];
 
+        $GLOBALS['generalPublishNs'] = 0;
+        $GLOBALS['generalProjectionNs'] = 0;
+        $operationStarted = hrtime(true);
         try {
             $result = $operation();
         } catch (Throwable $throwable) {
@@ -86,7 +89,16 @@ final class TaskDispatcher
             throw $throwable;
         }
 
+        $operationEnded = hrtime(true);
         self::flushCoalesced();
+        $publishNs = $GLOBALS['generalPublishNs'];
+        $projectionNs = $GLOBALS['generalProjectionNs'];
+        fwrite(STDOUT, 'PHASES '.json_encode([
+            'scheduling_transaction_seconds' => ($operationEnded - $operationStarted) / 1_000_000_000,
+            'publish_batches_seconds' => $publishNs / 1_000_000_000,
+            'post_publish_projection_seconds' => $projectionNs / 1_000_000_000,
+            'other_after_commit_seconds' => (hrtime(true) - $operationEnded - $publishNs - $projectionNs) / 1_000_000_000,
+        ], JSON_THROW_ON_ERROR)."\n");
 
         return $result;
     }
@@ -290,6 +302,7 @@ final class TaskDispatcher
      */
     private static function pushPublishBatch(array $batch, string $admissionTaskId, ?Throwable $failure): ?Throwable
     {
+        $publishStarted = hrtime(true);
         // Commit dispatch metadata and post-commit writes before pushing jobs.
         [$pushes, $batchFailure] = self::inBatchTransaction(
             $admissionTaskId,
@@ -320,6 +333,8 @@ final class TaskDispatcher
             $failure ??= $referenceFailure;
         }
 
+        $GLOBALS['generalPublishNs'] += hrtime(true) - $publishStarted;
+
         return $failure;
     }
 
@@ -345,6 +360,7 @@ final class TaskDispatcher
      */
     private static function flushRunSummaries(array $summaries, ?Throwable $failure): ?Throwable
     {
+        $projectionStarted = hrtime(true);
         foreach (array_chunk($summaries, self::COALESCED_BATCH_SIZE, true) as $batch) {
             $entries = array_values($batch);
             [, $batchFailure] = self::inBatchTransaction(
@@ -364,6 +380,8 @@ final class TaskDispatcher
             );
             $failure ??= $batchFailure;
         }
+
+        $GLOBALS['generalProjectionNs'] += hrtime(true) - $projectionStarted;
 
         return $failure;
     }
