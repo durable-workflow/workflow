@@ -1450,14 +1450,22 @@ final class EmbeddedV2HistoryImport
             );
         }
 
-        if (self::requiresConditionResolutionClock($bundle) && ! ConfiguredV2Models::connection()
-            ->getSchemaBuilder()
-            ->hasColumn('workflow_runs', ConditionWaitResolutionClock::REQUIRED_COLUMN)) {
-            self::addFinding(
-                $errors,
-                'target.condition_wait_clock_storage_missing',
-                'The target needs the condition resolution clock migration to preserve replay.'
-            );
+        if (self::requiresConditionResolutionClock($bundle)) {
+            if (! ConfiguredV2Models::connection()->getSchemaBuilder()
+                ->hasColumn('workflow_runs', ConditionWaitResolutionClock::REQUIRED_COLUMN)) {
+                self::addFinding(
+                    $errors,
+                    'target.condition_wait_clock_storage_missing',
+                    'The target needs the condition resolution clock migration to preserve replay.'
+                );
+            }
+            if ($runStatus !== null && ! $runStatus->isTerminal()) {
+                self::addFinding(
+                    $warnings,
+                    'target.condition_wait_clock_worker_required',
+                    'This run can resume only on workers that support condition_wait_resolution_clock.'
+                );
+            }
         }
 
         if (($integrity['status'] ?? null) === BundleIntegrityVerifier::STATUS_FAILED) {

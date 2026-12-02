@@ -415,28 +415,46 @@ final class WorkflowFiberRunnerTest extends TestCase
         bool $duplicateOpening = false,
     ): void {
         $fixture = self::replayClockFixture('recorded-condition-resolution-clock');
-        $history = $fixture['history'];
-        $history[1]['payload'] = array_replace($history[1]['payload'], $openingFields);
-        $history[2]['payload'] = array_replace($history[2]['payload'], $resolutionFields);
+        [$started, $opened, $resolved] = $fixture['history'];
+        $seedOpening = $opened;
+        $seedOpening['recorded_at'] = '2026-12-01T00:00:00.100000Z';
+        $seedOpening['payload']['condition_wait_id'] = 'prior-condition';
+        $seedResolution = $resolved;
+        $seedResolution['recorded_at'] = '2026-12-01T00:00:00.500000Z';
+        $seedResolution['payload']['condition_wait_id'] = 'prior-condition';
+        $prior = '2026-12-01T00:00:00.300000Z';
+        $seedResolution['payload']['condition_wait_resolution_clock']['resolved_at'] = $prior;
+        $opened['sequence'] = 4;
+        $opened['payload'] = array_replace($opened['payload'], $openingFields, [
+            'sequence' => 2,
+        ]);
+        $resolved['sequence'] = $duplicateOpening ? 6 : 5;
+        $resolved['payload'] = array_replace($resolved['payload'], $resolutionFields, [
+            'sequence' => 2,
+        ]);
+        $history = [$started, $seedOpening, $seedResolution, $opened];
         if ($duplicateOpening) {
-            $duplicate = $history[1];
-            $duplicate['sequence'] = 3;
-            $history[2]['sequence'] = 4;
-            array_splice($history, 2, 0, [$duplicate]);
+            $duplicate = $opened;
+            $duplicate['sequence'] = 5;
+            $history[] = $duplicate;
         }
 
-        $step = WorkflowFiberRunner::forClass(
+        $runner = static fn (array $resolution) => WorkflowFiberRunner::forClass(
             $fixture['workflow']['type'],
             'condition-clock-evidence',
             'condition-clock-run',
-            [],
-            historyEvents: $history,
+            [true],
+            historyEvents: [...$history, $resolution],
         )->step();
 
+        $step = $runner($resolved);
         $this->assertTrue($step->completed);
         $this->assertSame(array_replace($fixture['expected']['result'], [
             'portable' => null,
         ]), $step->result);
+
+        unset($resolved['payload']['condition_wait_resolution_clock']);
+        $this->assertSame($prior, $runner($resolved)->result['portable']);
     }
 
     public static function unprovedConditionClockCases(): iterable
@@ -454,6 +472,15 @@ final class WorkflowFiberRunnerTest extends TestCase
             'condition_wait_input_order' => 'durable_receipt_order',
         ], []];
         yield 'duplicate opening' => [[], [], true];
+        yield 'null carrier' => [[], [
+            'condition_wait_resolution_clock' => null,
+        ]];
+        yield 'unknown clock schema' => [[], [
+            'condition_wait_resolution_clock' => [
+                'schema' => 'durable-workflow.condition-wait-resolution-clock/v2',
+                'resolved_at' => '2026-12-01T00:00:02.123456Z',
+            ],
+        ]];
         yield 'candidate predates the opening' => [[], [
             'condition_wait_resolution_clock' => [
                 'schema' => 'durable-workflow.condition-wait-resolution-clock/v1',

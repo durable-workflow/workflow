@@ -71,8 +71,12 @@ trait HistoryImportLiveRunScenarios
     public function testImportedEmbeddedClockRequiresAReplayCapableWorker(): void
     {
         $bundle = $this->liveRunSourceBundle(runNumber: 1, status: RunStatus::Waiting, withConditionClock: true);
+        $warning = 'target.condition_wait_clock_worker_required';
+        $preview = $this->importLiveRunBundle($bundle, dryRun: true);
+        $this->assertContains($warning, array_column($preview['eligibility']['warnings'], 'rule'));
         $report = $this->importLiveRunBundle($bundle);
         $this->assertSame('imported', $report['status'], json_encode($report['eligibility'], JSON_THROW_ON_ERROR));
+        $this->assertContains($warning, array_column($report['eligibility']['warnings'], 'rule'));
 
         $task = WorkflowTask::query()->create([
             'workflow_run_id' => $bundle['workflow']['run_id'],

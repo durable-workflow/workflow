@@ -78,7 +78,7 @@ final class WorkflowFiberRunner
     private array $openTimerWaits = [];
 
     /**
-     * @var array<int, array{result: bool, recorded_at: CarbonInterface|null, resolution_clock: CarbonInterface|null}>
+     * @var array<int, array{result: bool, recorded_at: CarbonInterface|null, clock_recorded: bool, resolution_clock: CarbonInterface|null}>
      */
     private array $recordedConditionOutcomes = [];
 
@@ -817,14 +817,15 @@ final class WorkflowFiberRunner
 
                 // A portable resolution instant was known when the wait first
                 // returned. Legacy satisfied waits keep the prior clock because
-                // the insertion time wasn't available then. Timeouts use timer evidence.
+                // the insertion time wasn't available then. Invalid clock
+                // evidence leaves portable time unavailable. Timeouts use timer evidence.
                 if ($recorded !== null) {
                     ++$this->sequence;
                     $this->sendToWorkflow(
                         $recorded['result'],
                         $recorded['recorded_at'],
                         replayClockV1: $recorded['result']
-                            ? ($recorded['resolution_clock'] ?? $this->currentReplayClockV1())
+                            ? ($recorded['clock_recorded'] ? $recorded['resolution_clock'] : $this->currentReplayClockV1())
                             : $this->conditionTimeoutReplayClockV1($historySequence),
                     );
 
@@ -2203,7 +2204,7 @@ final class WorkflowFiberRunner
 
     /**
      * @param list<array<string, mixed>> $historyEvents
-     * @return array<int, array{result: bool, recorded_at: CarbonInterface|null, resolution_clock: CarbonInterface|null}>
+     * @return array<int, array{result: bool, recorded_at: CarbonInterface|null, clock_recorded: bool, resolution_clock: CarbonInterface|null}>
      */
     private static function indexRecordedConditionOutcomes(array $historyEvents): array
     {
@@ -2241,6 +2242,12 @@ final class WorkflowFiberRunner
             if ($type !== 'TimerFired') {
                 $settlements[$sequence] = ($settlements[$sequence] ?? 0) + 1;
             }
+            if ($type === 'ConditionWaitSatisfied' && array_key_exists(
+                ConditionWaitResolutionClock::CLOCK_FIELD,
+                $payload
+            )) {
+                $clockEvents[$sequence] = $event;
+            }
 
             // A recorded ConditionWaitSatisfied is the wait's outcome even when
             // its condition-timeout TimerFired precedes it: input ordered before
@@ -2259,14 +2266,13 @@ final class WorkflowFiberRunner
             $outcomes[$sequence] = [
                 'result' => $type === 'ConditionWaitSatisfied',
                 'recorded_at' => self::eventRecordedAt($event, $payload, ['fired_at']),
+                'clock_recorded' => false,
                 'resolution_clock' => null,
             ];
-            if ($type === 'ConditionWaitSatisfied' && isset($payload[ConditionWaitResolutionClock::CLOCK_FIELD])) {
-                $clockEvents[$sequence] = $event;
-            }
         }
 
         foreach ($clockEvents as $sequence => $event) {
+            $outcomes[$sequence]['clock_recorded'] = true;
             $matchedOpenings = $openings[$sequence] ?? [];
             if (count($matchedOpenings) === 1 && ($settlements[$sequence] ?? 0) === 1) {
                 $outcomes[$sequence]['resolution_clock'] = self::satisfiedConditionReplayClock(

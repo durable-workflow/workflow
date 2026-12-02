@@ -287,6 +287,16 @@ An offline reader needs support for that capability to verify an exported
 history containing the versioned clock. Ordinary embedded execution uses the
 resolution it records before resuming the workflow.
 
+Upgrade every Core replica and run the database migration before enabling
+capable workers. A live import that requires the capability reports the worker
+requirement before the run can be resumed. An unconfirmed wake can acknowledge
+the signal, reopen the same occurrence as its sole non-terminal command, or
+fail the workflow without settling the wait as satisfied.
+
+A missing history clock preserves the prior portable time. An invalid history
+clock makes portable time unavailable. Core omits a stale or malformed task
+candidate when it grants the lease. The worker can still confirm satisfaction.
+
 The exit criterion "replay never depends on ambient `Carbon::now()`"
 is verified by `tests/Feature/V2/V2DeterministicTimeReplayTest.php`,
 which freezes `Carbon::setTestNow()` to a value far from the

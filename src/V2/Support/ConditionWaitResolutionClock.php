@@ -95,7 +95,7 @@ final class ConditionWaitResolutionClock
     {
         return match ($eventType) {
             HistoryEventType::ConditionWaitOpened => ($payload[self::POLICY_FIELD] ?? null) === self::POLICY,
-            HistoryEventType::ConditionWaitSatisfied => self::read($payload[self::CLOCK_FIELD] ?? null) !== null,
+            HistoryEventType::ConditionWaitSatisfied => array_key_exists(self::CLOCK_FIELD, $payload),
             default => false,
         };
     }

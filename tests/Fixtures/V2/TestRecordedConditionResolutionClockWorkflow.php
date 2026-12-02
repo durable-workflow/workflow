@@ -9,8 +9,12 @@ use Workflow\V2\Workflow;
 
 final class TestRecordedConditionResolutionClockWorkflow extends Workflow
 {
-    public function handle(): array
+    public function handle(bool $withPriorCondition = false): array
     {
+        if ($withPriorCondition) {
+            Workflow::await(static fn (): bool => false);
+        }
+
         $satisfied = Workflow::await(static fn (): bool => false);
 
         return [

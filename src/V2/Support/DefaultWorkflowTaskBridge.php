@@ -1711,7 +1711,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     $task,
                     $parsed['non_terminal'],
                     $conditionWaitResolutionClockWaitId,
-                    $parsed['terminal'] !== null,
+                    in_array($parsed['terminal']['type'] ?? null, ['complete_workflow', 'continue_as_new'], true),
                 );
 
                 foreach ($parsed['non_terminal'] as $command) {
@@ -2139,7 +2139,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                     $task,
                     $parsed['non_terminal'],
                     confirmedWaitId: null,
-                    hasTerminalCommand: false,
+                    closesSuccessfully: false,
                 );
                 $createdTaskIds = [];
                 $localActivities = [];
@@ -3422,7 +3422,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         WorkflowTask $task,
         array $commands,
         ?string $confirmedWaitId,
-        bool $hasTerminalCommand,
+        bool $closesSuccessfully,
     ): ?WorkflowHistoryEvent {
         $taskPayload = is_array($task->payload) ? $task->payload : [];
 
@@ -3472,7 +3472,7 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
         }
 
         if ($marked && $confirmedWaitId === null) {
-            if ($hasTerminalCommand || ($commands !== [] && (! $reopened || count($commands) !== 1))) {
+            if ($closesSuccessfully || ($commands !== [] && (! $reopened || count($commands) !== 1))) {
                 throw new ConditionWaitResolutionClockRefused('condition_wait_resolution_clock_confirmation_required');
             }
             $this->markConditionWaitSignalConsumed($run, $task, $wait);
