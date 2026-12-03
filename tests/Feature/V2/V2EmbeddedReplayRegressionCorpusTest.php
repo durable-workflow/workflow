@@ -3426,8 +3426,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 continue;
             }
 
-            if ($fixture['id'] === 'tracked-embedded-child-scheduling-turn') {
-                // The dedicated test executes the queued replacement and checks its turn.
+            if (in_array($fixture['id'], [
+                'tracked-embedded-child-scheduling-turn',
+                'tracked-embedded-signal-and-update-applications',
+            ], true)) {
+                // Dedicated tests run the queued workflow and inspect its persisted turn records.
                 continue;
             }
 
@@ -3901,6 +3904,75 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             $run->historyEvents()
                 ->where('event_type', HistoryEventType::ChildRunStarted->value)->count(),
         );
+    }
+
+    public function testSignalAndUpdateApplicationsFollowTheirWorkflowTurns(): void
+    {
+        $path = self::FIXTURE_DIR . '/tracked-embedded-signal-and-update-applications.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Tracked input application evidence is absent.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $this->executeColdReplayFixture($fixture);
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        self::assertTrue($run->getConnection()->getSchemaBuilder()->hasTable('workflow_task_turn_inputs'));
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        self::assertTrue($workflow->signal('advance', 'Taylor')->accepted());
+        self::assertTrue($workflow->submitUpdate('approve', true)->accepted());
+        $this->assertDatabaseMissing(WorkflowTaskTurns::INPUTS_TABLE, [
+            'workflow_run_id' => $run->id,
+        ]);
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        self::assertTrue($workflow->signal('finish')->accepted());
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+
+        $applications = $run->getConnection()
+            ->table(WorkflowTaskTurns::INPUTS_TABLE)->where('workflow_run_id', $run->id)
+            ->orderBy('history_sequence')
+            ->get();
+        $history = $run->historyEvents()
+            ->whereIn('event_type', [
+                HistoryEventType::SignalApplied->value,
+                HistoryEventType::UpdateApplied->value,
+            ])->orderBy('sequence')
+            ->get();
+        self::assertSame(
+            $fixture['embedded_input_application']['event_types'],
+            $history->pluck('event_type')
+                ->map(static fn (HistoryEventType $type): string => $type->value)
+                ->all(),
+        );
+        self::assertSame(
+            $history->pluck('sequence')
+                ->map(static fn ($value): int => (int) $value)
+                ->all(),
+            $applications->pluck('history_sequence')
+                ->map(static fn ($value): int => (int) $value)
+                ->all(),
+        );
+        self::assertSame(
+            $fixture['embedded_input_application']['turn_sequences'],
+            $applications->pluck('turn_sequence')
+                ->map(static fn ($value): int => (int) $value)
+                ->all(),
+        );
+        self::assertTrue($workflow->refresh()->completed());
+        self::assertSame($fixture['embedded_input_application']['workflow_events'], $workflow->output()['events']);
+
+        WorkflowRunRetentionCleanup::pruneRun($run->fresh());
+        $this->assertDatabaseMissing(WorkflowTaskTurns::INPUTS_TABLE, [
+            'workflow_run_id' => $run->id,
+        ]);
     }
 
     public function testTrackedChildSchedulingKeepsOneTurnAcrossPhysicalTasks(): void

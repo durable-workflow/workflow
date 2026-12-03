@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Feature\V2;
 
 use Illuminate\Support\Facades\Queue;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Fixtures\V2\TestCooperativeWaitCleanupWorkflow;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\Fixtures\V2\TestImmediateFailureWorkflow;
 use Tests\Fixtures\V2\TestQueryContinueAsNewWorkflow;
+use Tests\Fixtures\V2\TestSignalThenUpdateWorkflow;
 use Tests\TestCase;
 use Workflow\V2\Contracts\WorkflowTaskBridge;
 use Workflow\V2\Enums\HistoryEventType;
@@ -28,6 +30,77 @@ use Workflow\V2\WorkflowStub;
 
 final class WorkflowTaskTurnsTest extends TestCase
 {
+    public function testApplicationAndItsAssociationRollBackTogetherAcrossAWritingTaskReplacement(): void
+    {
+        config()->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestSignalThenUpdateWorkflow::class);
+        $workflow->start();
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $task = $run->tasks()
+            ->sole();
+        $connection = $run->getConnection();
+
+        $replacement = $connection->transaction(static function () use ($run, $task): WorkflowTask {
+            $lockedTask = WorkflowTask::query()->lockForUpdate()->findOrFail($task->id);
+            $lockedRun = WorkflowRun::query()->lockForUpdate()->findOrFail($run->id);
+            self::assertNotNull(WorkflowTaskTurns::claim($lockedRun, $lockedTask));
+            $replacement = $lockedTask->replicate();
+            $replacement->save();
+            WorkflowTaskTurns::replace($lockedRun, $lockedTask, $replacement);
+
+            return $replacement;
+        });
+
+        try {
+            WorkflowHistoryEvent::record($run, HistoryEventType::SignalApplied, [], $task);
+            self::fail('Expected the former writer to be refused.');
+        } catch (LogicException $exception) {
+            self::assertSame(
+                'Only the writer of the open workflow task turn can apply a tracked input.',
+                $exception->getMessage(),
+            );
+        }
+
+        try {
+            $connection->transaction(static function () use ($run, $replacement): void {
+                $lockedTask = WorkflowTask::query()->lockForUpdate()->findOrFail($replacement->id);
+                $lockedRun = WorkflowRun::query()->lockForUpdate()->findOrFail($run->id);
+                WorkflowHistoryEvent::record($lockedRun, HistoryEventType::SignalApplied, [], $lockedTask);
+
+                throw new RuntimeException('application rolled back');
+            });
+            self::fail('Expected the checkpoint to roll back.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('application rolled back', $exception->getMessage());
+        }
+
+        $this->assertDatabaseMissing(WorkflowTaskTurns::INPUTS_TABLE, [
+            'workflow_run_id' => $run->id,
+        ]);
+        self::assertFalse($run->historyEvents()->where('event_type', HistoryEventType::SignalApplied->value)->exists());
+
+        $applied = $connection->transaction(static function () use ($run, $replacement): WorkflowHistoryEvent {
+            $lockedTask = WorkflowTask::query()->lockForUpdate()->findOrFail($replacement->id);
+            $lockedRun = WorkflowRun::query()->lockForUpdate()->findOrFail($run->id);
+
+            return WorkflowHistoryEvent::record($lockedRun, HistoryEventType::SignalApplied, [], $lockedTask);
+        });
+        $this->assertDatabaseHas(WorkflowTaskTurns::INPUTS_TABLE, [
+            'workflow_run_id' => $run->id,
+            'history_sequence' => $applied->sequence,
+            'turn_sequence' => 1,
+        ]);
+        $this->assertDatabaseHas(WorkflowTaskTurns::TABLE, [
+            'workflow_run_id' => $run->id,
+            'turn_sequence' => 1,
+            'history_end_sequence' => null,
+        ]);
+    }
+
     public function testQueuedWorkflowClaimsAndClosesTwoTrackedTurns(): void
     {
         config()->set('queue.default', 'database');
