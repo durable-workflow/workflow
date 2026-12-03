@@ -376,6 +376,18 @@ run summary, list items and describe, set once the open workflow task has
 lost `workflows.v2.workflow_task_lost_leases.attention_threshold` leases
 in a row (3 by default) and null otherwise.
 
+The embedded control plane also supports a targeted repair with
+`retry_task_id` and `request_id`. It releases the backoff of the named
+ready workflow task on the current active run when the task carries a
+workflow fault retry marker. Generic delays, leased tasks, and replay
+holds retain their existing behavior.
+
+Once recorded, the outcome is retained for that request and task. A
+matching request returns the same receipt without another dispatch.
+If a worker already holds the task lock, the operation returns
+`retry_task_busy` without a receipt. The caller can retry with the same
+request ID after the worker releases the lock.
+
 ## Repair cadence and bounded backoff
 
 The repair path is bounded. An automated recovery pass cannot

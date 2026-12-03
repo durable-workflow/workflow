@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\V2;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestAuthoredRetryReplayWorkflow;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
@@ -16,6 +17,7 @@ use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
+use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
 use Workflow\V2\Models\WorkflowTask;
@@ -174,11 +176,13 @@ final class WorkflowTaskFailureLivenessTest extends TestCase
             'retry_task_id' => $task->id,
             'request_id' => 'deploy-1',
         ];
+        $dispatches = Queue::pushed(RunWorkflowTask::class)->count();
         $repaired = $control->repair($workflow->id(), $options);
         $this->assertTrue($repaired['accepted']);
         $this->assertSame(CommandOutcome::RepairDispatched->value, $repaired['outcome']);
         $this->assertSame('deploy-1', $repaired['request_id']);
         $this->assertTrue($task->fresh()->available_at->equalTo(now()));
+        Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches + 1);
 
         $next = $task->replicate();
         $task->forceFill([
@@ -202,6 +206,87 @@ final class WorkflowTaskFailureLivenessTest extends TestCase
         $this->assertSame(409, $conflict['status']);
         $this->assertSame($repaired['command_id'], $conflict['retained_command_id']);
         $this->assertTrue($next->fresh()->available_at->equalTo($available));
+        Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches + 1);
+    }
+
+    public function testTargetedFaultBackoffRepairCanRetryTheSameRequestAfterClaimContention(): void
+    {
+        $driver = DB::connection()->getDriverName();
+        if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
+            $this->markTestSkipped('Two actual row-locking database connections are required.');
+        }
+
+        self::stopWorkers();
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        Carbon::setTestNow('2026-11-05T03:00:00Z');
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'targeted-fault-repair-contended');
+        $workflow->start('Taylor');
+        $task = WorkflowTask::query()->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $available = now()
+            ->addSeconds(30);
+        $task->forceFill([
+            'available_at' => $available,
+            'payload' => [
+                ...$task->payload,
+                TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 1,
+            ],
+        ])->save();
+
+        $dispatches = Queue::pushed(RunWorkflowTask::class)->count();
+        $commands = WorkflowCommand::query()->where('workflow_instance_id', $workflow->id());
+        $before = $commands->count();
+        $options = [
+            'retry_task_id' => $task->id,
+            'request_id' => 'contended-repair',
+        ];
+        $control = $this->app->make(WorkflowControlPlane::class);
+
+        config([
+            'database.connections.retry_blocker' => DB::connection()->getConfig(),
+        ]);
+        $blocker = DB::connection('retry_blocker');
+        $blocker->beginTransaction();
+        try {
+            $blocker->table($task->getTable())
+                ->where('id', $task->id)
+                ->lockForUpdate()
+                ->sole();
+            if ($driver === 'pgsql') {
+                DB::selectOne("select set_config('lock_timeout', '5s', false)");
+            } else {
+                DB::statement('SET SESSION innodb_lock_wait_timeout = 5');
+            }
+
+            $started = hrtime(true);
+            $busy = $control->repair($workflow->id(), $options);
+            $this->assertLessThan(2.0, (hrtime(true) - $started) / 1e9);
+            $this->assertSame(409, $busy['status']);
+            $this->assertSame('retry_task_busy', $busy['reason']);
+            $this->assertNull($busy['workflow_command_id']);
+            $this->assertSame($before, $commands->count());
+            $this->assertTrue($task->fresh()->available_at->equalTo($available));
+            Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches);
+        } finally {
+            $blocker->rollBack();
+            DB::purge('retry_blocker');
+            if ($driver === 'pgsql') {
+                DB::selectOne("select set_config('lock_timeout', '0', false)");
+            } else {
+                DB::statement('SET SESSION innodb_lock_wait_timeout = 50');
+            }
+        }
+
+        $repaired = $control->repair($workflow->id(), $options);
+        $this->assertSame(CommandOutcome::RepairDispatched->value, $repaired['outcome']);
+        $this->assertTrue($task->fresh()->available_at->equalTo(now()));
+        $retained = $control->repair($workflow->id(), $options);
+        $this->assertTrue($retained['retained']);
+        $this->assertSame($repaired['workflow_command_id'], $retained['workflow_command_id']);
+        $this->assertSame($before + 1, $commands->count());
+        Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches + 1);
     }
 
     public function testTargetedFaultBackoffRepairLeavesGenericLeasedAndReplayBlockedTasksAlone(): void

@@ -8,15 +8,18 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fixtures\V2\TestConfiguredStorageWorkflow;
 use Tests\SchemaTestCase;
+use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowUpdate;
+use Workflow\V2\Support\TaskRepair;
 use Workflow\V2\WorkflowStub;
 
 final class V2ConfiguredCoreModelsTest extends SchemaTestCase
@@ -94,6 +97,37 @@ final class V2ConfiguredCoreModelsTest extends SchemaTestCase
             'task_model', ConfiguredCoreWorkflowTask::class,
             '2026_10_16_000100_add_observability_context_to_workflow_tasks.php',
         ];
+    }
+
+    public function testTargetedFaultBackoffRepairReleasesTheConfiguredTask(): void
+    {
+        $this->createConfiguredTasksTable();
+        config()
+            ->set('workflows.v2.task_model', ConfiguredCoreWorkflowTask::class);
+        $migration = require __DIR__ . '/../../../src/migrations/2026_10_16_000100_add_observability_context_to_workflow_tasks.php';
+        $migration->up();
+
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestConfiguredStorageWorkflow::class, 'configured-fault-repair');
+        $workflow->start();
+        $task = ConfiguredCoreWorkflowTask::query()->where('workflow_run_id', $workflow->runId())->sole();
+        $deadline = now()
+            ->addSeconds(30);
+        $task->forceFill([
+            'available_at' => $deadline,
+            'payload' => [
+                ...$task->payload,
+                TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 1,
+            ],
+        ])->save();
+
+        $result = $workflow->attemptFaultBackoffRepair($task->id, 'configured-repair');
+
+        $this->assertSame(CommandOutcome::RepairDispatched->value, $result->outcome());
+        $this->assertTrue($task->fresh()->available_at->lessThan($deadline));
+        $this->assertSame(0, WorkflowTask::query()->count());
     }
 
     /**

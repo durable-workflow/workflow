@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\ActivityStatus;
@@ -13,6 +14,7 @@ use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Enums\TimerStatus;
+use Workflow\V2\Exceptions\WorkflowTaskRepairBusyException;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowHistoryEvent;
@@ -45,15 +47,28 @@ final class TaskRepair
         string $taskId,
         CarbonInterface $at
     ): ?WorkflowTask {
-        /** @var WorkflowTask|null $task */
-        $task = WorkflowTask::query()
+        $query = ConfiguredV2Models::query('task_model', WorkflowTask::class)
             ->whereKey($taskId)
             ->where('workflow_run_id', $run->id)
             ->where('namespace', $run->namespace)
             ->where('task_type', TaskType::Workflow->value)
-            ->where('status', TaskStatus::Ready->value)
-            ->lockForUpdate()
-            ->first();
+            ->where('status', TaskStatus::Ready->value);
+
+        try {
+            // A worker can already hold this task while waiting for the run.
+            // SQLite serializes writes; its grammar omits the row lock.
+            /** @var WorkflowTask|null $task */
+            $task = $query->lock('for update nowait')
+                ->first();
+        } catch (QueryException $error) {
+            $state = $error->errorInfo[0] ?? null;
+            $code = (int) ($error->errorInfo[1] ?? 0);
+            if ($state === '55P03' || ($state === 'HY000' && in_array($code, [3572, 1205], true))) {
+                throw new WorkflowTaskRepairBusyException('The targeted workflow task is busy.', 0, $error);
+            }
+
+            throw $error;
+        }
 
         if ($task === null || $task->id !== $taskId || $task->available_at === null || $task->available_at <= $at
             || $task->lease_owner !== null || $task->lease_expires_at !== null || $task->repair_available_at !== null) {
