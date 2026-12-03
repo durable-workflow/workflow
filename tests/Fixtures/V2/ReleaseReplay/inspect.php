@@ -34,14 +34,34 @@ function emitJson(array $data): void
     echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
 }
 
+function mismatchEvidence(array $shape, array $mutation): array
+{
+    requireEvidence(
+        $shape['workflow_sequence'] === $mutation['next_workflow_sequence'],
+        'Replay reported the wrong durable position.'
+    );
+    requireEvidence(
+        in_array('ActivityScheduled', $shape['recorded_event_types'], true) && $shape['expected_shape'] === 'timer',
+        'Replay did not reject the timer at the recorded activity decision.'
+    );
+
+    return [
+        'type' => 'workflow_history_shape_mismatch',
+        'history_sequence' => $mutation['next_history_sequence'],
+        'recorded' => 'schedule_activity',
+        'replayed' => 'start_timer',
+    ];
+}
+
 function expectedOutcome(string $family): array
 {
     return [
         'family' => $family,
         'decision' => match ($family) {
-            'activity' => ['recorded:ada', 'second:grace', 'greeting'],
-            'signal-update' => ['selected', true],
-            'wait-condition' => true,
+            'single-activity' => ['recorded:ada', 'second:grace', 'greeting'],
+            'signal-wait' => 'recorded:selected',
+            'condition-timeout' => false,
+            'update-wait' => true,
             'version-marker' => [2, 'new'],
             'saga-compensation' => ['recorded:reserve', 'compensated'],
             default => throw new LogicException('Unknown embedded replay fixture family.'),
@@ -62,6 +82,7 @@ if ($mode === 'version') {
     emitJson([
         'workflow_version' => $version,
         'workflow_reference' => $reference,
+        'archive_sha256' => ($argv[4] ?? '') !== '' ? $argv[4] : null,
         'php' => PHP_VERSION,
         'laravel' => InstalledVersions::getPrettyVersion('laravel/framework'),
         'backend' => 'sqlite',
@@ -77,25 +98,11 @@ if ($mode === 'offline-mismatch') {
     $report = readJson($argv[3]);
     $mutation = readJson($argv[4]);
     $diff = $report['replay_diff'];
-    $shape = $diff['divergence'];
     requireEvidence(
         $report['verdict'] === 'drifted' && $diff['reason'] === 'shape_mismatch',
         'Offline replay did not classify the altered activity binding.'
     );
-    requireEvidence(
-        $shape['workflow_sequence'] === $mutation['workflow_sequence'],
-        'Offline replay reported the wrong durable position.'
-    );
-    requireEvidence(
-        $shape['recorded_event_types'] === ['ActivityCompleted'],
-        'Offline replay did not identify the altered completion.'
-    );
-    emitJson([
-        'workflow_sequence' => $shape['workflow_sequence'],
-        'expected_shape' => $shape['expected_shape'],
-        'recorded_event_types' => $shape['recorded_event_types'],
-        'message' => $shape['message'],
-    ]);
+    emitJson(mismatchEvidence($diff['divergence'], $mutation));
     exit;
 }
 
@@ -145,7 +152,7 @@ $history = $run->historyEvents()
 $types = $history->map(static fn (WorkflowHistoryEvent $event): string => $event->event_type->value)
     ->all();
 
-if ($mode === 'move-completion') {
+if ($mode === 'replace-completion-result') {
     $outcomes = $history->filter(static fn (WorkflowHistoryEvent $event): bool =>
         $event->event_type === HistoryEventType::ActivityCompleted)->values();
     requireEvidence($outcomes->count() === 2, 'The reordered control needs exactly two completed activities.');
@@ -153,23 +160,23 @@ if ($mode === 'move-completion') {
     $original = $first->payload;
     $other = $second->payload;
     requireEvidence(
-        $original['activity_type'] !== $other['activity_type'],
-        'The recorded activity bindings must be distinct.'
+        $original['activity_type'] !== $other['activity_type']
+            && $original['result'] !== $other['result']
+            && $original['payload_codec'] === $other['payload_codec'],
+        'The control needs distinct activity bindings and results encoded with the same codec.'
     );
+    $nextDecision = $history->sole(static fn (WorkflowHistoryEvent $event): bool =>
+        $event->event_type === HistoryEventType::ActivityScheduled && $event->payload['sequence'] === $other['sequence']);
 
-    // Keep the event order and original durable command position, but deliver
-    // the other activity's recorded completion at that position.
-    $binding = array_flip([
-        'activity', 'activity_type', 'activity_class', 'activity_execution_id',
-        'activity_attempt_id', 'payload_codec', 'result',
-    ]);
+    // Deliver B's result at A's unchanged recorded completion position.
     $first->forceFill([
-        'payload' => array_replace($original, array_intersect_key($other, $binding)),
+        'payload' => array_replace($original, ['result' => $other['result']]),
     ])->save();
     emitJson([
-        'workflow_sequence' => $original['sequence'],
-        'original_activity_type' => $original['activity_type'],
-        'delivered_activity_type' => $other['activity_type'],
+        'original_completion_history_sequence' => $first->sequence,
+        'substituted_completion_history_sequence' => $second->sequence,
+        'next_workflow_sequence' => $other['sequence'],
+        'next_history_sequence' => $nextDecision->sequence,
     ]);
     exit;
 }
@@ -181,20 +188,20 @@ if ($mode === 'live-mismatch') {
                 ($task->payload['replay_blocked_reason'] ?? null) === 'history_shape_mismatch')->sole();
     $problem = $task->payload;
     requireEvidence(! $run->status->isTerminal(), 'An incompatible worker terminally settled the run.');
-    emitJson([
+    emitJson(mismatchEvidence([
         'workflow_sequence' => $problem['replay_blocked_workflow_sequence'],
         'expected_shape' => $problem['replay_blocked_expected_history_shape'],
         'recorded_event_types' => $problem['replay_blocked_recorded_event_types'],
-        'message' => $task->last_error,
-    ]);
+    ], readJson($argv[3])));
     exit;
 }
 
 if ($mode === 'wait') {
     $required = match ($family) {
-        'activity' => ['ActivityScheduled', 'ActivityCompleted'],
-        'signal-update' => ['SignalApplied', 'UpdateApplied', 'ConditionWaitSatisfied'],
-        'wait-condition' => ['ConditionWaitOpened', 'UpdateApplied', 'ConditionWaitSatisfied'],
+        'single-activity' => ['ActivityScheduled', 'ActivityCompleted'],
+        'signal-wait' => ['SignalApplied', 'ActivityScheduled', 'ActivityCompleted'],
+        'condition-timeout' => ['ConditionWaitOpened', 'ConditionWaitTimedOut'],
+        'update-wait' => ['ConditionWaitOpened', 'UpdateApplied', 'ConditionWaitSatisfied'],
         'version-marker' => ['VersionMarkerRecorded'],
         'saga-compensation' => ['ActivityCompleted', 'ChildRunFailed'],
         default => throw new LogicException('Unknown embedded replay fixture family.'),
@@ -202,7 +209,7 @@ if ($mode === 'wait') {
     foreach ($required as $type) {
         requireEvidence(in_array($type, $types, true), "Missing {$type} before restart of {$family}.");
     }
-    if (in_array($family, ['activity', 'saga-compensation'], true)) {
+    if (in_array($family, ['single-activity', 'saga-compensation'], true)) {
         $counts = array_count_values($types);
         requireEvidence(($counts['ActivityCompleted'] ?? 0) === 2, "Unexpected activity count in {$family}.");
     }
@@ -214,6 +221,7 @@ if ($mode === 'wait') {
     requireEvidence(! $stub->completed(), "Workflow {$family} completed before worker replacement.");
     emitJson([
         'run_id' => $run->id,
+        'checkpoint_history_sequence' => $history->last()->sequence,
         'prefix_sha256' => hash('sha256', json_encode($history->map(
             static fn (WorkflowHistoryEvent $event): array => $event->getRawOriginal()
         )->all(), JSON_THROW_ON_ERROR)),
@@ -233,6 +241,7 @@ $decisionFields = [
     'arguments', 'result', 'value', 'payload_codec',
 ];
 $decisions = $history->map(static fn (WorkflowHistoryEvent $event): array => [
+    'history_sequence' => $event->sequence,
     'type' => $event->event_type->value,
     'values' => array_intersect_key($event->payload, array_flip($decisionFields)),
 ])->all();

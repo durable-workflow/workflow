@@ -25,7 +25,7 @@ export APP_ENV=testing CACHE_STORE=file QUEUE_CONNECTION=database DW_V2_QUEUE=wo
 export DB_CONNECTION=sqlite DB_URL=
 
 prepare() {
-  local source=$1 target=$2 version=$3 reference=$4 role=$5
+  local source=$1 target=$2 version=$3 reference=$4 role=$5 archive_sha256=${6:-}
   mkdir -p "$target/app/ReleaseReplay"
   tar -C "$source" --exclude=.env --exclude=.git --exclude='storage/logs/*.log' -cf - . |
     tar -C "$target" -xf -
@@ -34,7 +34,7 @@ prepare() {
   cd "$target"
   cp .env.example .env
   php artisan key:generate --no-interaction --force --quiet
-  php "$fixture/inspect.php" version "$version" "$reference" > "$evidence/$role-package.json"
+  php "$fixture/inspect.php" version "$version" "$reference" "${archive_sha256:-}" > "$evidence/$role-package.json"
 }
 
 worker() {
@@ -50,13 +50,17 @@ advance_to_restart() {
   local family=$1 output=$2
   php "$fixture/inspect.php" start "$family"
   worker "$output/writer-start.pid"
-  if [[ "$family" == signal-update ]]; then
+  if [[ "$family" == signal-wait ]]; then
     php "$fixture/inspect.php" choose "$family"
     worker "$output/writer-signal.pid"
   fi
-  if [[ "$family" == signal-update || "$family" == wait-condition ]]; then
+  if [[ "$family" == update-wait ]]; then
     php "$fixture/inspect.php" approve "$family"
     worker "$output/writer-update.pid"
+  fi
+  if [[ "$family" == condition-timeout ]]; then
+    sleep 2
+    worker "$output/writer-timeout.pid"
   fi
   php "$fixture/inspect.php" wait "$family" > "$output/checkpoint.json"
 }
@@ -67,20 +71,27 @@ verify_offline() {
   php "$fixture/inspect.php" offline "$family" "$bundle" "$label-report.json" > "$label-outcome.json"
 }
 
+capture_reordered_completion() {
+  local database=$1 output=$2
+  export DB_DATABASE="$database"
+  mkdir -- "$output/controls"
+  php "$fixture/inspect.php" replace-completion-result single-activity > "$output/reordered-binding.json"
+  php "$fixture/inspect.php" resume single-activity
+  php artisan workflow:v2:history-export release-replay-single-activity --no-interaction \
+    > "$output/controls/reorder-after-restart.json"
+}
+
 verify_reordered_completion() {
   local database=$1 output=$2 status=0
   export DB_DATABASE="$database"
   php artisan migrate --force --no-interaction --quiet
-  php "$fixture/inspect.php" move-completion activity > "$output/reordered-binding.json"
-  php "$fixture/inspect.php" resume activity
-  php artisan workflow:v2:history-export release-replay-activity --no-interaction > "$output/reordered-history.json"
-  php artisan workflow:v2:replay-verify "$output/reordered-history.json" --strict-warnings --json \
+  php artisan workflow:v2:replay-verify "$output/controls/reorder-after-restart.json" --strict-warnings --json \
     > "$output/reordered-offline-report.json" || status=$?
   test "$status" -eq 1
-  php "$fixture/inspect.php" offline-mismatch activity "$output/reordered-offline-report.json" \
+  php "$fixture/inspect.php" offline-mismatch single-activity "$output/reordered-offline-report.json" \
     "$output/reordered-binding.json" > "$output/reordered-offline.json"
   worker "$output/reordered-worker.pid"
-  php "$fixture/inspect.php" live-mismatch activity > "$output/reordered-live.json"
+  php "$fixture/inspect.php" live-mismatch single-activity "$output/reordered-binding.json" > "$output/reordered-live.json"
   cmp "$output/reordered-offline.json" "$output/reordered-live.json"
 }
 
@@ -100,8 +111,9 @@ qualify() {
   # Both readers start from the same persisted, quiescent workflow prefix.
   php -r '$pdo = new PDO("sqlite:" . getenv("DB_DATABASE")); $pdo->query("PRAGMA wal_checkpoint(TRUNCATE)")->fetchAll();'
   cp "$handoff" "$control"
-  if [[ "$family" == activity ]]; then
+  if [[ "$family" == single-activity ]]; then
     cp "$handoff" "$reordered"
+    capture_reordered_completion "$reordered" "$output"
   fi
   export DB_DATABASE="$control"
   php "$fixture/inspect.php" resume "$family"
@@ -123,16 +135,16 @@ qualify() {
   php "$fixture/inspect.php" finish "$family" > "$output/reader-live.json"
   cmp "$output/writer-live.json" "$output/reader-live.json"
   test "$(cat "$output/writer-start.pid")" != "$(cat "$output/replacement.pid")"
-  if [[ "$family" == activity ]]; then
+  if [[ "$family" == single-activity ]]; then
     verify_reordered_completion "$reordered" "$output"
   fi
   printf '%s %s passed offline and restarted-worker replay\n' "$direction" "$family"
 }
 
-prepare "$previous_app" "$scratch/previous" "$previous_version" "$previous_reference" previous
-prepare "$candidate_app" "$scratch/candidate" "$candidate_version" "$candidate_reference" candidate
+prepare "$previous_app" "$scratch/previous" "$previous_version" "$previous_reference" previous "${WORKFLOW_BASELINE_ARCHIVE_SHA256:-}"
+prepare "$candidate_app" "$scratch/candidate" "$candidate_version" "$candidate_reference" candidate "${WORKFLOW_CANDIDATE_ARCHIVE_SHA256:-}"
 
-for family in activity signal-update wait-condition version-marker saga-compensation; do
+for family in single-activity signal-wait condition-timeout update-wait version-marker saga-compensation; do
   qualify previous-to-candidate "$scratch/previous" "$scratch/candidate" "$family"
   qualify candidate-to-previous "$scratch/candidate" "$scratch/previous" "$family"
 done

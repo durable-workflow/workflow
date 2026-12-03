@@ -13,6 +13,7 @@ use function Workflow\V2\await;
 use function Workflow\V2\child;
 use function Workflow\V2\getVersion;
 use function Workflow\V2\signal;
+use function Workflow\V2\timer;
 use Workflow\V2\Workflow;
 use Workflow\V2\WorkflowStub;
 
@@ -28,9 +29,10 @@ final class ReleaseReplayWorkflow extends Workflow
     public function handle(string $family): array
     {
         $decision = match ($family) {
-            'activity' => $this->activityDecision(),
-            'signal-update' => $this->signalAndUpdate(),
-            'wait-condition' => $this->waitCondition(),
+            'single-activity' => $this->activityDecision(),
+            'signal-wait' => activity(ReplayActivity::class, signal('choose')),
+            'condition-timeout' => await(fn (): bool => $this->approved, 1, 'release.timeout'),
+            'update-wait' => $this->waitCondition(),
             'version-marker' => $this->versionMarker(),
             'saga-compensation' => $this->sagaCompensation(),
             default => throw new \LogicException('Unknown embedded replay fixture family.'),
@@ -57,17 +59,14 @@ final class ReleaseReplayWorkflow extends Workflow
     private function activityDecision(): array
     {
         $first = activity(ReplayActivity::class, 'ada');
+        if ($first !== 'recorded:ada') {
+            timer(0);
+
+            return [$first, null, 'fallback'];
+        }
         $second = activity(ReplaySecondActivity::class, 'grace');
 
-        return [$first, $second, $first === 'recorded:ada' ? 'greeting' : 'fallback'];
-    }
-
-    private function signalAndUpdate(): array
-    {
-        $choice = signal('choose');
-        await(fn (): bool => $this->approved, conditionKey: 'release.signal-approved');
-
-        return [$choice, $this->approved];
+        return [$first, $second, 'greeting'];
     }
 
     private function waitCondition(): bool

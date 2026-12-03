@@ -11,6 +11,10 @@ on:
         description: 'Also execute the original real two-worker SQLite timer workload'
         type: boolean
         default: false
+      embedded_release_replay:
+        description: 'Qualify the exact main commit as an embedded release candidate'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -87,14 +91,16 @@ jobs:
 
     - name: Validate CI script syntax
       run: |
-        bash -n \
+        for script in \
           scripts/ci/laravel-embedded-upgrade-smoke.sh \
           scripts/ci/compensation-scope-upgrade-smoke.sh \
           scripts/ci/state-machine-upgrade-smoke.sh \
+          scripts/ci/embedded-release-replay-smoke.sh \
+          scripts/ci/install-embedded-release-replay.sh \
           scripts/ci/upgrade-journey-lib.sh \
           scripts/ci/check-packagist-release.sh \
           scripts/ci/check-platform-conformance-mirror.sh \
-          scripts/ci/test-platform-conformance-resolver-audit.sh
+          scripts/ci/test-platform-conformance-resolver-audit.sh; do bash -n "$script"; done
         php -l scripts/ci/compare-platform-conformance-mirrors.php
         php -l scripts/ci/check-v2-coverage.php
         php -l scripts/ci/list-worker-protocol-resolvers.php
@@ -102,7 +108,7 @@ jobs:
         php -l scripts/ci/laravel-embedded-upgrade-matrix.php
         php -l scripts/ci/verify-history-export-source-identity.php
         php -l scripts/ci/classify-comment-only-change.php
-        for file in scripts/ci/state-machine-upgrade/*.php; do php -l "$file"; done
+        for file in scripts/ci/state-machine-upgrade/*.php tests/Fixtures/V2/ReleaseReplay/*.php; do php -l "$file"; done
         php scripts/ci/check-v2-coverage.php --self-test
         python - <<'PY'
         import ast
@@ -351,6 +357,108 @@ jobs:
       with:
         name: sqlite-source-queue-job-${{ strategy.job-index }}-php-${{ matrix.php }}
         path: ${{ env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE }}/work/sqlite-queue-qualification.json
+        if-no-files-found: error
+        retention-days: 90
+
+  embedded-release-replay:
+    name: Embedded release replay
+    needs: preflight
+    if: ${{ github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && inputs.embedded_release_replay) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Select the exact rollback pair
+      id: replay
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        candidate=$(jq -er '.extra["durable-workflow"]["product-train"]' composer.json)
+        stable='^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+        [[ "$candidate" =~ $stable ]]
+        if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+          baseline=$(git show "$BASE_SHA:composer.json" | jq -er '.extra["durable-workflow"]["product-train"]')
+          if [[ "$baseline" == "$candidate" ]] && { [[ "$EVENT_NAME" == push ]] ||
+            git diff --quiet "$BASE_SHA"...HEAD -- .github/workflows/php.yml scripts/ci/upgrade-php.sh \
+            scripts/ci/embedded-release-replay-smoke.sh scripts/ci/install-embedded-release-replay.sh \
+            scripts/ci/verify-release-archive.py \
+            tests/Fixtures/V2/ReleaseReplay; }; then
+            printf 'required=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
+        if [[ -z "${baseline:-}" || "$baseline" == "$candidate" ]]; then
+          baseline=$(git tag --merged "${BASE_SHA:-HEAD}" --sort=-version:refname --list '2.*' | awk -v current="$candidate" '
+            function below(tag, version, a, b) {
+              split(tag, a, ".")
+              split(version, b, ".")
+              return (a[2] + 0 < b[2] + 0) || (a[2] + 0 == b[2] + 0 && a[3] + 0 < b[3] + 0)
+            }
+            !printed && /^2\.[0-9]+\.[0-9]+$/ && below($0, current) { print; printed = 1 }
+          ')
+        fi
+        [[ "$baseline" =~ $stable ]]
+        php -r 'exit(version_compare($argv[2], $argv[1], ">") ? 0 : 1);' "$baseline" "$candidate"
+        {
+          printf 'required=true\n'
+          printf 'baseline=%s\n' "$baseline"
+          printf 'baseline_reference=%s\n' "$(git rev-parse --verify "refs/tags/$baseline^{commit}")"
+          printf 'candidate=%s\n' "$candidate"
+          printf 'candidate_reference=%s\n' "$(git rev-parse HEAD)"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Select Ubuntu's Python 3.12
+      if: steps.replay.outputs.required == 'true'
+      run: |
+        /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+        echo /usr/bin >> "$GITHUB_PATH"
+    - name: Select authenticated dependency trust
+      if: steps.replay.outputs.required == 'true'
+      uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
+      with:
+        clients: python,composer,curl,git
+    - name: Prepare the pinned replay runtime
+      if: steps.replay.outputs.required == 'true'
+      run: bash scripts/ci/upgrade-php.sh prepare 8.4 release-replay
+    - name: Verify Composer trust before installing the replay pair
+      if: steps.replay.outputs.required == 'true'
+      uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
+
+    - name: Install and replay both package directions
+      if: steps.replay.outputs.required == 'true'
+      shell: bash
+      env:
+        LARAVEL_VERSION: '12.*'
+        WORKFLOW_BASELINE_VERSION: ${{ steps.replay.outputs.baseline }}
+        WORKFLOW_BASELINE_REFERENCE: ${{ steps.replay.outputs.baseline_reference }}
+        WORKFLOW_CANDIDATE_VERSION: ${{ steps.replay.outputs.candidate }}
+        WORKFLOW_CANDIDATE_REFERENCE: ${{ steps.replay.outputs.candidate_reference }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$WORKFLOW_CANDIDATE_REFERENCE"
+        output="$WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE/work"
+        git archive --format=zip --prefix=workflow/ HEAD > "$output/replay-git.zip"
+        curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 90 \
+          "https://codeload.github.com/durable-workflow/workflow/legacy.zip/$WORKFLOW_CANDIDATE_REFERENCE" \
+          --output "$output/replay-candidate.zip"
+        python3 -I scripts/ci/verify-release-archive.py "$output/replay-git.zip" "$output/replay-candidate.zip"
+        git show HEAD:composer.json > "$output/replay-candidate-composer.json"
+        bash scripts/ci/upgrade-php.sh release-replay
+
+    - name: Retain histories and replay reports
+      if: always() && steps.replay.outputs.required == 'true' && env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: embedded-release-replay-${{ steps.replay.outputs.candidate_reference }}
+        path: ${{ env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE }}/work/release-replay-evidence
         if-no-files-found: error
         retention-days: 90
 
@@ -1631,6 +1739,7 @@ jobs:
     - coverage-unit
     - coverage
     - laravel-embedded-upgrade-source
+    - embedded-release-replay
     - action-policy
     if: always()
 
@@ -1665,6 +1774,7 @@ jobs:
         test "${{ needs.coverage-unit.result }}" = "skipped"
         test "${{ needs.coverage.result }}" = "skipped"
         test "${{ needs.laravel-embedded-upgrade-source.result }}" = "skipped"
+        test "${{ needs.embedded-release-replay.result }}" = "success"
         echo "Pull-request validation succeeded."
 
     - name: Check target-branch matrix
@@ -1682,4 +1792,11 @@ jobs:
         test "${{ needs.coverage-unit.result }}" = "success"
         test "${{ needs.coverage.result }}" = "success"
         test "${{ needs.laravel-embedded-upgrade-source.result }}" = "success"
+        replay_result="${{ needs.embedded-release-replay.result }}"
+        if [ "${{ github.event_name }}" = push ] ||
+          { [ "${{ github.ref }}" = refs/heads/main ] && [ "${{ inputs.embedded_release_replay }}" = true ]; }; then
+          test "$replay_result" = success
+        else
+          test "$replay_result" = skipped
+        fi
         echo "The target-branch test matrix succeeded for this SHA."

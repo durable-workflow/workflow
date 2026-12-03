@@ -22,7 +22,7 @@ download() {
 
 database_driver() {
     case "$1" in
-        laravel|laravel-source|compensation|compensation-source) ;;
+        laravel|laravel-source|compensation|compensation-source|release-replay) ;;
         state-machine|state-machine-mysql) printf 'mysql\n' ;;
         state-machine-pgsql) printf 'pgsql\n' ;;
         *) echo 'Unsupported upgrade mode.' >&2; return 2 ;;
@@ -160,6 +160,20 @@ case "${0##*/}" in
             laravel-source) candidate_environment=(--env WORKFLOW_V2_PATH=/source) ;;
             compensation-source|state-machine-mysql|state-machine-pgsql)
                 candidate_environment=(--env WORKFLOW_CANDIDATE_PATH=/source) ;;
+            release-replay)
+                [[ "${WORKFLOW_BASELINE_VERSION:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+                [[ "${WORKFLOW_CANDIDATE_VERSION:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+                [[ "${WORKFLOW_BASELINE_REFERENCE:?}" =~ ^[0-9a-f]{40}$ ]]
+                [[ "${WORKFLOW_CANDIDATE_REFERENCE:?}" =~ ^[0-9a-f]{40}$ ]]
+                [[ -f "$state/work/replay-candidate.zip" && -f "$state/work/replay-candidate-composer.json" ]]
+                candidate_environment=(
+                    --env WORKFLOW_BASELINE_VERSION --env WORKFLOW_BASELINE_REFERENCE
+                    --env WORKFLOW_CANDIDATE_VERSION --env WORKFLOW_CANDIDATE_REFERENCE
+                    --env "WORKFLOW_CANDIDATE_ARCHIVE=$state/work/replay-candidate.zip"
+                    --env "WORKFLOW_CANDIDATE_MANIFEST=$state/work/replay-candidate-composer.json"
+                    --env "WORKFLOW_REPLAY_EVIDENCE_DIR=$state/work/release-replay-evidence"
+                )
+                ;;
             *)
                 [[ "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
                 candidate_environment=(--env RELEASE_TAG) ;;
@@ -192,6 +206,9 @@ case "${0##*/}" in
                     /tools/composer "$@"
                 }
                 export -f composer
+                if [ "$1" = release-replay ]; then
+                    exec /bin/bash /source/scripts/ci/install-embedded-release-replay.sh
+                fi
                 if [ "$1" = compensation ] || [ "$1" = compensation-source ]; then
                     if [ "$1" = compensation ]; then
                         if php -r '\''exit(version_compare(getenv("RELEASE_TAG"), "2.30.1", "<") ? 0 : 1);'\''; then

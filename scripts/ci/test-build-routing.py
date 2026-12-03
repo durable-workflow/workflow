@@ -720,6 +720,21 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         self.assertNotIn("--configuration", self.unit_coverage_launcher)
         self.assertIn("--contract=resources/v2-unit-coverage-contract.json", self.unit_coverage_launcher)
 
+    def test_release_candidate_requires_installed_embedded_replay(self) -> None:
+        replay = self.job_source("embedded-release-replay")
+        self.assertIn("github.ref == 'refs/heads/main' && inputs.embedded_release_replay", replay)
+        self.assertIn("github.event.pull_request.base.sha", replay)
+        self.assertIn("github.event.before", replay)
+        self.assertIn('git rev-parse --verify "refs/tags/$baseline^{commit}"', replay)
+        self.assertIn('git archive --format=zip --prefix=workflow/ HEAD', replay)
+        self.assertIn("scripts/ci/verify-release-archive.py", replay)
+        self.assertIn("bash scripts/ci/upgrade-php.sh release-replay", replay)
+        self.assertIn("embedded-release-replay", workflow_job_needs(self.build, "build"))
+        build = self.job_source("build")
+        self.assertIn('test "${{ needs.embedded-release-replay.result }}" = "success"', build)
+        self.assertIn('test "$replay_result" = success', build)
+        self.assertIn('test "$replay_result" = skipped', build)
+
     def test_pull_request_tracing_is_independent_and_required(self) -> None:
         self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, "pr-tracing"))
         self.assertNotIn("pr-tracing", workflow_job_ancestors(self.build, "pr-unit-contracts"))
