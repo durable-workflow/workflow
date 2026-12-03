@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestAuthoredRetryReplayWorkflow;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\TestCase;
+use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Contracts\WorkflowTaskBridge;
+use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunActivityTask;
@@ -19,6 +21,7 @@ use Workflow\V2\Models\WorkflowRunSummary;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\ActivityOptions;
 use Workflow\V2\Support\HealthCheck;
+use Workflow\V2\Support\TaskRepair;
 use Workflow\V2\Support\WorkflowTaskProblem;
 use Workflow\V2\WorkflowStub;
 
@@ -144,6 +147,101 @@ final class WorkflowTaskFailureLivenessTest extends TestCase
             'repair_needed' => 0,
             'resume_health' => 'ok',
         ], $this->classificationFor($runId));
+    }
+
+    public function testTargetedFaultBackoffRepairReplaysItsReceiptWithoutAdvancingAnotherRetry(): void
+    {
+        config()->set('queue.default', 'database');
+        Queue::fake();
+        Carbon::setTestNow('2026-11-05T03:00:00Z');
+
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'targeted-fault-repair');
+        $workflow->start('Taylor');
+        $task = WorkflowTask::query()->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $available = now()
+            ->addSeconds(30);
+        $task->forceFill([
+            'available_at' => $available,
+            'payload' => [
+                ...$task->payload,
+                TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 1,
+            ],
+        ])->save();
+
+        $control = $this->app->make(WorkflowControlPlane::class);
+        $options = [
+            'retry_task_id' => $task->id,
+            'request_id' => 'deploy-1',
+        ];
+        $repaired = $control->repair($workflow->id(), $options);
+        $this->assertTrue($repaired['accepted']);
+        $this->assertSame(CommandOutcome::RepairDispatched->value, $repaired['outcome']);
+        $this->assertSame('deploy-1', $repaired['request_id']);
+        $this->assertTrue($task->fresh()->available_at->equalTo(now()));
+
+        $next = $task->replicate();
+        $task->forceFill([
+            'status' => TaskStatus::Failed,
+        ])->save();
+        $next->forceFill([
+            'available_at' => $available,
+            'payload' => [
+                ...$task->payload,
+                TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 2,
+            ],
+        ])->save();
+
+        $freshControl = $this->app->make(WorkflowControlPlane::class);
+        $retained = $freshControl->repair($workflow->id(), $options);
+        $this->assertTrue($retained['retained']);
+        $this->assertSame($repaired['command_id'], $retained['command_id']);
+        $conflict = $freshControl->repair($workflow->id(), array_replace($options, [
+            'retry_task_id' => $next->id,
+        ]));
+        $this->assertSame(409, $conflict['status']);
+        $this->assertSame($repaired['command_id'], $conflict['retained_command_id']);
+        $this->assertTrue($next->fresh()->available_at->equalTo($available));
+    }
+
+    public function testTargetedFaultBackoffRepairLeavesGenericLeasedAndReplayBlockedTasksAlone(): void
+    {
+        config()->set('queue.default', 'database');
+        Queue::fake();
+        Carbon::setTestNow('2026-11-05T03:00:00Z');
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'targeted-fault-repair-ineligible');
+        $workflow->start('Taylor');
+
+        $task = WorkflowTask::query()->where('workflow_run_id', $workflow->runId())
+            ->where('task_type', TaskType::Workflow->value)->sole();
+        $available = now()
+            ->addSeconds(30);
+        $cases = [
+            'generic' => [TaskStatus::Ready, []],
+            'leased' => [
+                TaskStatus::Leased, [
+                    TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 1,
+                ]],
+            'replay-held' => [
+                TaskStatus::Failed, [
+                    'replay_blocked' => true,
+                    TaskRepair::CONSECUTIVE_WORKFLOW_TASK_FAULTS => 1,
+                ]],
+        ];
+
+        foreach ($cases as $key => [$status, $payload]) {
+            $task->forceFill([
+                'status' => $status,
+                'available_at' => $available,
+                'payload' => $payload,
+            ])->save();
+            $result = $workflow->attemptFaultBackoffRepair($task->id, $key);
+            $this->assertTrue($result->accepted());
+            $this->assertSame(CommandOutcome::RepairNotNeeded->value, $result->outcome());
+            $this->assertTrue($task->fresh()->available_at->equalTo($available));
+            $this->assertSame($status, $task->fresh()->status);
+            $this->assertSame($result->commandId(), $workflow->attemptFaultBackoffRepair($task->id, $key)->commandId());
+        }
     }
 
     private function runReadyTask(string $runId, TaskType $type): WorkflowTask

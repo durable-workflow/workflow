@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Support\Testing\Fakes\QueueFake;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use LogicException;
 use PDOException;
 use Throwable;
@@ -1514,6 +1515,120 @@ final class WorkflowStub
             : $arguments;
 
         return $this->attemptSignalInternal($name, $arguments, $payloadCodec, $payloadBlob, true);
+    }
+
+    /**
+     * @internal Control-plane repair of one delayed ordinary workflow-task retry.
+     */
+    public function attemptFaultBackoffRepair(string $retryTaskId, string $requestId): CommandResult
+    {
+        CommandRequestIdentity::validate($requestId);
+        if (! Str::isUlid($retryTaskId)) {
+            throw new InvalidArgumentException('The retry task ID must be a ULID.');
+        }
+
+        $context = $this->resolvedCommandContext();
+        $attributes = $context->attributes();
+        $principal = $attributes['context']['principal'] ?? [];
+        $requestedRunId = $this->runTargeted ? $this->selectedRunId : null;
+        $digest = hash('sha256', json_encode([
+            'workflow-task-fault-backoff-repair-v1',
+            $this->commandTargetScope(),
+            $requestedRunId,
+            $retryTaskId,
+            $attributes['source'],
+            $principal['type'] ?? null,
+            $principal['id'] ?? null,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $token = 'repair-fault-backoff-v1:' . hash('sha256', $requestId);
+        $context = $context->with([
+            'fault_backoff_repair' => [
+                'request_id' => $requestId,
+                'retry_task_id' => $retryTaskId,
+            ],
+        ]);
+
+        $result = SqliteTransaction::run(function () use (
+            $retryTaskId,
+            $requestedRunId,
+            $digest,
+            $token,
+            $context
+        ): CommandResult {
+            /** @var WorkflowInstance $instance */
+            $instance = self::instanceQuery()->lockForUpdate()->findOrFail($this->instance->id);
+            /** @var WorkflowCommand|null $retained */
+            $retained = WorkflowCommand::query()
+                ->where('workflow_instance_id', $instance->id)
+                ->where('command_type', CommandType::Repair->value)
+                ->where('request_id', $token)
+                ->lockForUpdate()
+                ->first();
+            if ($retained !== null) {
+                if (CommandRequestIdentity::compareIntent($retained, $digest) === CommandRequestIdentity::INTENT_SAME) {
+                    return (new CommandResult($retained))->asRetainedReceipt(true);
+                }
+
+                return new CommandResult($this->requestIdConflictSnapshot($instance, $retained, $retryTaskId));
+            }
+
+            $run = $this->currentRunForInstance($instance, true);
+            $reason = match (true) {
+                $run === null => 'instance_not_started',
+                $requestedRunId !== null && $run->id !== $requestedRunId => 'selected_run_not_current',
+                $run->status->isTerminal() => 'run_not_active',
+                default => null,
+            };
+            $at = now();
+            $task = $reason === null && $run instanceof WorkflowRun
+                ? TaskRepair::releaseWorkflowTaskFaultBackoff($run, $retryTaskId, $at)
+                : null;
+            $outcome = $task instanceof WorkflowTask
+                ? CommandOutcome::RepairDispatched->value
+                : CommandOutcome::RepairNotNeeded->value;
+            $codec = $run?->payload_codec ?? CodecRegistry::defaultCodec();
+            $command = WorkflowCommand::record($instance, $run, $this->commandAttributesForContext($context, [
+                'command_type' => CommandType::Repair->value,
+                'target_scope' => $this->commandTargetScope(),
+                'requested_workflow_run_id' => $requestedRunId,
+                'status' => $reason === null ? CommandStatus::Accepted->value : CommandStatus::Rejected->value,
+                'outcome' => $reason === null ? $outcome : $this->rejectionOutcome($reason),
+                'rejection_reason' => $reason,
+                'payload_codec' => $codec,
+                'payload' => Serializer::serializeWithCodec($codec, [
+                    'task_id' => $task?->id,
+                    'task_type' => $task?->task_type?->value,
+                ]),
+                'intent_digest' => $digest,
+                'accepted_at' => $reason === null ? $at : null,
+                'applied_at' => $reason === null ? $at : null,
+                'rejected_at' => $reason !== null ? $at : null,
+            ]));
+            $command->forceFill([
+                'request_id' => $token,
+            ])->save();
+            if ($task instanceof WorkflowTask && $run instanceof WorkflowRun) {
+                WorkflowHistoryEvent::record($run, HistoryEventType::RepairRequested, [
+                    'workflow_command_id' => $command->id,
+                    'workflow_instance_id' => $instance->id,
+                    'workflow_run_id' => $run->id,
+                    'command_type' => CommandType::Repair->value,
+                    'outcome' => $outcome,
+                    'task_id' => $task->id,
+                    'task_type' => $task->task_type->value,
+                ], $task, $command);
+                self::projectRun($run, self::PROJECTION_RUN_RELATIONS);
+                TaskDispatcher::dispatch($task);
+            }
+
+            return new CommandResult($command);
+        }, self::mysqlCommandTransactionAttempts(), admission: function (): void {
+            $this->acquireInstanceWriter();
+        });
+
+        $this->refresh();
+
+        return $result;
     }
 
     public function attemptRepair(): CommandResult

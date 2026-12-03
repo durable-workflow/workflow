@@ -23,6 +23,8 @@ use Workflow\V2\Models\WorkflowTimer;
 
 final class TaskRepair
 {
+    public const CONSECUTIVE_WORKFLOW_TASK_FAULTS = 'workflow_task_consecutive_faults';
+
     public static function repairRun(WorkflowRun $run, WorkflowRunSummary $summary): ?WorkflowTask
     {
         $task = self::recoverableTask($run);
@@ -32,6 +34,41 @@ final class TaskRepair
         }
 
         return self::createMissingTask($run, $summary);
+    }
+
+    /**
+     * The operator names one pending ordinary retry. The caller holds the
+     * instance writer and has validated its current active run.
+     */
+    public static function releaseWorkflowTaskFaultBackoff(
+        WorkflowRun $run,
+        string $taskId,
+        CarbonInterface $at
+    ): ?WorkflowTask {
+        /** @var WorkflowTask|null $task */
+        $task = WorkflowTask::query()
+            ->whereKey($taskId)
+            ->where('workflow_run_id', $run->id)
+            ->where('namespace', $run->namespace)
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)
+            ->lockForUpdate()
+            ->first();
+
+        if ($task === null || $task->id !== $taskId || $task->available_at === null || $task->available_at <= $at
+            || $task->lease_owner !== null || $task->lease_expires_at !== null || $task->repair_available_at !== null) {
+            return null;
+        }
+        $faults = $task->payload[self::CONSECUTIVE_WORKFLOW_TASK_FAULTS] ?? null;
+        if (! is_int($faults) || $faults < 1 || ($task->payload['replay_blocked'] ?? false) === true) {
+            return null;
+        }
+
+        $task->forceFill([
+            'available_at' => $at,
+        ])->save();
+
+        return $task;
     }
 
     public static function recoverExistingTask(WorkflowTask $task, WorkflowRun $run): ?WorkflowTask
