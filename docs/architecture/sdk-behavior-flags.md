@@ -30,7 +30,9 @@ recovers the original activation, carried claim and effective set.
 | The following task and later tasks of that run | The previous set plus the committed additions. |
 
 Persist activation as a versioned history event that identifies the emitting
-logical task and the effective position in history. A cold reader uses that
+logical task and the effective position in history. The proposed
+[workflow task turn format](workflow-task-turns.md) carries the boundary.
+A cold reader uses that
 position even when the original task row and retry chain are unavailable.
 Export and supported import preserve the activation event and each affected
 logical turn's history start position. The cold reader applies the additions
