@@ -3592,6 +3592,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 continue;
             }
 
+            if ($fixture['id'] === 'workflow-fault-backoff-repair-receipt') {
+                $this->assertTargetedRepairReceiptPreservesColdReplay($fixture);
+                continue;
+            }
+
             if ($fixture['id'] === 'datetime-search-projection-history-repair') {
                 $this->assertDatetimeSearchProjectionRepairPreservesItsOriginal($fixture);
                 continue;
@@ -5796,6 +5801,61 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             'runs' => WorkflowRun::query()->count(),
             'tasks' => WorkflowTask::query()->where('workflow_run_id', $run->id)->count(),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $fixture
+     */
+    private function assertTargetedRepairReceiptPreservesColdReplay(array $fixture): void
+    {
+        $workflow = WorkflowStub::make($fixture['workflow']['type']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $task = $run->tasks()
+            ->where('task_type', TaskType::Workflow)->where('status', TaskStatus::Ready)->sole();
+        $repair = $fixture['fault_backoff_repair'];
+        $deadline = now()
+            ->addSeconds($repair['delay_seconds']);
+        $task->forceFill([
+            'available_at' => $deadline,
+            'payload' => [
+                ...$task->payload,
+                'workflow_task_consecutive_faults' => $repair['consecutive_faults'],
+            ],
+        ])->save();
+        $options = [
+            'retry_task_id' => $task->id,
+            'request_id' => $repair['request_id'],
+        ];
+        $dispatches = Queue::pushed(RunWorkflowTask::class)->count();
+        $prefix = $run->historyEvents()
+            ->orderBy('sequence')
+            ->get()
+            ->toArray();
+        $control = $this->app->make(WorkflowControlPlane::class);
+        $accepted = $control->repair($workflow->id(), $options);
+        $this->assertSame($fixture['history'][1]['payload']['outcome'], $accepted['outcome']);
+        $this->assertTrue($task->fresh()->available_at->lessThan($deadline));
+        $retained = $this->app->make(WorkflowControlPlane::class)->repair($workflow->id(), $options);
+        $this->assertTrue($retained['retained']);
+        $this->assertSame($accepted['workflow_command_id'], $retained['workflow_command_id']);
+        Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches + 1);
+        $history = $run->historyEvents()
+            ->orderBy('sequence')
+            ->get();
+        $this->assertSame($prefix, $history->take(count($prefix))->toArray());
+        $this->assertCount(count($prefix) + 1, $history);
+        $this->assertSame(HistoryEventType::RepairRequested, $history->last()->event_type);
+        $this->assertSame($task->id, $history->last()->payload['task_id']);
+        $this->assertSame($accepted['workflow_command_id'], $history->last()->payload['workflow_command_id']);
+
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+        $this->assertSame(TaskStatus::Completed, $task->fresh()->status);
+        $this->assertSame(
+            $fixture['expected']['commands'][0]['activity_type'],
+            $run->historyEvents()
+                ->where('event_type', HistoryEventType::ActivityScheduled)->sole()->payload['activity_type'],
+        );
     }
 
     /**

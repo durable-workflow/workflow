@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use Carbon\CarbonInterface;
+use Closure;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\ActivityStatus;
@@ -13,9 +15,11 @@ use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Enums\TimerStatus;
+use Workflow\V2\Exceptions\WorkflowTaskRepairBusyException;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowHistoryEvent;
+use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
 use Workflow\V2\Models\WorkflowTask;
@@ -23,6 +27,8 @@ use Workflow\V2\Models\WorkflowTimer;
 
 final class TaskRepair
 {
+    public const CONSECUTIVE_WORKFLOW_TASK_FAULTS = 'workflow_task_consecutive_faults';
+
     public static function repairRun(WorkflowRun $run, WorkflowRunSummary $summary): ?WorkflowTask
     {
         $task = self::recoverableTask($run);
@@ -32,6 +38,55 @@ final class TaskRepair
         }
 
         return self::createMissingTask($run, $summary);
+    }
+
+    /**
+     * A continue-as-new can already hold the run while it waits for the
+     * instance. Use the same nonwaiting rule as the targeted task lookup.
+     */
+    public static function currentRunForTargetedRepair(WorkflowInstance $instance): ?WorkflowRun
+    {
+        $run = self::withoutWaiting(static fn () => CurrentRunResolver::forInstanceWithoutWaiting($instance));
+        CurrentRunResolver::syncPointer($instance, $run);
+
+        return $run;
+    }
+
+    /**
+     * The operator names one pending ordinary retry. The caller holds the
+     * instance writer and has validated its current active run.
+     */
+    public static function releaseWorkflowTaskFaultBackoff(
+        WorkflowRun $run,
+        string $taskId,
+        CarbonInterface $at
+    ): ?WorkflowTask {
+        $query = ConfiguredV2Models::query('task_model', WorkflowTask::class)
+            ->whereKey($taskId)
+            ->where('workflow_run_id', $run->id)
+            ->where('namespace', $run->namespace)
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value);
+
+        // A worker can already hold this task while waiting for the run.
+        // SQLite serializes writes and its grammar omits the row lock.
+        /** @var WorkflowTask|null $task */
+        $task = self::withoutWaiting(static fn () => $query->lock('for update nowait')->first());
+
+        if ($task === null || $task->id !== $taskId || $task->available_at === null || $task->available_at <= $at
+            || $task->lease_owner !== null || $task->lease_expires_at !== null || $task->repair_available_at !== null) {
+            return null;
+        }
+        $faults = $task->payload[self::CONSECUTIVE_WORKFLOW_TASK_FAULTS] ?? null;
+        if (! is_int($faults) || $faults < 1 || ($task->payload['replay_blocked'] ?? false) === true) {
+            return null;
+        }
+
+        $task->forceFill([
+            'available_at' => $at,
+        ])->save();
+
+        return $task;
     }
 
     public static function recoverExistingTask(WorkflowTask $task, WorkflowRun $run): ?WorkflowTask
@@ -60,6 +115,26 @@ final class TaskRepair
             TaskStatus::Failed => self::recoverFailedReplayTask($task, $run),
             default => null,
         };
+    }
+
+    /**
+     * @template T
+     * @param Closure(): T $lookup
+     * @return T
+     */
+    private static function withoutWaiting(Closure $lookup): mixed
+    {
+        try {
+            return $lookup();
+        } catch (QueryException $error) {
+            $state = $error->errorInfo[0] ?? null;
+            $code = (int) ($error->errorInfo[1] ?? 0);
+            if ($state === '55P03' || ($state === 'HY000' && in_array($code, [3572, 1205], true))) {
+                throw new WorkflowTaskRepairBusyException('The targeted workflow run or task is busy.', 0, $error);
+            }
+
+            throw $error;
+        }
     }
 
     private static function recoverReadyTask(WorkflowTask $task, WorkflowRun $run): ?WorkflowTask

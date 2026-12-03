@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 2.48.3
+
+- Avoid a PostgreSQL deadlock when an activity effect is admitted while a
+  workflow cancels or continues as new. Cancellation locks the active attempt
+  before its execution, in the same order as activity-effect admission.
+  (#1391, #1392)
+- Run `php artisan migrate` when upgrading. The new migration creates
+  `workflow_task_turns` and adds the nullable `workflow_task_turn_tracking`
+  column to `workflow_runs` and to a separately configured V2 run table, if
+  present. Task-turn tracking is disabled in this release. (#1394)
+
 ## 2.48.2
 
 - Require Laravel 12.74.0 or 13.43.0 to include the framework fixes for
