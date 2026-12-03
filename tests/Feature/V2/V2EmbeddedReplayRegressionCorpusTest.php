@@ -1345,6 +1345,114 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         }
     }
 
+    public function testLegacyUpdateTargetDecodeCorpusFailsWithoutPayloadBytes(): void
+    {
+        $path = self::FIXTURE_DIR . '/legacy-update-target-decode-is-value-free.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('The legacy update-target decode evidence is absent.');
+        }
+        $fixture = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $scenario = $fixture['legacy_update_target_decode'];
+        self::stopWorkers();
+        $this->clearWorkflowState();
+        Queue::fake();
+        config([
+            'workflows.v2.task_dispatch_mode' => 'poll',
+        ]);
+        $drain = function (): void {
+            for ($i = 0; $i < 20; ++$i) {
+                $task = WorkflowTask::query()
+                    ->where('status', TaskStatus::Ready->value)
+                    ->orderBy('created_at')
+                    ->first();
+                if ($task === null) {
+                    return;
+                }
+                $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+            }
+        };
+
+        $stub = WorkflowStub::make($fixture['workflow']['type'], 'regression-corpus-legacy-update-target');
+        $stub->start(...$fixture['workflow']['arguments']);
+        $drain();
+        $stub->attemptUpdate($scenario['update'], ...$scenario['update_arguments']);
+        $drain();
+
+        // Histories recorded before UpdateApplied carried update_name resolve the
+        // handler from the update command, so replay decodes that command payload.
+        $applied = WorkflowHistoryEvent::query()
+            ->where('workflow_run_id', $stub->runId())
+            ->where('event_type', HistoryEventType::UpdateApplied->value)
+            ->sole();
+        $payload = $applied->payload;
+        unset($payload['update_name']);
+        $applied->forceFill([
+            'payload' => $payload,
+        ])->save();
+        WorkflowCommand::query()
+            ->whereKey($applied->workflow_command_id)
+            ->update([
+                'payload' => $scenario['malformed_command_payload'],
+            ]);
+
+        $warnings = [];
+        Event::listen(
+            \Illuminate\Log\Events\MessageLogged::class,
+            static function (\Illuminate\Log\Events\MessageLogged $logged) use (&$warnings): void {
+                if ($logged->message === 'Workflow payload decode failed.') {
+                    $warnings[] = $logged->context;
+                }
+            },
+        );
+        $assertValueFree = function (array $context, string $consumer) use ($scenario, $applied, $stub): void {
+            $keys = array_keys($context);
+            sort($keys);
+            $this->assertSame($scenario['diagnostic_keys'], $keys, "{$consumer} diagnostic fields");
+            foreach ($scenario['diagnostics'] as $key => $value) {
+                $this->assertSame($value, $context[$key], "{$consumer} {$key}");
+            }
+            $this->assertSame($applied->id, $context['event_id'], "{$consumer} event_id");
+            $this->assertSame($applied->workflow_command_id, $context['workflow_command_id']);
+            $this->assertSame($stub->runId(), $context['run_id']);
+            $encoded = json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            $this->assertStringNotContainsString(substr($scenario['malformed_command_payload'], 0, 16), $encoded);
+            $this->assertStringNotContainsString($scenario['payload_text'], $encoded);
+        };
+
+        try {
+            (new QueryStateReplayer())->replayState(WorkflowRun::query()->findOrFail($stub->runId()));
+            $this->fail('QueryStateReplayer accepted a legacy update whose command payload is malformed.');
+        } catch (\Workflow\V2\Exceptions\WorkflowPayloadDecodeException $exception) {
+            $this->assertSame($scenario['exception'], $exception::class);
+            $this->assertSame($scenario['message'], $exception->getMessage());
+            $this->assertNull($exception->getPrevious());
+            $assertValueFree($exception->context, 'QueryStateReplayer exception');
+        }
+        $this->assertCount(1, $warnings);
+        $assertValueFree($warnings[0], 'QueryStateReplayer warning');
+
+        $warnings = [];
+        $stub->refresh()
+            ->signal($scenario['signal'], ...$scenario['signal_arguments']);
+        try {
+            $drain();
+            $this->fail('WorkflowExecutor accepted a legacy update whose command payload is malformed.');
+        } catch (\Workflow\V2\Exceptions\WorkflowPayloadDecodeException $exception) {
+            $this->assertSame($scenario['exception'], $exception::class);
+            $this->assertSame($scenario['message'], $exception->getMessage());
+            $this->assertNull($exception->getPrevious());
+            $assertValueFree($exception->context, 'WorkflowExecutor exception');
+        }
+        $this->assertCount(1, $warnings);
+        $assertValueFree($warnings[0], 'WorkflowExecutor warning');
+        $failedTask = WorkflowTask::query()
+            ->where('workflow_run_id', $stub->runId())
+            ->where('status', TaskStatus::Failed->value)
+            ->sole();
+        $this->assertSame($scenario['message'], $failedTask->last_error);
+        $this->assertSame($scenario['run_status'], $stub->refresh()->status());
+    }
+
     public function testMessageStreamSendCorpusWritesEachSendOnceAcrossReplaysAndQueries(): void
     {
         $path = self::FIXTURE_DIR . '/message-stream-send-once.json';
