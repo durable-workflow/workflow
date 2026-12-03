@@ -15,6 +15,10 @@ on:
         description: 'Qualify the exact main commit as an embedded release candidate'
         type: boolean
         default: false
+      embedded_worker_lifecycle:
+        description: 'Exercise the installed embedded worker lifecycle'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +72,7 @@ jobs:
       replay_baseline_reference: ${{ steps.replay.outputs.baseline_reference }}
       replay_candidate: ${{ steps.replay.outputs.candidate }}
       replay_candidate_reference: ${{ steps.replay.outputs.candidate_reference }}
+      worker_lifecycle_required: ${{ steps.worker-lifecycle.outputs.required }}
 
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -131,6 +136,27 @@ jobs:
     - name: Verify build and feature selection contracts
       run: python scripts/ci/test-build-routing.py
 
+    - name: Select installed worker lifecycle qualification
+      id: worker-lifecycle
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        EVENT_NAME: ${{ github.event_name }}
+        LIFECYCLE_DISPATCH: ${{ inputs.embedded_worker_lifecycle }}
+      run: |
+        set -euo pipefail
+        required=false
+        if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$LIFECYCLE_DISPATCH" == true ]]; then required=true; fi
+        elif [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || "$BASE_SHA" =~ ^0+$ ]]; then
+          required=true
+        elif ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/php.yml scripts/ci/upgrade-php.sh \
+          scripts/ci/release-php-container-common.sh scripts/ci/worker-lifecycle-php.sh \
+          scripts/ci/install-embedded-worker-lifecycle.sh \
+          scripts/ci/embedded-worker-lifecycle-smoke.sh scripts/ci/embedded-worker-lifecycle; then
+          required=true
+        fi
+        printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
+
     - name: Require APT retries off before networked APT (CVE-2026-109518)
       run: python -I scripts/ci/test-apt-no-retries.py
 
@@ -155,6 +181,9 @@ jobs:
           scripts/ci/compensation-scope-upgrade-smoke.sh \
           scripts/ci/state-machine-upgrade-smoke.sh \
           scripts/ci/embedded-release-replay-smoke.sh \
+          scripts/ci/embedded-worker-lifecycle-smoke.sh \
+          scripts/ci/install-embedded-worker-lifecycle.sh \
+          scripts/ci/worker-lifecycle-php.sh \
           scripts/ci/install-embedded-release-replay.sh \
           scripts/ci/release-replay-php.sh \
           scripts/ci/upgrade-journey-lib.sh \
@@ -168,7 +197,8 @@ jobs:
         php -l scripts/ci/laravel-embedded-upgrade-matrix.php
         php -l scripts/ci/verify-history-export-source-identity.php
         php -l scripts/ci/classify-comment-only-change.php
-        for file in scripts/ci/state-machine-upgrade/*.php scripts/ci/embedded-release-replay/*.php; do php -l "$file"; done
+        for file in scripts/ci/state-machine-upgrade/*.php scripts/ci/embedded-release-replay/*.php \
+          scripts/ci/embedded-worker-lifecycle/*.php; do php -l "$file"; done
         php scripts/ci/check-v2-coverage.php --self-test
         python - <<'PY'
         import ast
@@ -508,6 +538,62 @@ jobs:
       with:
         name: embedded-release-replay-${{ needs.preflight.outputs.replay_candidate_reference }}
         path: ${{ env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE }}/work/release-replay-evidence
+        if-no-files-found: error
+        retention-days: 90
+
+  embedded-worker-lifecycle:
+    name: Installed embedded worker lifecycle
+    needs: preflight
+    if: needs.preflight.outputs.worker_lifecycle_required == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      WORKFLOW_LIFECYCLE_VERSION: '2.48.3'
+      WORKFLOW_LIFECYCLE_REFERENCE: 3985381799e7ee87d7a805173850af9136d89960
+      WORKFLOW_LIFECYCLE_LARAVEL_VERSION: '12.74.0'
+      WORKFLOW_LIFECYCLE_CORPUS: fe82fd46f1c8b10652d28a1e067d2f2a67995631
+
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        persist-credentials: false
+    - name: Check out immutable lifecycle receipts contract
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        repository: durable-workflow/.github
+        ref: ${{ env.WORKFLOW_LIFECYCLE_CORPUS }}
+        path: .worker-lifecycle-corpus
+        sparse-checkout: |
+          conformance/lifecycle
+          conformance/failures
+        persist-credentials: false
+    - name: Select Ubuntu's Python 3.12
+      run: |
+        /usr/bin/python3 -I -S -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+        echo /usr/bin >> "$GITHUB_PATH"
+    - name: Select authenticated dependency trust
+      uses: durable-workflow/.github/.github/actions/bootstrap-patched-pip@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
+      with:
+        clients: python,composer,curl,git
+    - name: Prepare the pinned lifecycle runtime
+      run: bash scripts/ci/upgrade-php.sh prepare 8.3 laravel
+    - name: Verify Composer trust before installing the published packages
+      uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5 # clean-trust
+    - name: Exercise the real installed Laravel queue worker
+      run: bash scripts/ci/worker-lifecycle-php.sh
+    - name: Validate shared lifecycle receipts
+      run: |
+        set -euo pipefail
+        test "$(git -C .worker-lifecycle-corpus rev-parse HEAD)" = "$WORKFLOW_LIFECYCLE_CORPUS"
+        python3 -I .worker-lifecycle-corpus/conformance/lifecycle/check_receipts.py \
+          "$WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE/work/worker-lifecycle-evidence/receipt.json" \
+          --case sigterm_drain --case stale_report --case cancellation_latency
+    - name: Retain receipts and supporting worker evidence
+      if: always() && env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: installed-embedded-worker-lifecycle
+        path: ${{ env.WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE }}/work/worker-lifecycle-evidence
         if-no-files-found: error
         retention-days: 90
 
@@ -1789,6 +1875,7 @@ jobs:
     - coverage
     - laravel-embedded-upgrade-source
     - embedded-release-replay
+    - embedded-worker-lifecycle
     - action-policy
     if: always()
 
@@ -1814,6 +1901,16 @@ jobs:
 
     - name: Require the actual HTTP tracing consumer
       run: test "${{ needs.tracing-http.result }}" = "success"
+
+    - name: Require installed worker lifecycle qualification when selected
+      env:
+        LIFECYCLE_REQUIRED: ${{ needs.preflight.outputs.worker_lifecycle_required }}
+        LIFECYCLE_RESULT: ${{ needs.embedded-worker-lifecycle.result }}
+      run: |
+        case "$LIFECYCLE_REQUIRED:$LIFECYCLE_RESULT" in
+          true:success|false:skipped) ;;
+          *) exit 1 ;;
+        esac
 
     - name: Require published native child-start turn conformance
       run: test "${{ needs.native-child-start-turn.result }}" = "success"
