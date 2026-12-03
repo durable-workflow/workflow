@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature\V2;
 
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Fixtures\V2\TestCooperativeWaitCleanupWorkflow;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
+use Tests\Fixtures\V2\TestImmediateFailureWorkflow;
 use Tests\Fixtures\V2\TestQueryContinueAsNewWorkflow;
 use Tests\TestCase;
 use Workflow\V2\Contracts\WorkflowTaskBridge;
@@ -102,9 +105,88 @@ final class WorkflowTaskTurnsTest extends TestCase
         $this->assertSame(1, (int) $rows[$continued->id]->turn_sequence);
         $this->assertSame((int) $run->fresh()->last_history_sequence, (int) $rows[$run->id]->history_end_sequence);
         $this->assertSame(
-            (int) $continued->fresh()->last_history_sequence,
+            (int) $continued->fresh()
+->last_history_sequence,
             (int) $rows[$continued->id]->history_end_sequence
         );
+    }
+
+    /**
+     * @return iterable<array{bool}>
+     */
+    public static function failureBoundaries(): iterable
+    {
+        yield 'workflow failure closes its turn' => [false];
+        yield 'lease exhaustion leaves its turn open' => [true];
+    }
+
+    #[DataProvider('failureBoundaries')]
+    public function testWorkflowFailureAndLeaseExhaustionHaveDifferentBoundaries(bool $leaseExhausted): void
+    {
+        config([
+            'queue.default' => 'database',
+            'workflows.v2.workflow_task_lost_leases.fail_run' => true,
+            'workflows.v2.workflow_task_lost_leases.attention_threshold' => 3,
+        ]);
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestImmediateFailureWorkflow::class);
+        $workflow->start();
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $task = $run->tasks()
+            ->sole();
+        if ($leaseExhausted) {
+            $task->forceFill([
+                'lost_lease_count' => 3,
+            ])->save();
+        }
+        $this->app->call([new RunWorkflowTask($task->id), 'handle']);
+
+        $run->refresh();
+        $this->assertSame(RunStatus::Failed, $run->status);
+        $this->assertDatabaseHas(WorkflowTaskTurns::TABLE, [
+            'workflow_run_id' => $run->id,
+            'turn_sequence' => 1,
+            'history_end_sequence' => $leaseExhausted ? null : $run->last_history_sequence,
+        ]);
+    }
+
+    public function testCompletedCancellationCleanupClosesItsTurn(): void
+    {
+        config()->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make(TestCooperativeWaitCleanupWorkflow::class);
+        $workflow->start('signal');
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $initial = $run->tasks()
+            ->sole();
+        $this->app->call([new RunWorkflowTask($initial->id), 'handle']);
+        $this->assertTrue($workflow->requestCancellation('finish cleanup', 30)->accepted());
+
+        $delivery = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($delivery->id), 'handle']);
+        $activity = $run->tasks()
+            ->where('task_type', TaskType::Activity->value)->sole();
+        $this->app->call([new RunActivityTask($activity->id), 'handle']);
+        $cleanup = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)->sole();
+        $this->app->call([new RunWorkflowTask($cleanup->id), 'handle']);
+
+        $run->refresh();
+        $this->assertSame(RunStatus::Cancelled, $run->status);
+        $this->assertDatabaseHas(WorkflowTaskTurns::TABLE, [
+            'workflow_run_id' => $run->id,
+            'turn_sequence' => 3,
+            'history_end_sequence' => $run->last_history_sequence,
+        ]);
     }
 
     public function testAnOpenTurnKeepsItsCutThroughCheckpointAndReplacement(): void

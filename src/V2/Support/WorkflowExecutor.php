@@ -127,7 +127,14 @@ final class WorkflowExecutor
      */
     public function failAfterLostLeases(WorkflowRun $run, WorkflowTask $task): void
     {
-        $this->failRun($run, $task, WorkflowTaskLeaseLoss::exceptionFor($task), 'workflow_run', $run->id);
+        $this->failRun(
+            $run,
+            $task,
+            WorkflowTaskLeaseLoss::exceptionFor($task),
+            'workflow_run',
+            $run->id,
+            advanceTurn: false,
+        );
     }
 
     /**
@@ -5208,8 +5215,12 @@ final class WorkflowExecutor
         return $continuedTask;
     }
 
-    private function finishCooperativeCancellation(WorkflowRun $run, WorkflowTask $task, string $reason): void
-    {
+    private function finishCooperativeCancellation(
+        WorkflowRun $run,
+        WorkflowTask $task,
+        string $reason,
+        bool $advanceTurn = false,
+    ): void {
         $commandId = $run->cancellation_request_command_id;
         if (! is_string($commandId)) {
             throw new LogicException('Cooperative cancellation has no request command.');
@@ -5221,6 +5232,9 @@ final class WorkflowExecutor
             $expired = $run->cancellation_deadline_at !== null && now()
                 ->gte($run->cancellation_deadline_at);
             $this->timeoutRun($run, $task, TimeoutCleanup::outcome($run, $expired ? 'expired' : 'completed'));
+            if ($advanceTurn) {
+                WorkflowTaskTurns::advance($run, $task);
+            }
 
             return;
         }
@@ -5336,6 +5350,10 @@ final class WorkflowExecutor
         ], $task, $commandId);
 
         PendingUpdateCloser::closeForTerminalRun($run, $task);
+        if ($advanceTurn) {
+            WorkflowTaskTurns::advance($run, $task);
+        }
+
         ParentClosePolicyEnforcer::enforce($run);
         $this->dispatchParentResumeTasks($run);
         $this->projectRun(
@@ -5347,7 +5365,7 @@ final class WorkflowExecutor
     private function completeRun(WorkflowRun $run, WorkflowTask $task, mixed $result): void
     {
         if (is_string($run->cancellation_request_command_id)) {
-            $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.');
+            $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.', advanceTurn: true);
 
             return;
         }
@@ -5711,10 +5729,11 @@ final class WorkflowExecutor
         string $sourceKind,
         string $sourceId,
         ?int $failedStepSequence = null,
+        bool $advanceTurn = true,
     ): void {
         if ($throwable instanceof WorkflowCancellationRequestedException
             && is_string($run->cancellation_request_command_id)) {
-            $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.');
+            $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.', $advanceTurn);
 
             return;
         }
@@ -5780,6 +5799,9 @@ final class WorkflowExecutor
                 ],
             ));
             $this->timeoutRun($run, $task, TimeoutCleanup::outcome($run, 'failed', (string) $cleanupFailure->id));
+            if ($advanceTurn) {
+                WorkflowTaskTurns::advance($run, $task);
+            }
 
             return;
         }
@@ -5866,6 +5888,10 @@ final class WorkflowExecutor
             'status' => TaskStatus::Failed,
             'lease_expires_at' => null,
         ])->save();
+
+        if ($advanceTurn) {
+            WorkflowTaskTurns::advance($run, $task);
+        }
 
         LifecycleEventDispatcher::workflowFailed($run, $failure->exception_class, $failure->message);
         LifecycleEventDispatcher::failureRecorded(
