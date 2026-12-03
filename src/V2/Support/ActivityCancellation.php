@@ -64,13 +64,10 @@ final class ActivityCancellation
         }
         $cancelledAt = now();
 
-        if ($execution->status !== ActivityStatus::Cancelled || $execution->closed_at === null) {
-            $execution->forceFill([
-                'status' => ActivityStatus::Cancelled,
-                'closed_at' => $execution->closed_at ?? $cancelledAt,
-            ])->save();
-        }
-
+        // Use the same attempt-before-execution order as activity admission.
+        // After a close transaction wins a retry, an admission may already be
+        // waiting again on the attempt. Updating the execution first lets it
+        // hold the attempt while the close holds the execution.
         $attempt = self::currentAttempt($execution);
 
         if ($attempt instanceof ActivityAttempt && $attempt->status !== ActivityAttemptStatus::Cancelled
@@ -83,6 +80,13 @@ final class ActivityCancellation
                 'status' => ActivityAttemptStatus::Cancelled,
                 'lease_expires_at' => null,
                 'closed_at' => $attempt->closed_at ?? $cancelledAt,
+            ])->save();
+        }
+
+        if ($execution->status !== ActivityStatus::Cancelled || $execution->closed_at === null) {
+            $execution->forceFill([
+                'status' => ActivityStatus::Cancelled,
+                'closed_at' => $execution->closed_at ?? $cancelledAt,
             ])->save();
         }
 

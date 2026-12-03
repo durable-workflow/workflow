@@ -475,9 +475,10 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         // A lock cycle aborts one side: admission throws or the continuation reports it.
         self::assertNull($failure, $failure === null ? '' : $failure::class . ': ' . $failure->getMessage());
         self::assertInstanceOf(ActivityEffectResult::class, $outcome);
-        self::assertSame([
-            'continued' => true,
-        ], $child);
+        self::assertTrue($child['continued']);
+        // A close that writes the execution first can deadlock again after the
+        // admission transaction retries and reacquires the activity attempt.
+        self::assertSame($abandon ? [] : ['activity_attempts', 'activity_executions'], $child['activity_writes']);
         $run = WorkflowRun::query()->findOrFail($runId);
         self::assertSame(RunStatus::Completed, $run->status);
         self::assertSame('continued', $run->closed_reason);
@@ -610,7 +611,21 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
                 ]);
                 $peer = $this->receive($sockets[1])['connection_id'];
                 $paused = false;
-                DB::listen(function (QueryExecuted $query) use (&$paused, $sockets, $continuationFirst, $peer): void {
+                $activityWrites = [];
+                DB::listen(function (QueryExecuted $query) use (
+                    &$paused,
+                    &$activityWrites,
+                    $sockets,
+                    $continuationFirst,
+                    $peer,
+                ): void {
+                    if (preg_match(
+                        '/\Aupdate ["`]?(activity_attempts|activity_executions)["`]?\s/i',
+                        $query->sql,
+                        $table,
+                    ) === 1) {
+                        $activityWrites[$table[1]] = true;
+                    }
                     if ($paused || ! $continuationFirst || ! $this->locksRun($query)) {
                         return;
                     }
@@ -628,6 +643,7 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
                 $this->app->call([new RunWorkflowTask($taskId), 'handle']);
                 $this->send($sockets[1], [
                     'continued' => true,
+                    'activity_writes' => array_keys($activityWrites),
                 ]);
                 $ok = true;
             } catch (Throwable $error) {
