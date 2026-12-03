@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Workflow\V2\Support;
 
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Workflow\V2\Enums\ActivityAttemptStatus;
@@ -18,6 +19,7 @@ use Workflow\V2\Exceptions\WorkflowTaskRepairBusyException;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowHistoryEvent;
+use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
 use Workflow\V2\Models\WorkflowTask;
@@ -39,6 +41,18 @@ final class TaskRepair
     }
 
     /**
+     * A continue-as-new can already hold the run while it waits for the
+     * instance. Use the same nonwaiting rule as the targeted task lookup.
+     */
+    public static function currentRunForTargetedRepair(WorkflowInstance $instance): ?WorkflowRun
+    {
+        $run = self::withoutWaiting(static fn () => CurrentRunResolver::forInstanceWithoutWaiting($instance));
+        CurrentRunResolver::syncPointer($instance, $run);
+
+        return $run;
+    }
+
+    /**
      * The operator names one pending ordinary retry. The caller holds the
      * instance writer and has validated its current active run.
      */
@@ -54,21 +68,10 @@ final class TaskRepair
             ->where('task_type', TaskType::Workflow->value)
             ->where('status', TaskStatus::Ready->value);
 
-        try {
-            // A worker can already hold this task while waiting for the run.
-            // SQLite serializes writes; its grammar omits the row lock.
-            /** @var WorkflowTask|null $task */
-            $task = $query->lock('for update nowait')
-                ->first();
-        } catch (QueryException $error) {
-            $state = $error->errorInfo[0] ?? null;
-            $code = (int) ($error->errorInfo[1] ?? 0);
-            if ($state === '55P03' || ($state === 'HY000' && in_array($code, [3572, 1205], true))) {
-                throw new WorkflowTaskRepairBusyException('The targeted workflow task is busy.', 0, $error);
-            }
-
-            throw $error;
-        }
+        // A worker can already hold this task while waiting for the run.
+        // SQLite serializes writes and its grammar omits the row lock.
+        /** @var WorkflowTask|null $task */
+        $task = self::withoutWaiting(static fn () => $query->lock('for update nowait')->first());
 
         if ($task === null || $task->id !== $taskId || $task->available_at === null || $task->available_at <= $at
             || $task->lease_owner !== null || $task->lease_expires_at !== null || $task->repair_available_at !== null) {
@@ -112,6 +115,26 @@ final class TaskRepair
             TaskStatus::Failed => self::recoverFailedReplayTask($task, $run),
             default => null,
         };
+    }
+
+    /**
+     * @template T
+     * @param Closure(): T $lookup
+     * @return T
+     */
+    private static function withoutWaiting(Closure $lookup): mixed
+    {
+        try {
+            return $lookup();
+        } catch (QueryException $error) {
+            $state = $error->errorInfo[0] ?? null;
+            $code = (int) ($error->errorInfo[1] ?? 0);
+            if ($state === '55P03' || ($state === 'HY000' && in_array($code, [3572, 1205], true))) {
+                throw new WorkflowTaskRepairBusyException('The targeted workflow run or task is busy.', 0, $error);
+            }
+
+            throw $error;
+        }
     }
 
     private static function recoverReadyTask(WorkflowTask $task, WorkflowRun $run): ?WorkflowTask

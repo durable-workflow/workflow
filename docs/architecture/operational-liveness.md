@@ -384,7 +384,7 @@ holds retain their existing behavior.
 
 Once recorded, the outcome is retained for that request and task. A
 matching request returns the same receipt without another dispatch.
-If a worker already holds the task lock, the operation returns
+If a worker already holds the run or task lock, the operation returns
 `retry_task_busy` without a receipt. The caller can retry with the same
 request ID after the worker releases the lock.
 

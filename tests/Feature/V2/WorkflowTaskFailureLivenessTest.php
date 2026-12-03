@@ -7,6 +7,7 @@ namespace Tests\Feature\V2;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fixtures\V2\TestAuthoredRetryReplayWorkflow;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\TestCase;
@@ -209,7 +210,14 @@ final class WorkflowTaskFailureLivenessTest extends TestCase
         Queue::assertPushedTimes(RunWorkflowTask::class, $dispatches + 1);
     }
 
-    public function testTargetedFaultBackoffRepairCanRetryTheSameRequestAfterClaimContention(): void
+    public static function targetedRepairContendedRows(): iterable
+    {
+        yield 'claimed task' => [false];
+        yield 'continue-as-new run' => [true];
+    }
+
+    #[DataProvider('targetedRepairContendedRows')]
+    public function testTargetedFaultBackoffRepairCanRetryTheSameRequestAfterContention(bool $lockRun): void
     {
         $driver = DB::connection()->getDriverName();
         if (! in_array($driver, ['pgsql', 'mysql', 'mariadb'], true)) {
@@ -248,10 +256,11 @@ final class WorkflowTaskFailureLivenessTest extends TestCase
             'database.connections.retry_blocker' => DB::connection()->getConfig(),
         ]);
         $blocker = DB::connection('retry_blocker');
+        $locked = $lockRun ? WorkflowRun::query()->findOrFail($task->workflow_run_id) : $task;
         $blocker->beginTransaction();
         try {
-            $blocker->table($task->getTable())
-                ->where('id', $task->id)
+            $blocker->table($locked->getTable())
+                ->where('id', $locked->id)
                 ->lockForUpdate()
                 ->sole();
             if ($driver === 'pgsql') {

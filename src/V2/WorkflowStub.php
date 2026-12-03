@@ -1572,7 +1572,7 @@ final class WorkflowStub
                 return new CommandResult($this->requestIdConflictSnapshot($instance, $retained, $retryTaskId));
             }
 
-            $run = $this->currentRunForInstance($instance, true);
+            $run = TaskRepair::currentRunForTargetedRepair($instance);
             $reason = match (true) {
                 $run === null => 'instance_not_started',
                 $requestedRunId !== null && $run->id !== $requestedRunId => 'selected_run_not_current',

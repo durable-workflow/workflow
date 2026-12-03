@@ -1049,7 +1049,7 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
                 : $stub->attemptRepair();
         } catch (WorkflowTaskRepairBusyException) {
             // A concurrent claim can change the decision. Leave this key free
-            // to retry once its row lock is released.
+            // to retry once the run or task lock is released.
             return [
                 'accepted' => false,
                 'workflow_instance_id' => $instanceId,
