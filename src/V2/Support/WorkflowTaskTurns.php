@@ -49,12 +49,13 @@ final class WorkflowTaskTurns
             'history_start_sequence' => (int) ($run->last_history_sequence ?? 0),
             'history_end_sequence' => null,
         ];
+        $row = [
+            'workflow_run_id' => $run->id,
+            'writing_task_id' => $task->id,
+            ...$turn,
+        ];
         $run->getConnection()
-            ->table(self::TABLE)->insert([
-    'workflow_run_id' => $run->id,
-    'writing_task_id' => $task->id,
-    ...$turn,
-]);
+            ->table(self::TABLE)->insert($row);
 
         return $turn;
     }

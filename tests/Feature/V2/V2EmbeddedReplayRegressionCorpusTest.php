@@ -3426,6 +3426,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 continue;
             }
 
+            if ($fixture['id'] === 'tracked-embedded-child-scheduling-turn') {
+                // The dedicated test executes the queued replacement and checks its turn.
+                continue;
+            }
+
             if ($fixture['id'] === 'workflow-failure-pending-update-history-budget') {
                 // The live refusal and retry are covered by the dedicated corpus test.
                 continue;
