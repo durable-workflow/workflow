@@ -20,6 +20,7 @@ use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\RunPayloadProtection;
 use Workflow\V2\Support\UtcScheduleTimestamp;
+use Workflow\V2\Support\WorkflowTaskTurns;
 
 class WorkflowRun extends Model
 {
@@ -38,6 +39,7 @@ class WorkflowRun extends Model
         'step_history_index_through',
         'activity_open_index_through',
         ConditionWaitResolutionClock::REQUIRED_COLUMN,
+        WorkflowTaskTurns::TRACKING_COLUMN,
     ];
 
     protected $keyType = 'string';

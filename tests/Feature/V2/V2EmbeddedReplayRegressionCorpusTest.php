@@ -132,6 +132,7 @@ use Workflow\V2\Support\WorkflowRunRetentionCleanup;
 use Workflow\V2\Support\WorkflowStep;
 use Workflow\V2\Support\WorkflowStepHistory;
 use Workflow\V2\Support\WorkflowTaskPayload;
+use Workflow\V2\Support\WorkflowTaskTurns;
 use Workflow\V2\TaskWatchdog;
 use Workflow\V2\Workflow;
 use Workflow\V2\WorkflowStub;
@@ -3425,6 +3426,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 continue;
             }
 
+            if ($fixture['id'] === 'tracked-embedded-child-scheduling-turn') {
+                // The dedicated test executes the queued replacement and checks its turn.
+                continue;
+            }
+
             if ($fixture['id'] === 'workflow-failure-pending-update-history-budget') {
                 // The live refusal and retry are covered by the dedicated corpus test.
                 continue;
@@ -3895,6 +3901,54 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             $run->historyEvents()
                 ->where('event_type', HistoryEventType::ChildRunStarted->value)->count(),
         );
+    }
+
+    public function testTrackedChildSchedulingKeepsOneTurnAcrossPhysicalTasks(): void
+    {
+        $path = self::FIXTURE_DIR . '/tracked-embedded-child-scheduling-turn.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Tracked child scheduling evidence is absent.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $this->executeColdReplayFixture($fixture);
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $connection = $run->getConnection();
+        $this->assertTrue($connection->getSchemaBuilder()->hasColumn($run->getTable(), 'workflow_task_turn_tracking'));
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $cut = (int) $run->last_history_sequence;
+        $initialTask = $run->tasks()
+            ->sole();
+        $turns = $connection->table(WorkflowTaskTurns::TABLE)->where('workflow_run_id', $run->id);
+
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        $this->assertSame(TaskStatus::Completed, $initialTask->fresh()->status);
+        $replacement = $run->tasks()
+            ->where('task_type', TaskType::Workflow->value)
+            ->where('status', TaskStatus::Ready->value)->sole();
+        $open = (clone $turns)->sole();
+        $this->assertNotSame($initialTask->id, $replacement->id);
+        $this->assertSame($replacement->id, $open->writing_task_id);
+        $this->assertSame($cut, (int) $open->history_start_sequence);
+        $this->assertNull($open->history_end_sequence);
+        $this->assertSame($fixture['embedded_task_turn']['committed_child_counts'][0], $run->childLinks()->count());
+
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        $closed = (clone $turns)->sole();
+        $run->refresh();
+        $this->assertSame($fixture['embedded_task_turn']['turn_sequence'], (int) $closed->turn_sequence);
+        $this->assertSame($cut, (int) $closed->history_start_sequence);
+        $this->assertSame((int) $run->last_history_sequence, (int) $closed->history_end_sequence);
+        $this->assertSame($fixture['embedded_task_turn']['committed_child_counts'][1], $run->childLinks()->count());
+        $fixture['history'] = $run->historyEvents()->orderBy('sequence')->get()->toArray();
+        $this->executeColdReplayFixture($fixture);
     }
 
     public function testChildDispatchCorpusRefreshesSummariesBeforeTheNextBatch(): void

@@ -162,6 +162,7 @@ final class WorkflowRunRetentionCleanup
                 $runId,
             );
             OpenActivityHistoryIndex::prune($lockedRun);
+            WorkflowTaskTurns::prune($lockedRun);
             $report['history_events_deleted'] = self::deleteByRun(
                 ConfiguredV2Models::query('history_event_model', WorkflowHistoryEvent::class),
                 $runId,
