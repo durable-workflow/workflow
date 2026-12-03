@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep workflow payload decode warnings and exceptions free of application
+  payload bytes. Diagnostics retain workflow and event identity, codec
+  metadata, and a fixed failure code. (#1405)
+
 ## 2.48.3
 
 - Avoid a PostgreSQL deadlock when an activity effect is admitted while a

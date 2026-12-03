@@ -6,7 +6,9 @@ namespace Workflow\V2\Support;
 
 use Illuminate\Support\Facades\Log;
 use Throwable;
+use Workflow\Serializers\CodecDecodeException;
 use Workflow\Serializers\CodecRegistry;
+use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Exceptions\WorkflowPayloadDecodeException;
 use Workflow\V2\Models\WorkflowCommand;
@@ -23,18 +25,18 @@ final class WorkflowPayloadDecoder
         try {
             $codec = CodecRegistry::canonicalize(self::stringValue($run?->payload_codec));
         } catch (Throwable $throwable) {
-            throw self::failure($throwable, $context, self::stringValue($run?->payload_codec), $serialized);
+            throw self::failure($throwable, $context, self::stringValue($run?->payload_codec));
         }
-        $payload = ExternalPayloads::resolveStoredPayload(
-            $serialized,
-            $codec,
-            is_string($run?->namespace) ? $run->namespace : null,
-        );
-
         try {
+            $payload = ExternalPayloads::resolveStoredPayload(
+                $serialized,
+                $codec,
+                is_string($run?->namespace) ? $run->namespace : null,
+            );
+
             return Serializer::unserializeWithCodec($codec, $payload);
         } catch (Throwable $throwable) {
-            throw self::failure($throwable, $context, $codec, $serialized);
+            throw self::failure($throwable, $context, $codec);
         }
     }
 
@@ -55,7 +57,6 @@ final class WorkflowPayloadDecoder
                     'run_id' => $command->workflow_run_id,
                 ],
                 self::stringValue($command->payload_codec),
-                self::stringValue($command->payload),
             );
         }
     }
@@ -76,7 +77,6 @@ final class WorkflowPayloadDecoder
                     'run_id' => $command->workflow_run_id,
                 ],
                 self::stringValue($command->payload_codec),
-                self::stringValue($command->payload),
             );
         }
     }
@@ -100,7 +100,6 @@ final class WorkflowPayloadDecoder
                     'update_name' => $update->update_name,
                 ],
                 self::stringValue($update->payload_codec),
-                self::stringValue($update->arguments),
             );
         }
     }
@@ -112,17 +111,42 @@ final class WorkflowPayloadDecoder
         Throwable $throwable,
         array $context,
         ?string $codec,
-        ?string $payload,
     ): WorkflowPayloadDecodeException {
-        $diagnostics = array_filter($context + [
+        $code = self::errorCode($throwable);
+        $diagnostics = array_filter(array_intersect_key($context, array_flip([
+            'workflow_id', 'run_id', 'event_id', 'workflow_command_id', 'update_id',
+            'signal_name', 'update_name', 'receiver_name', 'history_sequence',
+        ])) + [
             'codec' => $codec,
             'exception_type' => $throwable::class,
-            'payload_head' => $payload === null ? null : substr($payload, 0, 96),
+            'codec_error' => $code,
         ], static fn (mixed $value): bool => $value !== null && $value !== '');
 
         Log::warning('Workflow payload decode failed.', $diagnostics);
 
-        return new WorkflowPayloadDecodeException($diagnostics, $throwable);
+        $receiver = $diagnostics['signal_name'] ?? $diagnostics['update_name'] ?? $diagnostics['receiver_name'] ?? 'command';
+
+        // A decoder exception's message or cause can contain application data.
+        return new WorkflowPayloadDecodeException(
+            $diagnostics,
+            null,
+            sprintf('Failed to decode workflow %s payload (%s).', $receiver, $code),
+        );
+    }
+
+    private static function errorCode(Throwable $throwable): string
+    {
+        if ($throwable instanceof CodecDecodeException) {
+            return 'invalid_avro_payload';
+        }
+        if ($throwable instanceof PayloadProtectionException) {
+            return 'protected_payload_decode_failed';
+        }
+        if (str_starts_with($throwable->getMessage(), 'unsupported_payload_codec:')) {
+            return 'unsupported_payload_codec';
+        }
+
+        return 'payload_decode_failed';
     }
 
     private static function stringValue(mixed $value): ?string
