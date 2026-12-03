@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 2.48.2
+
+- Require Laravel 12.74.0 or 13.43.0 to include the framework fixes for
+  GHSA-cq3g-fj94-c8p3 and GHSA-8h64-cpq2-9h2g. The embedded upgrade
+  qualification uses the same floors. (#1388)
+
 ## 2.48.1
 
 - V1 queue workers keep polling when the watchdog's database-cache throttle
