@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -70,6 +72,9 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         }
 
         $event = $this->event($run, $eventType);
+        if ($eventType === HistoryEventType::SignalReceived) {
+            self::assertSame(4, (int) $event->sequence);
+        }
         $uri = $event->payload[$field]['external_storage']['uri'];
         $original = $storage->get($uri);
         $different = AvroMapValue::fromPairs([['0', 'zerr'], ['1', 'one']]);
@@ -146,6 +151,52 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
 
     public function testMalformedInlineAvroMakesTheRecordedActivityUnreadable(): void
     {
+        [$stub, $run, $event] = $this->runWithMalformedActivityResult();
+
+        $this->assertHeldTwice($stub, $run, $this->readyTask($run), $event, 'invalid_avro_payload');
+        $this->assertOfflineFailure($run, $event, 'invalid_avro_payload');
+    }
+
+    public function testOlderClaimCannotPutAReplacementClaimOnHold(): void
+    {
+        [, $run] = $this->runWithMalformedActivityResult();
+        $task = $this->readyTask($run);
+        $prefix = $this->history($run);
+        $replacement = null;
+        Event::listen(TransactionRolledBack::class, static function (TransactionRolledBack $rollback) use (
+            $task,
+            &$replacement,
+        ): void {
+            if ($replacement !== null || $rollback->connection !== $task->getConnection()
+                || $rollback->connection->transactionLevel() !== 0) {
+                return;
+            }
+
+            // Interleave a new lease between rollback and the old claim's
+            // attempt to persist its hold. Embedded claims reuse the owner ID.
+            $leased = $task->fresh();
+            self::assertSame(TaskStatus::Leased, $leased->status);
+            $leased->forceFill([
+                'attempt_count' => (int) $leased->attempt_count + 1,
+                'lease_expires_at' => now()
+                    ->addMinute(),
+            ])->save();
+            $replacement = $leased->fresh()
+                ->getRawOriginal();
+        });
+
+        $this->runTask($task);
+        self::assertNotNull($replacement);
+        self::assertSame($replacement, $task->fresh()->getRawOriginal());
+        self::assertSame($prefix, $this->history($run));
+        self::assertFalse($run->fresh()->status->isTerminal());
+    }
+
+    /**
+     * @return array{WorkflowStub, WorkflowRun, WorkflowHistoryEvent}
+     */
+    private function runWithMalformedActivityResult(): array
+    {
         [$stub, $run] = $this->startRun(ExternalPayloadRecoveryWorkflow::class, 'ActivityCompleted');
         $activity = $this->readyTask($run, TaskType::Activity);
         $this->app->call([new RunActivityTask($activity->id), 'handle']);
@@ -156,8 +207,7 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
             ]),
         ])->save();
 
-        $this->assertHeldTwice($stub, $run, $this->readyTask($run), $event, 'invalid_avro_payload');
-        $this->assertOfflineFailure($run, $event, 'invalid_avro_payload');
+        return [$stub, $run, $event];
     }
 
     private function assertHeldTwice(
@@ -236,7 +286,8 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         return $run->historyEvents()
             ->orderBy('sequence')
             ->get()
-            ->toArray();
+            ->map(static fn (WorkflowHistoryEvent $event): array => $event->getRawOriginal())
+            ->all();
     }
 
     private function readyTask(WorkflowRun $run, TaskType $type = TaskType::Workflow): WorkflowTask
