@@ -3,7 +3,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-fixture="$root/tests/Fixtures/V2/ReleaseReplay"
+fixture="$root/scripts/ci/embedded-release-replay"
 previous_app=$(realpath "${WORKFLOW_BASELINE_APP:?Set WORKFLOW_BASELINE_APP to an installed Laravel fixture}")
 candidate_app=$(realpath "${WORKFLOW_CANDIDATE_APP:?Set WORKFLOW_CANDIDATE_APP to an installed Laravel fixture}")
 previous_version=${WORKFLOW_BASELINE_VERSION:?Set the immediate previous Workflow version}

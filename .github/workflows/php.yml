@@ -99,8 +99,7 @@ jobs:
           if [[ "$baseline" == "$candidate" ]] && { [[ "$EVENT_NAME" == push ]] ||
             git diff --quiet "$BASE_SHA"...HEAD -- .github/workflows/php.yml scripts/ci/release-replay-php.sh \
             scripts/ci/embedded-release-replay-smoke.sh scripts/ci/install-embedded-release-replay.sh \
-            scripts/ci/verify-release-archive.py \
-            tests/Fixtures/V2/ReleaseReplay; }; then
+            scripts/ci/verify-release-archive.py scripts/ci/embedded-release-replay; }; then
             printf 'required=false\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -169,7 +168,7 @@ jobs:
         php -l scripts/ci/laravel-embedded-upgrade-matrix.php
         php -l scripts/ci/verify-history-export-source-identity.php
         php -l scripts/ci/classify-comment-only-change.php
-        for file in scripts/ci/state-machine-upgrade/*.php tests/Fixtures/V2/ReleaseReplay/*.php; do php -l "$file"; done
+        for file in scripts/ci/state-machine-upgrade/*.php scripts/ci/embedded-release-replay/*.php; do php -l "$file"; done
         php scripts/ci/check-v2-coverage.php --self-test
         python - <<'PY'
         import ast

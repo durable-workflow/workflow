@@ -1,1 +1,2 @@
 /tests export-ignore
+/scripts/ci/embedded-release-replay export-ignore
