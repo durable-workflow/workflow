@@ -14,6 +14,7 @@ use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Support\HistoryExport;
+use Workflow\V2\Support\WorkflowTaskTurns;
 
 final class V2HistoryExportCommandTest extends TestCase
 {
@@ -84,6 +85,29 @@ final class V2HistoryExportCommandTest extends TestCase
             '--run' => true,
             '--run-id' => $run->id,
         ])->assertFailed();
+    }
+
+    public function testItRefusesToWriteALegacyBundleForATrackedRun(): void
+    {
+        [, $run] = $this->createCompletedRun('history-export-command-tracked');
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $path = sys_get_temp_dir() . '/workflow-v2-history-export-' . Str::ulid() . '.json';
+        $this->beforeApplicationDestroyed(static function () use ($path): void {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        });
+
+        $this->artisan('workflow:v2:history-export', [
+            'target' => $run->id,
+            '--run' => true,
+            '--output' => $path,
+        ])->expectsOutput('Exporting a tracked workflow requires a history format that includes task turns.')
+            ->assertFailed();
+
+        $this->assertFileDoesNotExist($path);
     }
 
     /**

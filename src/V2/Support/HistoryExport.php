@@ -50,6 +50,12 @@ final class HistoryExport
         ?CarbonInterface $exportedAt = null,
         HistoryExportRedactor|callable|null $redactor = null,
     ): array {
+        if (WorkflowTaskTurns::tracking($run)) {
+            throw new LogicException(
+                'Exporting a tracked workflow requires a history format that includes task turns.'
+            );
+        }
+
         $exportedAt ??= now();
         $sourceNode = RoleTopologySnapshot::currentNode();
 
