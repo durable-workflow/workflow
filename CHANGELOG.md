@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.48.4
+
 - Keep workflow payload decode warnings and exceptions free of application
   payload bytes. Diagnostics retain workflow and event identity, codec
   metadata, and a fixed failure code. `WorkflowPayloadDecodeException` no
@@ -9,6 +11,15 @@
   no longer includes codec or decoder text. Callers that inspected either
   should read `context['exception_type']` and `context['codec_error']`
   instead. (#1405)
+- Keep an embedded V2 run open when a recorded payload cannot be decoded. The
+  workflow task enters a replay hold with the history sequence and codec error.
+  Repair lets the same run resume from its committed history. (#1400, #1402)
+- Run `php artisan migrate` when upgrading. The migration creates
+  `workflow_task_turn_inputs`. Embedded task-turn tracking remains opt-in.
+  Tracked runs record the turn that first applies a signal, update, or timer
+  outcome. Migration rollback refuses to discard those records. (#1395, #1396)
+- An explicit Core repair can advance a delayed workflow-task retry. Repeating
+  the repair request returns its original receipt. (#1393)
 
 ## 2.48.3
 
