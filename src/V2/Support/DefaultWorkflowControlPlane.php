@@ -27,6 +27,7 @@ use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Exceptions\InvalidCommandRequestIdException;
 use Workflow\V2\Exceptions\InvalidQueryArgumentsException;
 use Workflow\V2\Exceptions\WorkflowExecutionUnavailableException;
+use Workflow\V2\Exceptions\WorkflowTaskRepairBusyException;
 use Workflow\V2\Models\WorkflowCommand;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowInstance;
@@ -1035,16 +1036,45 @@ final class DefaultWorkflowControlPlane implements RuntimeSignalControlPlane, Wo
             return $this->notFoundControlPlaneResult($instanceId, 'workflow_command_id');
         }
 
-        $result = $stub
-            ->withCommandContext($this->commandContext($options))
-            ->attemptRepair();
+        $stub = $stub->withCommandContext($this->commandContext($options));
+        $retryTaskId = $options['retry_task_id'] ?? null;
+        $requestId = $options['request_id'] ?? null;
+        if ($retryTaskId !== null && (! is_string($retryTaskId) || ! is_string($requestId))) {
+            throw new \InvalidArgumentException('A targeted repair needs a retry task ID and a request ID.');
+        }
+
+        try {
+            $result = is_string($retryTaskId) && is_string($requestId)
+                ? $stub->attemptFaultBackoffRepair($retryTaskId, $requestId)
+                : $stub->attemptRepair();
+        } catch (WorkflowTaskRepairBusyException) {
+            // A concurrent claim can change the decision. Leave this key free
+            // to retry once the run or task lock is released.
+            return [
+                'accepted' => false,
+                'workflow_instance_id' => $instanceId,
+                'workflow_command_id' => null,
+                'request_id' => $requestId,
+                'retained' => false,
+                'reason' => 'retry_task_busy',
+                'status' => 409,
+            ];
+        }
+
+        $receipt = $retryTaskId === null ? [] : [
+            'request_id' => $requestId,
+            'retained' => $result->retained(),
+            'intent_verified' => $result->intentVerified(),
+            ...($result->conflict() ?? []),
+        ];
 
         return array_merge(
             CommandResponse::payload($result),
+            $receipt,
             [
                 'accepted' => $result->accepted(),
                 'workflow_instance_id' => $instanceId,
-                'workflow_command_id' => $result->commandId(),
+                'workflow_command_id' => $result->requestIdConflict() ? null : $result->commandId(),
                 'command_reason' => $result->reason(),
                 'reason' => $result->rejected() ? $result->rejectionReason() : null,
                 'status' => $result->accepted() ? 200 : 409,

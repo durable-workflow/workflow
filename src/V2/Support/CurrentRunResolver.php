@@ -33,6 +33,14 @@ final class CurrentRunResolver
     }
 
     /**
+     * @internal A worker can already hold a run while waiting for its instance.
+     */
+    public static function forInstanceWithoutWaiting(WorkflowInstance $instance): ?WorkflowRun
+    {
+        return self::resolveInstance($instance, [], 'for update nowait')['run'];
+    }
+
+    /**
      * @param list<string> $relations
      * @return array{run: ?WorkflowRun, source: ?string}
      */
@@ -41,53 +49,7 @@ final class CurrentRunResolver
         array $relations = [],
         bool $lockForUpdate = false,
     ): array {
-        if ($lockForUpdate && self::instanceHasNoRuns($instance)) {
-            self::attachResolvedRun($instance, null);
-
-            return [
-                'run' => null,
-                'source' => null,
-            ];
-        }
-
-        if (! $instance->relationLoaded('runs') && (int) $instance->run_count === 1) {
-            // Confirm the one-run hint against the owned rows. Older data can
-            // have a stale count, so multiple runs still need lineage resolution.
-            $candidates = self::queryForInstance($instance, lockForUpdate: $lockForUpdate)->limit(2)->get();
-            if ($candidates->count() === 1) {
-                /** @var WorkflowRun $run */
-                $run = $candidates->first();
-                $run->loadMissing($relations);
-                self::attachResolvedRun($instance, $run);
-
-                return [
-                    'run' => $run,
-                    'source' => self::SOURCE_RUN_ORDER_FALLBACK,
-                ];
-            }
-        }
-
-        $lineage = self::lineageForInstance($instance, $lockForUpdate);
-        $run = $lineage === null
-            ? null
-            : self::findRunById($instance, $lineage['run']->id, $relations, $lockForUpdate);
-        $source = $run instanceof WorkflowRun ? ($lineage['source'] ?? null) : null;
-
-        if (! $run instanceof WorkflowRun) {
-            $run = $lockForUpdate
-                ? self::queryForInstance($instance, $relations, true)->first()
-                : self::loadedOrQueriedRun($instance, $relations);
-            $source = $run instanceof WorkflowRun
-                ? self::SOURCE_RUN_ORDER_FALLBACK
-                : null;
-        }
-
-        self::attachResolvedRun($instance, $run);
-
-        return [
-            'run' => $run,
-            'source' => $source,
-        ];
+        return self::resolveInstance($instance, $relations, $lockForUpdate ? true : null);
     }
 
     /**
@@ -203,6 +165,64 @@ final class CurrentRunResolver
     }
 
     /**
+     * @param list<string> $relations
+     * @return array{run: ?WorkflowRun, source: ?string}
+     */
+    private static function resolveInstance(
+        WorkflowInstance $instance,
+        array $relations,
+        string|true|null $lock,
+    ): array {
+        if ($lock !== null && self::instanceHasNoRuns($instance)) {
+            self::attachResolvedRun($instance, null);
+
+            return [
+                'run' => null,
+                'source' => null,
+            ];
+        }
+
+        if (! $instance->relationLoaded('runs') && (int) $instance->run_count === 1) {
+            // Confirm the one-run hint against the owned rows. Older data can
+            // have a stale count, so multiple runs still need lineage resolution.
+            $candidates = self::queryForInstance($instance, lock: $lock)->limit(2)->get();
+            if ($candidates->count() === 1) {
+                /** @var WorkflowRun $run */
+                $run = $candidates->first();
+                $run->loadMissing($relations);
+                self::attachResolvedRun($instance, $run);
+
+                return [
+                    'run' => $run,
+                    'source' => self::SOURCE_RUN_ORDER_FALLBACK,
+                ];
+            }
+        }
+
+        $lineage = self::lineageForInstance($instance, $lock);
+        $run = $lineage === null
+            ? null
+            : self::findRunById($instance, $lineage['run']->id, $relations, $lock);
+        $source = $run instanceof WorkflowRun ? ($lineage['source'] ?? null) : null;
+
+        if (! $run instanceof WorkflowRun) {
+            $run = $lock !== null
+                ? self::queryForInstance($instance, $relations, $lock)->first()
+                : self::loadedOrQueriedRun($instance, $relations);
+            $source = $run instanceof WorkflowRun
+                ? self::SOURCE_RUN_ORDER_FALLBACK
+                : null;
+        }
+
+        self::attachResolvedRun($instance, $run);
+
+        return [
+            'run' => $run,
+            'source' => $source,
+        ];
+    }
+
+    /**
      * The pointer repair never moves away from a live run: that run would stay
      * open outside every current-run check (#1355). Callers hold the instance
      * and resolved its runs for update, so the pointed run cannot close meanwhile.
@@ -232,9 +252,9 @@ final class CurrentRunResolver
         WorkflowInstance $instance,
         string $runId,
         array $relations = [],
-        bool $lockForUpdate = false,
+        string|true|null $lock = null,
     ): ?WorkflowRun {
-        if (! $lockForUpdate && $instance->relationLoaded('runs')) {
+        if ($lock === null && $instance->relationLoaded('runs')) {
             /** @var WorkflowRun|null $loaded */
             $loaded = $instance->runs->first(static fn (WorkflowRun $candidate): bool =>
                 $candidate->id === $runId && self::ownsRun($instance, $candidate));
@@ -251,8 +271,8 @@ final class CurrentRunResolver
             $query->with($relations);
         }
 
-        if ($lockForUpdate) {
-            $query->lockForUpdate();
+        if ($lock !== null) {
+            $query->lock($lock);
         }
 
         /** @var WorkflowRun|null $run */
@@ -305,9 +325,9 @@ final class CurrentRunResolver
     /**
      * @return array{run: WorkflowRun, source: ?string}|null
      */
-    private static function lineageForInstance(WorkflowInstance $instance, bool $lockForUpdate = false): ?array
+    private static function lineageForInstance(WorkflowInstance $instance, string|true|null $lock): ?array
     {
-        $runs = self::instanceRunsForLineage($instance, $lockForUpdate);
+        $runs = self::instanceRunsForLineage($instance, $lock);
 
         if ($runs->count() < 2) {
             return null;
@@ -400,9 +420,9 @@ final class CurrentRunResolver
      */
     private static function instanceRunsForLineage(
         WorkflowInstance $instance,
-        bool $lockForUpdate = false,
+        string|true|null $lock,
     ): EloquentCollection {
-        if (! $lockForUpdate && $instance->relationLoaded('runs')) {
+        if ($lock === null && $instance->relationLoaded('runs')) {
             /** @var EloquentCollection<int, WorkflowRun> $runs */
             $runs = $instance->runs
                 ->filter(static fn (mixed $candidate): bool =>
@@ -415,7 +435,7 @@ final class CurrentRunResolver
         /** @var EloquentCollection<int, WorkflowRun> $runs */
         $runs = self::ownedRunsQuery($instance)
             ->select(['id', 'workflow_instance_id', 'namespace', 'run_number', 'status', 'started_at', 'created_at'])
-            ->when($lockForUpdate, static fn ($query) => $query->lockForUpdate())
+            ->when($lock !== null, static fn ($query) => $query->lock($lock))
             ->get();
 
         return $runs;
@@ -500,7 +520,7 @@ final class CurrentRunResolver
     private static function queryForInstance(
         WorkflowInstance $instance,
         array $relations = [],
-        bool $lockForUpdate = false,
+        string|true|null $lock = null,
     ) {
         $query = self::ownedRunsQuery($instance)
             ->orderByDesc('run_number')
@@ -512,8 +532,8 @@ final class CurrentRunResolver
             $query->with($relations);
         }
 
-        if ($lockForUpdate) {
-            $query->lockForUpdate();
+        if ($lock !== null) {
+            $query->lock($lock);
         }
 
         return $query;
