@@ -318,6 +318,14 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 return self::claimRejected($taskId, 'run_closed', "The workflow run is {$run->status->value}.");
             }
 
+            if (WorkflowTaskTurns::tracking($run)) {
+                return self::claimRejected(
+                    $taskId,
+                    'workflow_task_turn_tracking_requires_embedded_queue',
+                    'Tracked workflow task turns currently require embedded queue workers.',
+                );
+            }
+
             if (! $supportsConditionWaitResolutionClock && ConditionWaitResolutionClock::requiredForRun($run)) {
                 return self::claimRejected(
                     $taskId,
@@ -1568,6 +1576,17 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                         'run_status' => null,
                         'created_task_ids' => [],
                         'reason' => 'run_not_found',
+                    ];
+                }
+
+                if (WorkflowTaskTurns::tracking($run)) {
+                    return [
+                        'completed' => false,
+                        'task_id' => $taskId,
+                        'workflow_run_id' => $run->id,
+                        'run_status' => $run->status->value,
+                        'created_task_ids' => [],
+                        'reason' => 'workflow_task_turn_tracking_requires_embedded_queue',
                     ];
                 }
 
@@ -7930,18 +7949,24 @@ final class DefaultWorkflowTaskBridge implements CooperativeWorkflowTaskBridge, 
                 return false;
             }
 
-            // Already leased by a prior claim() call — allow execute() to proceed.
-            if ($task->status === TaskStatus::Leased) {
-                return true;
-            }
-
-            if ($task->status !== TaskStatus::Ready) {
+            if (! in_array($task->status, [TaskStatus::Ready, TaskStatus::Leased], true)) {
                 return false;
             }
 
+            // Already leased by a prior claim() call — allow execute() to proceed.
+            if ($task->status === TaskStatus::Leased) {
+                /** @var WorkflowRun|null $run */
+                $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)->find($task->workflow_run_id);
+
+                return $run === null || ! WorkflowTaskTurns::tracking($run);
+            }
+
             /** @var WorkflowRun $run */
-            $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
-                ->findOrFail($task->workflow_run_id);
+            $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)->findOrFail($task->workflow_run_id);
+
+            if (WorkflowTaskTurns::tracking($run)) {
+                return false;
+            }
 
             if (ConditionWaitResolutionClock::requiredForRun($run)) {
                 return false;

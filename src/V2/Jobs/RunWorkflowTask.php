@@ -47,6 +47,7 @@ use Workflow\V2\Support\WorkflowSignalReadScope;
 use Workflow\V2\Support\WorkflowTaskJobTimeout;
 use Workflow\V2\Support\WorkflowTaskLease;
 use Workflow\V2\Support\WorkflowTaskLeaseLoss;
+use Workflow\V2\Support\WorkflowTaskTurns;
 
 final class RunWorkflowTask implements ShouldQueue
 {
@@ -403,6 +404,15 @@ final class RunWorkflowTask implements ShouldQueue
                 $this->projectRun($run->fresh(['instance', 'tasks', 'activityExecutions', 'failures']));
 
                 return [null, null, 0];
+            }
+
+            if (WorkflowTaskTurns::tracking($run)) {
+                $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
+                    ->lockForUpdate()
+                    ->findOrFail($task->workflow_run_id);
+                if (! $run->status->isTerminal() && WorkflowTaskTurns::claim($run, $task) === null) {
+                    return [null, null, 0];
+                }
             }
 
             // The logical task ID is reused as owner; the attempt fences this claim.
