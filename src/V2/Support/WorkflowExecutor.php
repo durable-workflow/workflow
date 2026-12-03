@@ -14,7 +14,6 @@ use RuntimeException;
 use Throwable;
 use WeakMap;
 use Workflow\Serializers\AvroValueJsonProjection;
-use Workflow\Serializers\CodecDecodeException;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
@@ -49,7 +48,6 @@ use Workflow\V2\Exceptions\UnsupportedWorkflowYieldException;
 use Workflow\V2\Exceptions\VersionRangeMismatchException;
 use Workflow\V2\Exceptions\WorkflowCancellationRequestedException;
 use Workflow\V2\Exceptions\WorkflowEntryArgumentsMismatchException;
-use Workflow\V2\Exceptions\WorkflowPayloadDecodeException;
 use Workflow\V2\Exceptions\WorkflowTimeoutException;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowCommand;
@@ -4496,10 +4494,7 @@ final class WorkflowExecutor
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
     {
-        return RecordedPayload::read(RecordedPayload::signalSource($event, $run), function () use (
-            $event,
-            $run
-        ): mixed {
+        return RecordedPayload::readSignal($event, function () use ($event, $run): mixed {
             $version = RunPayloadProtection::version($run);
             if ($version !== null) {
                 return RunPayloadProtection::signalValue(
@@ -4518,17 +4513,6 @@ final class WorkflowExecutor
 
             if (! is_string($serialized)) {
                 return null;
-            }
-
-            if ((int) $event->sequence < 1) {
-                try {
-                    return $this->unserializePayloadWithRun($serialized, $run);
-                } catch (CodecDecodeException | InvalidArgumentException $error) {
-                    throw new WorkflowPayloadDecodeException([
-                        'codec' => $run?->payload_codec ?? 'avro',
-                        'signal_name' => $this->stringValue($event->payload['signal_name'] ?? null),
-                    ], $error);
-                }
             }
 
             return $this->unserializePayloadWithRun($serialized, $run);

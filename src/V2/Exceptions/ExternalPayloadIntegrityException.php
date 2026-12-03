@@ -17,6 +17,7 @@ final class ExternalPayloadIntegrityException extends RuntimeException
         int $code = 0,
         ?\Throwable $previous = null,
         public readonly ?string $codecError = null,
+        public readonly ?string $referenceSha256 = null,
     ) {
         parent::__construct($message, $code, $previous);
     }

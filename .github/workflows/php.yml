@@ -331,6 +331,7 @@ jobs:
         WORKFLOW_PAYLOAD_DECODE_CORPUS_CHECKOUT: ${{ github.workspace }}/.payload-decode-corpus
       run: |
         php vendor/bin/phpunit tests/Unit/V2/PayloadDecodeRecoveryCorpusTest.php
+        QUEUE_CONNECTION=database php vendor/bin/phpunit tests/Feature/V2/V2RecordedPayloadRecoveryTest.php
         arguments=()
         if [[ "$CORPUS_BASE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$CORPUS_BASE_REF" =~ ^0+$ ]]; then
           arguments+=(--base-ref "$CORPUS_BASE_REF")

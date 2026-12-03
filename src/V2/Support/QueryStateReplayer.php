@@ -1682,10 +1682,7 @@ final class QueryStateReplayer
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run): mixed
     {
-        return RecordedPayload::read(RecordedPayload::signalSource($event, $run), function () use (
-            $event,
-            $run
-        ): mixed {
+        return RecordedPayload::readSignal($event, function () use ($event, $run): mixed {
             $payload = is_array($event->payload) ? $event->payload : [];
             $version = RunPayloadProtection::version($run);
             if ($version !== null) {
