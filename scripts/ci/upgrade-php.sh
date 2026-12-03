@@ -173,6 +173,9 @@ case "${0##*/}" in
                     --env "WORKFLOW_CANDIDATE_MANIFEST=$state/work/replay-candidate-composer.json"
                     --env "WORKFLOW_REPLAY_EVIDENCE_DIR=$state/work/release-replay-evidence"
                 )
+                if [[ -d "$state/work/replay-predecessor" ]]; then
+                    candidate_environment+=(--env "WORKFLOW_REPLAY_RETAINED_DIR=$state/work/replay-predecessor")
+                fi
                 ;;
             *)
                 [[ "${RELEASE_TAG:?}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]

@@ -728,6 +728,8 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         self.assertIn('git rev-parse --verify "refs/tags/$baseline^{commit}"', replay)
         self.assertIn('git archive --format=zip --prefix=workflow/ HEAD', replay)
         self.assertIn("scripts/ci/verify-release-archive.py", replay)
+        self.assertIn("repository: durable-workflow/.github", replay)
+        self.assertIn('test -f "$retained/manifest.json"', replay)
         self.assertIn("bash scripts/ci/upgrade-php.sh release-replay", replay)
         self.assertIn("embedded-release-replay", workflow_job_needs(self.build, "build"))
         build = self.job_source("build")

@@ -11,6 +11,10 @@ candidate_version=${WORKFLOW_CANDIDATE_VERSION:?Set the candidate Workflow versi
 previous_reference=${WORKFLOW_BASELINE_REFERENCE:?Set the installed previous package reference}
 candidate_reference=${WORKFLOW_CANDIDATE_REFERENCE:?Set the installed candidate package reference}
 evidence=${WORKFLOW_REPLAY_EVIDENCE_DIR:?Set a new evidence directory}
+retained=${WORKFLOW_REPLAY_RETAINED_DIR:-}
+if [[ -n "$retained" ]]; then
+  retained=$(realpath "$retained")
+fi
 
 mkdir -p "$(dirname -- "$evidence")"
 mkdir -- "$evidence"
@@ -27,7 +31,7 @@ export DB_CONNECTION=sqlite DB_URL=
 prepare() {
   local source=$1 target=$2 version=$3 reference=$4 role=$5 archive_sha256=${6:-}
   mkdir -p "$target/app/ReleaseReplay"
-  tar -C "$source" --exclude=.env --exclude=.git --exclude='storage/logs/*.log' -cf - . |
+  tar -C "$source" --exclude=.env --exclude=.git --exclude=bootstrap/cache/config.php --exclude='storage/logs/*.log' -cf - . |
     tar -C "$target" -xf -
   cp "$fixture"/ReleaseReplayWorkflow.php "$fixture"/ReplayActivity.php \
     "$fixture"/ReplaySecondActivity.php "$fixture"/ReplayFailedChildWorkflow.php "$target/app/ReleaseReplay/"
@@ -120,6 +124,7 @@ qualify() {
   worker "$output/writer-finish.pid"
   php "$fixture/inspect.php" finish "$family" > "$output/writer-live.json"
   php artisan workflow:v2:history-export "release-replay-$family" --no-interaction --output="$output/history.json" > /dev/null
+  php "$fixture/project.php" "$output/history.json" "$output/checkpoint.json" > "$output/writer-portable.json"
   verify_offline "$family" "$output/history.json" "$output/writer-offline"
 
   cd "$reader"
@@ -134,6 +139,9 @@ qualify() {
   worker "$output/replacement.pid"
   php "$fixture/inspect.php" finish "$family" > "$output/reader-live.json"
   cmp "$output/writer-live.json" "$output/reader-live.json"
+  php artisan workflow:v2:history-export "release-replay-$family" --no-interaction --output="$output/reader-history.json" > /dev/null
+  php "$fixture/project.php" "$output/reader-history.json" "$output/reader-checkpoint.json" > "$output/reader-portable.json"
+  cmp "$output/writer-portable.json" "$output/reader-portable.json"
   test "$(cat "$output/writer-start.pid")" != "$(cat "$output/replacement.pid")"
   if [[ "$family" == single-activity ]]; then
     verify_reordered_completion "$reordered" "$output"
@@ -144,10 +152,28 @@ qualify() {
 prepare "$previous_app" "$scratch/previous" "$previous_version" "$previous_reference" previous "${WORKFLOW_BASELINE_ARCHIVE_SHA256:-}"
 prepare "$candidate_app" "$scratch/candidate" "$candidate_version" "$candidate_reference" candidate "${WORKFLOW_CANDIDATE_ARCHIVE_SHA256:-}"
 
-for family in single-activity signal-wait condition-timeout update-wait version-marker saga-compensation; do
+families=(single-activity signal-wait condition-timeout update-wait version-marker saga-compensation)
+for family in "${families[@]}"; do
   qualify previous-to-candidate "$scratch/previous" "$scratch/candidate" "$family"
   qualify candidate-to-previous "$scratch/candidate" "$scratch/previous" "$family"
 done
+if [[ -n "$retained" || -n "${WORKFLOW_BASELINE_ARCHIVE_SHA256:-}" || -n "${WORKFLOW_CANDIDATE_ARCHIVE_SHA256:-}" ]]; then
+  php "$fixture/retain.php" "$evidence" "$retained"
+fi
+if [[ -n "$retained" ]]; then
+  cd "$scratch/candidate"
+  mkdir -- "$evidence/retained-predecessor"
+  for family in "${families[@]}"; do
+    verify_offline "$family" "$retained/$family.json" "$evidence/retained-predecessor/$family"
+  done
+  status=0
+  php artisan workflow:v2:replay-verify "$retained/controls/reorder-after-restart.json" --strict-warnings --json \
+    > "$evidence/retained-predecessor/reordered-offline-report.json" || status=$?
+  test "$status" -eq 1
+  php "$fixture/inspect.php" offline-mismatch single-activity "$evidence/retained-predecessor/reordered-offline-report.json" \
+    "$evidence/previous-to-candidate/single-activity/reordered-binding.json" > "$evidence/retained-predecessor/reordered-offline.json"
+  cmp "$evidence/retained-predecessor/reordered-offline.json" "$evidence/previous-to-candidate/single-activity/reordered-offline.json"
+fi
 (
   cd "$evidence"
   find . -type f -name '*.json' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS

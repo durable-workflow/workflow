@@ -17,7 +17,7 @@ installed_archive_sha256() {
   local cache
   cache=$(composer config cache-files-dir --absolute)
   local archives=("$cache"/durable-workflow/workflow/*.zip)
-  test "${#archives[@]}" -eq 1 && test -f "${archives[0]}"
+  test "${#archives[@]}" -eq 1 && test -f "${archives[0]}" || return 1
   sha256sum "${archives[0]}" | cut -d ' ' -f 1
 }
 

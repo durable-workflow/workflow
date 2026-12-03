@@ -170,7 +170,9 @@ if ($mode === 'replace-completion-result') {
 
     // Deliver B's result at A's unchanged recorded completion position.
     $first->forceFill([
-        'payload' => array_replace($original, ['result' => $other['result']]),
+        'payload' => array_replace($original, [
+            'result' => $other['result'],
+        ]),
     ])->save();
     emitJson([
         'original_completion_history_sequence' => $first->sequence,
@@ -219,9 +221,10 @@ if ($mode === 'wait') {
         "Missing durable restart barrier for {$family}.",
     );
     requireEvidence(! $stub->completed(), "Workflow {$family} completed before worker replacement.");
+    $checkpointEvent = $history->last();
     emitJson([
         'run_id' => $run->id,
-        'checkpoint_history_sequence' => $history->last()->sequence,
+        'checkpoint_history_sequence' => $checkpointEvent->sequence,
         'prefix_sha256' => hash('sha256', json_encode($history->map(
             static fn (WorkflowHistoryEvent $event): array => $event->getRawOriginal()
         )->all(), JSON_THROW_ON_ERROR)),

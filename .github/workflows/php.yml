@@ -384,6 +384,7 @@ jobs:
         candidate=$(jq -er '.extra["durable-workflow"]["product-train"]' composer.json)
         stable='^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
         [[ "$candidate" =~ $stable ]]
+        require_retained=true
         if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
           baseline=$(git show "$BASE_SHA:composer.json" | jq -er '.extra["durable-workflow"]["product-train"]')
           if [[ "$baseline" == "$candidate" ]] && { [[ "$EVENT_NAME" == push ]] ||
@@ -393,6 +394,9 @@ jobs:
             tests/Fixtures/V2/ReleaseReplay; }; then
             printf 'required=false\n' >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [[ "$baseline" == "$candidate" ]]; then
+            require_retained=false
           fi
         fi
         if [[ -z "${baseline:-}" || "$baseline" == "$candidate" ]]; then
@@ -409,11 +413,22 @@ jobs:
         php -r 'exit(version_compare($argv[2], $argv[1], ">") ? 0 : 1);' "$baseline" "$candidate"
         {
           printf 'required=true\n'
+          printf 'require_retained=%s\n' "$require_retained"
           printf 'baseline=%s\n' "$baseline"
           printf 'baseline_reference=%s\n' "$(git rev-parse --verify "refs/tags/$baseline^{commit}")"
           printf 'candidate=%s\n' "$candidate"
           printf 'candidate_reference=%s\n' "$(git rev-parse HEAD)"
         } >> "$GITHUB_OUTPUT"
+
+    - name: Read the retained predecessor
+      if: steps.replay.outputs.require_retained == 'true'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        repository: durable-workflow/.github
+        ref: main
+        path: .embedded-release-corpus
+        sparse-checkout: conformance/cross-release-replay/sets/embedded-php/workflow/${{ steps.replay.outputs.baseline }}/sqlite
+        persist-credentials: false
 
     - name: Select Ubuntu's Python 3.12
       if: steps.replay.outputs.required == 'true'
@@ -441,10 +456,16 @@ jobs:
         WORKFLOW_BASELINE_REFERENCE: ${{ steps.replay.outputs.baseline_reference }}
         WORKFLOW_CANDIDATE_VERSION: ${{ steps.replay.outputs.candidate }}
         WORKFLOW_CANDIDATE_REFERENCE: ${{ steps.replay.outputs.candidate_reference }}
+        WORKFLOW_REQUIRE_RETAINED: ${{ steps.replay.outputs.require_retained }}
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = "$WORKFLOW_CANDIDATE_REFERENCE"
         output="$WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE/work"
+        if [[ "$WORKFLOW_REQUIRE_RETAINED" == true ]]; then
+          retained=".embedded-release-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/$WORKFLOW_BASELINE_VERSION/sqlite"
+          test -f "$retained/manifest.json"
+          cp -a -- "$retained" "$output/replay-predecessor"
+        fi
         git archive --format=zip --prefix=workflow/ HEAD > "$output/replay-git.zip"
         curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 90 \
           "https://codeload.github.com/durable-workflow/workflow/legacy.zip/$WORKFLOW_CANDIDATE_REFERENCE" \
