@@ -4641,6 +4641,8 @@ final class WorkflowExecutor
             'status' => RunStatus::Waiting,
         ])->save();
 
+        WorkflowTaskTurns::advance($run, $task);
+
         $task->forceFill([
             'status' => TaskStatus::Completed,
             'lease_expires_at' => null,
@@ -4919,6 +4921,9 @@ final class WorkflowExecutor
             'connection' => $run->connection,
             'queue' => $run->queue,
             ...TaskSchedulingFields::nonDefault(TaskSchedulingFields::forRun($run)),
+            ...(WorkflowTaskTurns::tracking($run) ? [
+                WorkflowTaskTurns::TRACKING_COLUMN => true,
+            ] : []),
             'started_at' => $now,
             'last_progress_at' => $now,
             'last_history_sequence' => 0,
@@ -5146,6 +5151,8 @@ final class WorkflowExecutor
             $now,
             $buildTransition
         );
+
+        WorkflowTaskTurns::advance($run, $task);
 
         /** @var WorkflowTask $continuedTask */
         $continuedTask = WorkflowTask::query()->create([
@@ -5408,6 +5415,8 @@ final class WorkflowExecutor
             'status' => TaskStatus::Completed,
             'lease_expires_at' => null,
         ])->save();
+
+        WorkflowTaskTurns::advance($run, $task);
 
         LifecycleEventDispatcher::workflowCompleted($run);
 
@@ -8012,6 +8021,8 @@ final class WorkflowExecutor
             'queue' => $run->queue,
             'compatibility' => $run->compatibility,
         ]);
+
+        WorkflowTaskTurns::replace($run, $task, $nextTask);
 
         $sample = WorkflowExecutionProfile::begin('scheduling_continuation_projection');
         try {
