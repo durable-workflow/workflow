@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Workflow\Serializers\Avro;
 
-require getcwd() . '/vendor/autoload.php';
+require_once getcwd() . '/vendor/autoload.php';
 
 function readProjectionJson(string $file): array
 {
