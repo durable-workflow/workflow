@@ -73,6 +73,7 @@ emitLifecycleEvidence([
             'exception_type' => $event->payload['exception_type'] ?? null,
             'exception_class' => $event->payload['exception_class'] ?? null,
             'non_retryable' => $event->payload['non_retryable'] ?? null,
+            'retry_reason' => $event->payload['retry_reason'] ?? null,
         ],
     )->all(),
 ]);
