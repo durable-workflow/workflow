@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workflow task turn, candidate format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["turn_sequence", "history_start_sequence", "history_end_sequence"],
+  "properties": {
+    "turn_sequence": {"type": "integer", "minimum": 1},
+    "history_start_sequence": {"type": "integer", "minimum": 0},
+    "history_end_sequence": {"type": ["integer", "null"], "minimum": 0}
+  }
+}

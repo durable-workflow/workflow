@@ -60,7 +60,8 @@ its legacy decision only in the replay worker's state. The worker retains
 that decision when it reaches live work in the same run. A patch site reached
 for the first time on an uncommitted turn uses the policy for the current
 claim. History export and import must preserve the logical turn boundary
-during cold replay.
+during cold replay. The proposed
+[workflow task turn format](workflow-task-turns.md) carries the boundary.
 
 If a worker understands staged patches but lacks support for a recorded patch,
 it reports a claim release and leaves the workflow task pending. The release
