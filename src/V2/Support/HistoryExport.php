@@ -50,6 +50,21 @@ final class HistoryExport
         ?CarbonInterface $exportedAt = null,
         HistoryExportRedactor|callable|null $redactor = null,
     ): array {
+        $trackingRun = $run;
+        if ($run->exists && ! array_key_exists(WorkflowTaskTurns::TRACKING_COLUMN, $run->getAttributes())) {
+            // Read the persisted row without loading relations or naming a column
+            // that might be absent before the turn ledger migration.
+            $trackingRun = $run->newModelQuery()
+                ->useWritePdo()
+                ->whereKey($run->getKey())
+                ->firstOrFail();
+        }
+        if (WorkflowTaskTurns::tracking($trackingRun)) {
+            throw new LogicException(
+                'Exporting a tracked workflow requires a history format that includes task turns.'
+            );
+        }
+
         $exportedAt ??= now();
         $sourceNode = RoleTopologySnapshot::currentNode();
 

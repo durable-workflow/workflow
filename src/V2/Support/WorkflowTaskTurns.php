@@ -97,24 +97,19 @@ final class WorkflowTaskTurns
 
     public static function recordApplication(WorkflowRun $run, ?WorkflowTask $task, WorkflowHistoryEvent $event): void
     {
-        if ($task === null || $event->workflow_run_id !== $run->id || $event->workflow_task_id !== $task->id
-            || $event->getConnection() !== $run->getConnection()) {
+        if ($task === null || $event->workflow_task_id !== $task->id) {
             throw new LogicException('A tracked input application requires its owning workflow task.');
         }
 
-        $turn = self::openTurnForWriter($run, $task)->lockForUpdate()->value('turn_sequence');
-        if ($turn === null) {
-            throw new LogicException('Only the writer of the open workflow task turn can apply a tracked input.');
-        }
+        self::storeApplication($run, $task, $event, allowPreviouslyApplied: false);
+    }
 
-        HistoryTransactionMeter::current()?->chargeRows(1);
-        $row = [
-            'workflow_run_id' => $run->id,
-            'history_sequence' => (int) $event->sequence,
-            'turn_sequence' => (int) $turn,
-        ];
-        $run->getConnection()
-            ->table(self::INPUTS_TABLE)->insert($row);
+    public static function recordOutcomeApplication(
+        WorkflowRun $run,
+        WorkflowTask $task,
+        WorkflowHistoryEvent $outcome,
+    ): void {
+        self::storeApplication($run, $task, $outcome, allowPreviouslyApplied: true);
     }
 
     public static function prune(WorkflowRun $run): void
@@ -125,6 +120,41 @@ final class WorkflowTaskTurns
             $run->getConnection()
                 ->table(self::TABLE)->where('workflow_run_id', $run->id)->delete();
         }
+    }
+
+    private static function storeApplication(
+        WorkflowRun $run,
+        WorkflowTask $task,
+        WorkflowHistoryEvent $event,
+        bool $allowPreviouslyApplied,
+    ): void {
+        $connection = $run->getConnection();
+        if ($event->workflow_run_id !== $run->id || $event->getConnection() !== $connection) {
+            throw new LogicException('A tracked input application requires history for its owning run.');
+        }
+
+        $turn = self::openTurnForWriter($run, $task)->lockForUpdate()->value('turn_sequence');
+        if ($turn === null) {
+            throw new LogicException('Only the writer of the open workflow task turn can apply a tracked input.');
+        }
+
+        $historySequence = (int) $event->sequence;
+        $inputs = $connection->table(self::INPUTS_TABLE);
+        // Cold replay may walk through an outcome whose first application
+        // already belongs to an earlier turn.
+        if ($allowPreviouslyApplied && (clone $inputs)->where('workflow_run_id', $run->id)
+            ->where('history_sequence', $historySequence)
+            ->lockForUpdate()
+            ->first() !== null) {
+            return;
+        }
+
+        HistoryTransactionMeter::current()?->chargeRows(1);
+        $inputs->insert([
+            'workflow_run_id' => $run->id,
+            'history_sequence' => $historySequence,
+            'turn_sequence' => (int) $turn,
+        ]);
     }
 
     private static function openTurnForWriter(WorkflowRun $run, WorkflowTask $task): Builder

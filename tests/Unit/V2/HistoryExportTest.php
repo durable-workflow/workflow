@@ -6,6 +6,7 @@ namespace Tests\Unit\V2;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use LogicException;
 use RuntimeException;
 use Tests\Fixtures\V2\TestCommandTargetWorkflow;
 use Tests\TestCase;
@@ -43,6 +44,7 @@ use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\RunLineageProjector;
 use Workflow\V2\Support\RunSummaryProjector;
+use Workflow\V2\Support\WorkflowTaskTurns;
 use Workflow\V2\WorkflowStub;
 
 final class HistoryExportTest extends TestCase
@@ -59,6 +61,26 @@ final class HistoryExportTest extends TestCase
             HistoryExport::SCHEMA_VERSION,
             'schema_version identifies the exact prerelease bundle structure',
         );
+    }
+
+    public function testLegacyExportResolvesThePersistedTrackingMarkerForAPartialRun(): void
+    {
+        $run = $this->createMinimalCompletedRun('history-export-partial-run');
+        $columns = array_diff(array_keys($run->getAttributes()), [WorkflowTaskTurns::TRACKING_COLUMN]);
+        $partial = WorkflowRun::query()->select($columns)->findOrFail($run->id);
+        $this->assertSame(HistoryExport::SCHEMA_VERSION, HistoryExport::forRun($partial)['schema_version']);
+
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $partial = WorkflowRun::query()->select($columns)->findOrFail($run->id);
+        $this->assertArrayNotHasKey(WorkflowTaskTurns::TRACKING_COLUMN, $partial->getAttributes());
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(
+            'Exporting a tracked workflow requires a history format that includes task turns.'
+        );
+        HistoryExport::forRun($partial);
     }
 
     public function testItDoesNotBackfillCommandContractsDuringExport(): void

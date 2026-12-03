@@ -3429,6 +3429,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             if (in_array($fixture['id'], [
                 'tracked-embedded-child-scheduling-turn',
                 'tracked-embedded-signal-and-update-applications',
+                'tracked-embedded-timer-outcome-before-turn',
             ], true)) {
                 // Dedicated tests run the queued workflow and inspect its persisted turn records.
                 continue;
@@ -3909,6 +3910,71 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             $run->historyEvents()
                 ->where('event_type', HistoryEventType::ChildRunStarted->value)->count(),
         );
+    }
+
+    public function testTimerOutcomesStayBoundToTheirFirstApplyingWorkflowTurn(): void
+    {
+        $path = self::FIXTURE_DIR . '/tracked-embedded-timer-outcome-before-turn.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Tracked timer outcome evidence is absent.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $this->executeColdReplayFixture($fixture);
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        $applications = $run->getConnection()
+            ->table(WorkflowTaskTurns::INPUTS_TABLE)
+            ->where('workflow_run_id', $run->id);
+        $firedEvents = $run->historyEvents()
+            ->where('event_type', HistoryEventType::TimerFired->value);
+        $turns = $run->getConnection()
+            ->table(WorkflowTaskTurns::TABLE)->where('workflow_run_id', $run->id);
+
+        foreach ($fixture['workflow']['arguments'] as $index => $seconds) {
+            $this->travel($seconds + 1)
+                ->seconds();
+            $timer = $run->tasks()
+                ->where('task_type', TaskType::Timer->value)
+                ->where('status', TaskStatus::Ready->value)->sole();
+            $this->app->call([new RunTimerTask($timer->id), 'handle']);
+            $fired = (clone $firedEvents)->reorder('sequence', 'desc')
+                ->firstOrFail();
+            $historySequence = (int) $fired->sequence;
+            self::assertFalse((clone $applications)->where('history_sequence', $historySequence)->exists());
+
+            // A durable event can appear between the produced outcome and the workflow claim.
+            $laterEvent = WorkflowHistoryEvent::record($run->fresh(), HistoryEventType::RepairRequested);
+            $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+            $turnSequence = $fixture['embedded_timer_outcomes']['turn_sequences'][$index];
+            $turn = (clone $turns)->where('turn_sequence', $turnSequence)
+                ->sole();
+            self::assertSame((int) $laterEvent->sequence, (int) $turn->history_start_sequence);
+            self::assertLessThan((int) $turn->history_start_sequence, $historySequence);
+            self::assertSame(
+                $turnSequence,
+                (int) (clone $applications)->where('history_sequence', $historySequence)
+                    ->value('turn_sequence'),
+            );
+        }
+
+        self::assertSame(
+            $fixture['embedded_timer_outcomes']['turn_sequences'],
+            $applications->orderBy('history_sequence')
+                ->pluck('turn_sequence')
+                ->map(static fn ($value): int => (int) $value)
+                ->all(),
+        );
+        self::assertTrue($workflow->refresh()->completed());
+        self::assertTrue($workflow->output()['timers_completed']);
     }
 
     public function testSignalAndUpdateApplicationsFollowTheirWorkflowTurns(): void
