@@ -28,7 +28,9 @@ if [[ -d "$state/work/replay-predecessor" ]]; then
     retained=(--env "WORKFLOW_REPLAY_RETAINED_DIR=$state/work/replay-predecessor")
 fi
 
+# Both installations and their isolated copies may share a memory-backed workspace.
 container replay bridge \
+    --memory 1g --memory-swap 1g \
     --mount "type=bind,src=$root,dst=/source,readonly" \
     --mount "type=bind,src=$state/work,dst=$state/work" \
     --mount "type=bind,src=$bundle,dst=$bundle,readonly" \

@@ -427,6 +427,8 @@ jobs:
     if: needs.preflight.outputs.replay_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      WORKFLOW_CORPUS_REVISION: cd07c1d5e27c42d73ccacd12950aaa7570a2b785
 
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -439,7 +441,7 @@ jobs:
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       with:
         repository: durable-workflow/.github
-        ref: main
+        ref: ${{ env.WORKFLOW_CORPUS_REVISION }}
         path: .embedded-release-corpus
         sparse-checkout: conformance/cross-release-replay/sets/embedded-php/workflow/${{ needs.preflight.outputs.replay_baseline }}/sqlite
         persist-credentials: false
@@ -466,6 +468,7 @@ jobs:
         test "$(git rev-parse HEAD)" = "$WORKFLOW_CANDIDATE_REFERENCE"
         output="$WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE/work"
         if [[ "$WORKFLOW_REQUIRE_RETAINED" == true ]]; then
+          test "$(git -C .embedded-release-corpus rev-parse HEAD)" = "$WORKFLOW_CORPUS_REVISION"
           retained=".embedded-release-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/$WORKFLOW_BASELINE_VERSION/sqlite"
           test -f "$retained/manifest.json"
           cp -a -- "$retained" "$output/replay-predecessor"

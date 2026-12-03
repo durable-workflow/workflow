@@ -731,6 +731,8 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         self.assertIn('git archive --format=zip --prefix=workflow/ HEAD', replay)
         self.assertIn("scripts/ci/verify-release-archive.py", replay)
         self.assertIn("repository: durable-workflow/.github", replay)
+        self.assertRegex(replay, r"WORKFLOW_CORPUS_REVISION: [a-f0-9]{40}\n")
+        self.assertIn('test "$(git -C .embedded-release-corpus rev-parse HEAD)" = "$WORKFLOW_CORPUS_REVISION"', replay)
         self.assertIn('test -f "$retained/manifest.json"', replay)
         self.assertIn("run: bash scripts/ci/upgrade-php.sh prepare 8.3 laravel", replay)
         self.assertIn("run: bash scripts/ci/release-replay-php.sh", replay)
