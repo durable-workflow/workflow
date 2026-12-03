@@ -27,6 +27,17 @@
       "last_command_sequence_after": 3
     },
     {
+      "id": "application_outcome_predates_applying_turn_start",
+      "history_sequence": 5,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 3, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 5, "history_end_sequence": 5}
+      ],
+      "workflow_task_turn_inputs": [
+        {"history_sequence": 4, "turn_sequence": 2}
+      ]
+    },
+    {
       "id": "retained_checkpoint_and_replacement_attempt",
       "history_sequence": 4,
       "workflow_task_turns": [
@@ -53,6 +64,16 @@
         "added_sdk_behavior_flags": ["example.replay-order-v1"]
       },
       "effective_sdk_behavior_flags": ["example.replay-order-v1"]
+    },
+    {
+      "id": "exact_completion_retry_after_carried_successor_advances",
+      "history_sequence": 5,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": 5}
+      ],
+      "retained_receipt_workflow_task_turn": {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": null},
+      "retained_receipt_carried_lease_usable": false
     },
     {
       "id": "terminal_activation_precedes_terminal_event",

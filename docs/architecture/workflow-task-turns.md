@@ -26,21 +26,26 @@ the history cut nor the command cursor identifies the turn by itself.
 ## Producer authority
 
 Create or resume the open turn under the same run and lease authority as the
-claim. A retained checkpoint can write history while leaving the open turn
-unchanged. A replacement physical task carries the same logical turn even when
-the replaced row is marked complete. A rejected completion, a lease loss and
-an incompatibility release leave the turn open. A read-only query does not
-create or advance a turn. A successful completion that advances the workflow
+claim. Serialize claims that can advance the same tracked run. An update can
+be admitted or validated while a turn is open. Its execution waits if it
+would advance a different turn. A retained checkpoint can write history while
+leaving the open turn unchanged. A replacement physical task carries the same
+logical turn even when the replaced row is marked complete. A rejected
+completion, a lease loss and an incompatibility release leave the turn open.
+A read-only query does not create or advance a turn. A successful completion
+that advances the workflow
 closes exactly one turn, even if no command or event was written. A terminal
 workflow completion closes its turn without creating a successor.
 
 Materialize a carried successor after the emitting turn closes, in the same
 transaction. An exact completion retry returns the original receipt and
-successor projection even if the successor has since advanced. An exact poll
-retry returns the original claim projection. A new attempt for the same turn
-can have a later physical claim snapshot. Its original start cut still sets
-the inherited flag state. Staged patch readiness follows the separate claim
-and commit rules in the [staged patch contract](staged-workflow-patches.md).
+successor projection even if the successor has since advanced. Replaying that
+projection grants no lease. Deliver or re-deliver the carried lease only while
+it remains valid under the existing lease checks. An admitted exact poll retry
+returns the original claim projection. A new attempt for the same turn can
+have a later physical claim snapshot. Its original start cut still sets the
+inherited flag state. Staged patch readiness follows the separate claim and
+commit rules in the [staged patch contract](staged-workflow-patches.md).
 
 An accepted input may appear inside a turn's history range before any turn
 applies it. Bind each durable replay-visible application to its applying
@@ -49,12 +54,14 @@ by `history_sequence`, for example `{ "history_sequence": 4, "turn_sequence": 2 
 The history sequence
 references the existing portable application event when it exists, or the
 input outcome that the workflow applied when the application has no separate
-event. The referenced event belongs to the same run. Each reference appears
-once, even when several turns can see that event. A producer records the
-association atomically with the application, including applications committed
-by retained checkpoints. History projections and integrity-protected exports
-preserve this association alongside the turn records. Claim metadata for an
-unapplied input remains separate from the recorded association.
+event. The referenced event and turn must exist in the same run. An outcome
+may precede its applying turn's start. It must not follow that turn's committed
+end. Each reference appears once, even when several turns can see that event.
+A producer records the association atomically with the application, including
+applications committed by retained checkpoints. History projections and
+integrity-protected exports preserve this association alongside the turn
+records. Claim metadata for an unapplied input remains separate from the
+recorded association.
 
 A worker stays in the logical turn after it consumes the final recorded
 command and only advances at the replay boundary for that turn. A live claim
@@ -62,6 +69,12 @@ gives the current turn explicitly. An offline reader selects turns by ordinal
 and dispatches recorded applications to their associated turns, including
 across empty command ranges. A reader refuses missing or inconsistent
 application evidence when a history requires it.
+
+Paginated history for a claim pins the recorded turn view to the same run and
+claim history snapshot used for the events. Turn pagination progresses by
+ordinal or an equivalent bounded cursor across equal history cuts and pages
+with no events. A retained checkpoint can supply a new snapshot for the same
+open turn. A page must not include a successor from a later claim's view.
 
 ## SDK behavior flags
 
@@ -96,8 +109,9 @@ work that depends on the projection.
 A portable export revision that carries turns includes the ordered records in
 its integrity-protected data. It preserves the original history positions and
 ordinals when supported targets import the bundle. An unsupported target
-refuses the revision before creating runnable work. A partial or pruned
-history does not gain missing boundaries by export. The proposed
+refuses the revision before creating runnable work. On an import that restores
+an open turn, the ready continuation binds to that preserved ordinal. An
+export preserves gaps in a partial or pruned history. The proposed
 [record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
 [vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
 the candidate format independently of the producer's storage layout.
