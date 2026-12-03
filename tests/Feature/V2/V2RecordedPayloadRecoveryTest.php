@@ -45,13 +45,19 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
     }
 
     #[DataProvider('externalBoundaries')]
-    public function testRestoringOriginalBytesRecoversTheSameRun(HistoryEventType $eventType, string $field): void
-    {
+    public function testRestoringOriginalBytesRecoversTheSameRun(
+        string $caseId,
+        HistoryEventType $eventType,
+        string $field,
+        bool $wrongSize = false,
+    ): void {
         $storage = new PayloadRecoveryStorage();
         $this->app->instance(ExternalPayloadStoragePolicy::class, $storage);
         [$stub, $run] = $this->startRun(ExternalPayloadRecoveryWorkflow::class, $eventType->value);
 
-        $value = AvroMapValue::fromPairs([['0', 'zero'], ['1', 'one']]);
+        $case = $this->sharedCase($caseId);
+        $blob = $case['repair']['recovered_payload']['blob'];
+        $value = Avro::unserialize($blob);
         if ($eventType === HistoryEventType::ActivityCompleted) {
             $task = $this->readyTask($run, TaskType::Activity);
             $this->app->call([new RunActivityTask($task->id), 'handle']);
@@ -72,43 +78,41 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         }
 
         $event = $this->event($run, $eventType);
-        if ($eventType === HistoryEventType::SignalReceived) {
-            self::assertSame(4, (int) $event->sequence);
-        }
+        self::assertSame($case['expected_fault']['failure']['sequence'], (int) $event->sequence);
         $uri = $event->payload[$field]['external_storage']['uri'];
         $original = $storage->get($uri);
-        $different = AvroMapValue::fromPairs([['0', 'zerr'], ['1', 'one']]);
+        $externalCase = $this->sharedCase('external_payload');
+        $different = Avro::unserialize($externalCase['external_object']['before_repair']);
         $storedValue = $eventType === HistoryEventType::SignalReceived ? [$different] : $different;
-        $storage->objects[$uri] = Avro::serialize($storedValue);
-        self::assertSame(strlen($original), strlen($storage->get($uri)));
+        $storage->objects[$uri] = $wrongSize ? Avro::serialize('short') : Avro::serialize($storedValue);
+        self::assertSame(! $wrongSize, strlen($original) === strlen($storage->get($uri)));
         self::assertNotSame($original, $storage->get($uri));
         ExternalPayloadStorage::flushVerifiedCache();
 
         $task = $this->readyTask($run);
         $originalHistory = $this->history($run);
-        $this->assertHeldTwice($stub, $run, $task, $event, 'external_payload_sha256_mismatch');
-        if ($eventType !== HistoryEventType::SignalReceived) {
-            $this->assertOfflineFailure($run, $event, 'external_payload_sha256_mismatch');
-        }
+        $codecError = $wrongSize ? 'external_payload_integrity_mismatch' : $externalCase['expected_fault']['failure']['codec_error'];
+        $sourceCodecError = $wrongSize ? 'external_payload_size_mismatch' : null;
+        $this->assertHeldTwice($stub, $run, $task, $event, $codecError, $sourceCodecError);
+        $this->assertOfflineFailure($run, $event, $codecError, $sourceCodecError);
 
         $storage->objects[$uri] = $original;
         self::assertTrue($stub->refresh()->attemptRepair()->accepted());
         $this->runTask($task);
         self::assertTrue($stub->refresh()->completed());
         self::assertSame($run->id, $stub->runId());
-        self::assertSame(Avro::serialize($value), Avro::serialize($stub->output()));
+        self::assertSame($blob, Avro::serialize($stub->output()));
         self::assertSame($originalHistory, array_slice($this->history($run), 0, count($originalHistory)));
         $this->event($run, $eventType);
         $this->event($run, HistoryEventType::WorkflowCompleted);
         if ($eventType === HistoryEventType::SignalReceived) {
-            // Offline replay consumes the applied input. The un-applied
-            // SignalReceived is only eligible for live task delivery.
+            // Both the held input and the applied copy report the receipt.
             $applied = $this->event($run, HistoryEventType::SignalApplied);
             $appliedUri = $applied->payload['value']['external_storage']['uri'];
             $appliedBytes = $storage->objects[$appliedUri];
             $storage->objects[$appliedUri] = Avro::serialize($different);
             ExternalPayloadStorage::flushVerifiedCache();
-            $this->assertOfflineFailure($run, $applied, 'external_payload_sha256_mismatch');
+            $this->assertOfflineFailure($run, $event, 'external_payload_sha256_mismatch');
             $storage->objects[$appliedUri] = $appliedBytes;
         }
         $this->assertOfflineSuccess($run);
@@ -116,15 +120,18 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
 
     public static function externalBoundaries(): iterable
     {
-        yield 'activity result' => [HistoryEventType::ActivityCompleted, 'result'];
-        yield 'received signal' => [HistoryEventType::SignalReceived, 'arguments'];
-        yield 'child result' => [HistoryEventType::ChildRunCompleted, 'output'];
+        yield 'activity result' => ['activity_result', HistoryEventType::ActivityCompleted, 'result'];
+        yield 'received signal' => ['signal_input', HistoryEventType::SignalReceived, 'arguments'];
+        yield 'child result' => ['child_result', HistoryEventType::ChildRunCompleted, 'output'];
+        yield 'external object size' => ['external_payload', HistoryEventType::ActivityCompleted, 'result', true];
     }
 
     public function testCommittedUpdateTypeMismatchIsHeldBeforeEnteringTheHandler(): void
     {
         [$stub, $run] = $this->startRun(RecordedUpdateRecoveryWorkflow::class);
-        $accepted = $stub->submitUpdate('record', PHP_INT_MAX);
+        $case = $this->sharedCase('update_input');
+        $value = Avro::unserialize($case['repair']['recovered_payload']['blob']);
+        $accepted = $stub->submitUpdate('record', $value);
         self::assertTrue($accepted->accepted());
         $this->runTask($this->readyTask($run));
         self::assertTrue($stub->inspectUpdate($accepted->updateId())->completed());
@@ -142,7 +149,7 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         $this->runTask($task);
         self::assertTrue($stub->refresh()->completed());
         self::assertSame($run->id, $stub->runId());
-        self::assertSame(PHP_INT_MAX, $stub->output());
+        self::assertSame($value, $stub->output());
         self::assertSame($originalHistory, array_slice($this->history($run), 0, count($originalHistory)));
         $this->event($run, HistoryEventType::UpdateApplied);
         $this->event($run, HistoryEventType::UpdateCompleted);
@@ -155,6 +162,33 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
 
         $this->assertHeldTwice($stub, $run, $this->readyTask($run), $event, 'invalid_avro_payload');
         $this->assertOfflineFailure($run, $event, 'invalid_avro_payload');
+    }
+
+    public function testSignalFaultRollsBackAnUpdateAppliedEarlierInTheSameTask(): void
+    {
+        [$stub, $run] = $this->startRun(RecordedUpdateRecoveryWorkflow::class);
+        RecordedUpdateRecoveryWorkflow::$applications = 0;
+        $update = $stub->submitUpdate('record', 7);
+        self::assertTrue($update->accepted());
+        self::assertTrue($stub->signal('finish')->accepted());
+        $received = $this->event($run, HistoryEventType::SignalReceived);
+        $received->forceFill([
+            'payload' => array_replace($received->payload, [
+                'arguments' => 'AA==',
+            ]),
+        ])->save();
+
+        $before = $this->history($run);
+        $task = $this->readyTask($run);
+        $this->runTask($task);
+
+        self::assertSame(1, RecordedUpdateRecoveryWorkflow::$applications);
+        self::assertSame($before, $this->history($run));
+        self::assertTrue($stub->inspectUpdate($update->updateId())->accepted());
+        self::assertFalse($stub->inspectUpdate($update->updateId())->completed());
+        self::assertFalse($run->fresh()->status->isTerminal());
+        self::assertSame(TaskStatus::Failed, $task->fresh()->status);
+        self::assertSame((int) $received->sequence, $task->fresh()->payload['replay_blocked_failure']['sequence']);
     }
 
     public function testOlderClaimCannotPutAReplacementClaimOnHold(): void
@@ -216,12 +250,16 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         WorkflowTask $task,
         WorkflowHistoryEvent $event,
         string $codecError,
+        ?string $sourceCodecError = null,
     ): void {
         $failure = [
             'reason' => 'payload_type_mismatch',
             'sequence' => (int) $event->sequence,
             'event_type' => $event->event_type->value,
             'codec_error' => $codecError,
+            ...($sourceCodecError === null ? [] : [
+                'source_codec_error' => $sourceCodecError,
+            ]),
         ];
         for ($attempt = 1; $attempt <= 2; ++$attempt) {
             $before = $this->history($run);
@@ -250,14 +288,31 @@ final class V2RecordedPayloadRecoveryTest extends TestCase
         }
     }
 
-    private function assertOfflineFailure(WorkflowRun $run, WorkflowHistoryEvent $event, string $codecError): void
-    {
+    private function assertOfflineFailure(
+        WorkflowRun $run,
+        WorkflowHistoryEvent $event,
+        string $codecError,
+        ?string $sourceCodecError = null,
+    ): void {
         $bundle = HistoryExport::forRun($run->fresh());
         $report = (new ReplayDiff())->diffExport($bundle);
         self::assertSame('failed', $report['status']);
         self::assertSame('payload_type_mismatch', $report['reason']);
         self::assertSame((int) $event->sequence, $report['error']['failure']['sequence']);
+        self::assertSame($event->event_type->value, $report['error']['failure']['event_type']);
         self::assertSame($codecError, $report['error']['failure']['codec_error']);
+        self::assertSame($sourceCodecError, $report['error']['failure']['source_codec_error'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sharedCase(string $id): array
+    {
+        $fixture = dirname(__DIR__, 2) . '/Fixtures/V2/PayloadDecodeRecovery/payload-decode-recovery-v1.json';
+        $corpus = json_decode((string) file_get_contents($fixture), true, flags: JSON_THROW_ON_ERROR);
+
+        return collect($corpus['cases'])->firstWhere('id', $id);
     }
 
     private function assertOfflineSuccess(WorkflowRun $run): void
@@ -342,6 +397,8 @@ final class PayloadRecoveryChild extends Workflow
 #[Signal('finish')]
 class RecordedUpdateRecoveryWorkflow extends Workflow
 {
+    public static int $applications = 0;
+
     protected int $value = 0;
 
     public function handle(): int
@@ -354,6 +411,8 @@ class RecordedUpdateRecoveryWorkflow extends Workflow
     #[UpdateMethod]
     public function record(int $value): int
     {
+        ++self::$applications;
+
         return $this->value = $value;
     }
 }

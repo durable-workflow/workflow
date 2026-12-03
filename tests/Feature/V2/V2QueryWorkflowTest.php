@@ -160,16 +160,22 @@ final class V2QueryWorkflowTest extends TestCase
             ]),
         ])->save();
 
+        $received = WorkflowHistoryEvent::query()
+            ->where('workflow_run_id', $workflow->runId())
+            ->where('workflow_command_id', $event->workflow_command_id)
+            ->where('event_type', HistoryEventType::SignalReceived->value)
+            ->sole();
         Log::shouldReceive('warning')
             ->once()
-            ->withArgs(static function (string $message, array $context = []) use ($workflow, $event): bool {
+            ->withArgs(static function (string $message, array $context = []) use ($workflow, $received): bool {
                 return $message === 'Workflow payload decode failed.'
                     && ($context['workflow_id'] ?? null) === 'query-signal-decode-context'
                     && ($context['run_id'] ?? null) === $workflow->runId()
-                    && ($context['event_id'] ?? null) === $event->id
+                    && ($context['event_id'] ?? null) === $received->id
                     && ($context['signal_name'] ?? null) === 'payload-provided'
                     && ($context['codec'] ?? null) === 'avro'
-                    && ($context['payload_head'] ?? null) === 'not-avro'
+                    && ! array_key_exists('payload_head', $context)
+                    && ($context['history_sequence'] ?? null) === (int) $received->sequence
                     && is_string($context['exception_type'] ?? null);
             });
 
@@ -208,7 +214,8 @@ final class V2QueryWorkflowTest extends TestCase
                     && ($context['event_id'] ?? null) === $event->id
                     && ($context['update_name'] ?? null) === 'approve'
                     && ($context['codec'] ?? null) === 'avro'
-                    && ($context['payload_head'] ?? null) === 'not-avro'
+                    && ! array_key_exists('payload_head', $context)
+                    && ($context['history_sequence'] ?? null) === (int) $event->sequence
                     && is_string($context['exception_type'] ?? null);
             });
 

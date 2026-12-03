@@ -504,6 +504,15 @@ Frozen `liveness_state` values:
   compatible reader or the original external object, then request repair
   on the same run. The hold keeps committed workflow history available
   while repair is pending.
+  Embedded activity and child results and signal waits return mixed
+  values, so their conformance controls exercise the Avro decoder or
+  external-object verification. A committed update also checks the
+  receiving method's declared argument kind before invoking it.
+  Signal faults point to the associated `SignalReceived` history sequence,
+  including when replay reads a linked `SignalApplied` copy. Older applied
+  records without a retained receipt use their own sequence. Offline
+  verification checks a pending input at the open wait without applying
+  it. Ordinary queries continue to use only committed applications.
 - `activity_running_without_task` — an activity attempt is running
   with no workflow task enqueued; the task is deferred to avoid
   duplication, and the attempt completion re-enqueues the next

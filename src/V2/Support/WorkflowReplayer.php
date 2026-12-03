@@ -25,7 +25,7 @@ use Workflow\V2\Models\WorkflowTimer;
 final class WorkflowReplayer
 {
     public function __construct(
-        private readonly QueryStateReplayer $replayer = new QueryStateReplayer(),
+        private readonly QueryStateReplayer $replayer = new QueryStateReplayer(verifyPendingSignalPayloads: true),
     ) {
     }
 

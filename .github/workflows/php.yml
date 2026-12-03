@@ -267,6 +267,14 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
 
+    - name: Check out the shared payload decode corpus
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        repository: durable-workflow/.github
+        ref: 55eddb71adb9b493b1b622865b95315f3234ad61
+        path: .payload-decode-corpus
+        persist-credentials: false
+
     - name: Cache Composer packages
       if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
@@ -320,7 +328,9 @@ jobs:
     - name: Prove new regression evidence against base and current bindings
       env:
         CORPUS_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        WORKFLOW_PAYLOAD_DECODE_CORPUS_CHECKOUT: ${{ github.workspace }}/.payload-decode-corpus
       run: |
+        php vendor/bin/phpunit tests/Unit/V2/PayloadDecodeRecoveryCorpusTest.php
         arguments=()
         if [[ "$CORPUS_BASE_REF" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$CORPUS_BASE_REF" =~ ^0+$ ]]; then
           arguments+=(--base-ref "$CORPUS_BASE_REF")

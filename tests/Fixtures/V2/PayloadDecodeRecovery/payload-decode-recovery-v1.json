@@ -1,0 +1,399 @@
+{
+  "fixture_schema": "durable-workflow.payload-decode-recovery/v1",
+  "repeated_faults": {
+    "minimum_fenced_attempts": 2,
+    "reject_stale_attempt": true,
+    "preserve_history": true,
+    "native_backoff": {
+      "minimum_second_attempt_delay_ms": 1000,
+      "next_attempt_field": "/workflow_task_retry/available_at",
+      "fault_count_field": "/workflow_task_retry/consecutive_fault_count",
+      "expected_fault_counts": [1, 2]
+    },
+    "embedded_repair_hold": {
+      "run_liveness": "workflow_replay_blocked",
+      "task_status": "failed",
+      "task_replay_blocked": true,
+      "automatic_retry": false
+    }
+  },
+  "cases": [
+    {
+      "id": "activity_result",
+      "boundary": "activity_result",
+      "history": [
+        {
+          "sequence": 1,
+          "type": "StartAccepted"
+        },
+        {
+          "sequence": 2,
+          "type": "WorkflowStarted"
+        },
+        {
+          "sequence": 3,
+          "type": "ActivityScheduled"
+        },
+        {
+          "sequence": 4,
+          "type": "ActivityStarted"
+        },
+        {
+          "sequence": 5,
+          "type": "ActivityCompleted",
+          "payload": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+            "golden_case": "map_keys_0_1"
+          }
+        },
+        {
+          "sequence": 6,
+          "type": "TimerScheduled"
+        },
+        {
+          "sequence": 7,
+          "type": "TimerFired"
+        },
+        {
+          "sequence": 8,
+          "type": "WorkflowCompleted"
+        }
+      ],
+      "fault_checkpoint_sequence": 5,
+      "expected_fault": {
+        "scope": "workflow_task",
+        "failure": {
+          "reason": "payload_type_mismatch",
+          "sequence": 5,
+          "codec_error": "value_kind_mismatch"
+        },
+        "event_type": "ActivityCompleted",
+        "run_open": true
+      },
+      "repair": {
+        "action": "compatible_worker",
+        "same_run": true,
+        "preserve_history_through": 5,
+        "run_status": "completed",
+        "recovered_payload": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+          "golden_case": "map_keys_0_1"
+        }
+      },
+      "binding": {
+        "incompatible_kind": "long",
+        "compatible_kind": "map"
+      },
+      "source_fixture": "activity-result-decode-recovery-v1.json"
+    },
+    {
+      "id": "signal_input",
+      "boundary": "signal_input",
+      "history": [
+        {
+          "sequence": 1,
+          "type": "StartAccepted"
+        },
+        {
+          "sequence": 2,
+          "type": "WorkflowStarted"
+        },
+        {
+          "sequence": 3,
+          "type": "SignalWaitOpened"
+        },
+        {
+          "sequence": 4,
+          "type": "SignalReceived",
+          "payload": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+            "golden_case": "map_keys_0_1",
+            "value_pointer": "/arguments/0"
+          }
+        },
+        {
+          "sequence": 5,
+          "type": "MessageCursorAdvanced"
+        },
+        {
+          "sequence": 6,
+          "type": "SignalApplied"
+        },
+        {
+          "sequence": 7,
+          "type": "TimerScheduled"
+        },
+        {
+          "sequence": 8,
+          "type": "TimerFired"
+        },
+        {
+          "sequence": 9,
+          "type": "WorkflowCompleted"
+        }
+      ],
+      "fault_checkpoint_sequence": 4,
+      "expected_fault": {
+        "scope": "workflow_task",
+        "failure": {
+          "reason": "payload_type_mismatch",
+          "sequence": 4,
+          "codec_error": "value_kind_mismatch"
+        },
+        "event_type": "SignalReceived",
+        "run_open": true
+      },
+      "repair": {
+        "action": "compatible_worker",
+        "same_run": true,
+        "preserve_history_through": 4,
+        "run_status": "completed",
+        "recovered_payload": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+          "golden_case": "map_keys_0_1",
+          "value_pointer": "/arguments/0"
+        }
+      },
+      "binding": {
+        "incompatible_kind": "long",
+        "compatible_kind": "map"
+      }
+    },
+    {
+      "id": "update_input",
+      "boundary": "committed_update_input",
+      "history": [
+        {
+          "sequence": 1,
+          "type": "StartAccepted"
+        },
+        {
+          "sequence": 2,
+          "type": "WorkflowStarted"
+        },
+        {
+          "sequence": 3,
+          "type": "TimerScheduled"
+        },
+        {
+          "sequence": 4,
+          "type": "UpdateAccepted"
+        },
+        {
+          "sequence": 5,
+          "type": "UpdateCompleted"
+        },
+        {
+          "sequence": 6,
+          "type": "MessageCursorAdvanced"
+        },
+        {
+          "sequence": 7,
+          "type": "UpdateAccepted",
+          "payload": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNwT+//////////8B",
+            "golden_case": "long_max",
+            "value_pointer": "/arguments/0/Value"
+          }
+        },
+        {
+          "sequence": 8,
+          "type": "UpdateApplied"
+        },
+        {
+          "sequence": 9,
+          "type": "UpdateCompleted"
+        },
+        {
+          "sequence": 10,
+          "type": "MessageCursorAdvanced"
+        },
+        {
+          "sequence": 11,
+          "type": "TimerFired"
+        },
+        {
+          "sequence": 12,
+          "type": "WorkflowCompleted"
+        }
+      ],
+      "fault_checkpoint_sequence": 10,
+      "expected_fault": {
+        "scope": "workflow_task",
+        "failure": {
+          "reason": "payload_type_mismatch",
+          "sequence": 7,
+          "codec_error": "value_kind_mismatch"
+        },
+        "event_type": "UpdateAccepted",
+        "run_open": true
+      },
+      "repair": {
+        "action": "compatible_worker",
+        "same_run": true,
+        "preserve_history_through": 10,
+        "run_status": "completed",
+        "recovered_payload": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNwT+//////////8B",
+          "golden_case": "long_max",
+          "value_pointer": "/arguments/0/Value"
+        }
+      },
+      "binding": {
+        "incompatible_kind": "map",
+        "compatible_kind": "long"
+      },
+      "source_fixture": "update-argument-decode-recovery-v1.json"
+    },
+    {
+      "id": "child_result",
+      "boundary": "child_workflow_result",
+      "history": [
+        {
+          "sequence": 1,
+          "type": "StartAccepted"
+        },
+        {
+          "sequence": 2,
+          "type": "WorkflowStarted"
+        },
+        {
+          "sequence": 3,
+          "type": "ChildWorkflowScheduled"
+        },
+        {
+          "sequence": 4,
+          "type": "ChildRunStarted"
+        },
+        {
+          "sequence": 5,
+          "type": "ChildRunCompleted",
+          "payload": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+            "golden_case": "map_keys_0_1"
+          }
+        },
+        {
+          "sequence": 6,
+          "type": "TimerScheduled"
+        },
+        {
+          "sequence": 7,
+          "type": "TimerFired"
+        },
+        {
+          "sequence": 8,
+          "type": "WorkflowCompleted"
+        }
+      ],
+      "fault_checkpoint_sequence": 5,
+      "expected_fault": {
+        "scope": "workflow_task",
+        "failure": {
+          "reason": "payload_type_mismatch",
+          "sequence": 5,
+          "codec_error": "value_kind_mismatch"
+        },
+        "event_type": "ChildRunCompleted",
+        "run_open": true
+      },
+      "repair": {
+        "action": "compatible_worker",
+        "same_run": true,
+        "preserve_history_through": 5,
+        "run_status": "completed",
+        "recovered_payload": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+          "golden_case": "map_keys_0_1"
+        }
+      },
+      "binding": {
+        "incompatible_kind": "long",
+        "compatible_kind": "map"
+      }
+    },
+    {
+      "id": "external_payload",
+      "boundary": "external_payload_integrity",
+      "history": [
+        {
+          "sequence": 1,
+          "type": "StartAccepted"
+        },
+        {
+          "sequence": 2,
+          "type": "WorkflowStarted"
+        },
+        {
+          "sequence": 3,
+          "type": "ActivityScheduled"
+        },
+        {
+          "sequence": 4,
+          "type": "ActivityStarted"
+        },
+        {
+          "sequence": 5,
+          "type": "ActivityCompleted",
+          "payload": {
+            "codec": "avro",
+            "external_storage": {
+              "schema": "durable-workflow.v2.external-payload-reference.v1",
+              "uri": "fixture://payloads/activity-result",
+              "sha256": "fb2354b4efd7648da15ed728a96cf7c1bba7467543fd63a55b5db78cdcace3b4",
+              "size_bytes": 40,
+              "codec": "avro"
+            }
+          }
+        },
+        {
+          "sequence": 6,
+          "type": "TimerScheduled"
+        },
+        {
+          "sequence": 7,
+          "type": "TimerFired"
+        },
+        {
+          "sequence": 8,
+          "type": "WorkflowCompleted"
+        }
+      ],
+      "fault_checkpoint_sequence": 5,
+      "expected_fault": {
+        "scope": "workflow_task",
+        "failure": {
+          "reason": "payload_type_mismatch",
+          "sequence": 5,
+          "codec_error": "external_payload_sha256_mismatch"
+        },
+        "event_type": "ActivityCompleted",
+        "run_open": true
+      },
+      "repair": {
+        "action": "restore_external_payload",
+        "same_run": true,
+        "preserve_history_through": 5,
+        "run_status": "completed",
+        "recovered_payload": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA==",
+          "golden_case": "map_keys_0_1"
+        }
+      },
+      "external_object": {
+        "encoding": "utf8-avro-base64",
+        "before_repair": "wwHioz3/VYAiNw4EAjAKCHplcnICMQoGb25lAA==",
+        "after_repair": "wwHioz3/VYAiNw4EAjAKCHplcm8CMQoGb25lAA=="
+      }
+    }
+  ]
+}

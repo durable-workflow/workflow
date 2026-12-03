@@ -4699,7 +4699,9 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         }
 
         self::stopWorkers();
-        config(['queue.default' => 'database']);
+        config([
+            'queue.default' => 'database',
+        ]);
         Queue::fake();
         $fixture = json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
         // The live start below writes its own receipt at sequence 1.

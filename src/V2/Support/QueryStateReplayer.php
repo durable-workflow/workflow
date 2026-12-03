@@ -35,6 +35,11 @@ final class QueryStateReplayer
 {
     private const DELIVERED_CALL_KINDS = ['activity', 'timer', 'signal', 'condition'];
 
+    public function __construct(
+        private readonly bool $verifyPendingSignalPayloads = false,
+    ) {
+    }
+
     public function query(WorkflowRun $run, string $method, array $arguments = []): mixed
     {
         $workflow = $this->replay($run);
@@ -1503,6 +1508,16 @@ final class QueryStateReplayer
             return $received;
         }
 
+        if ($applied === null && $received !== null && $this->verifyPendingSignalPayloads) {
+            $timeout = $signalCall->timeoutSeconds === null
+                ? null : $this->signalTimeoutFiredEvent($run, $sequence, $signalCall->name);
+            if ($timeout === null || $received->sequence < $timeout->sequence) {
+                // Verification checks the pending input without replaying it
+                // as applied or making it visible to a read-only query.
+                $this->signalValue($received, $run);
+            }
+        }
+
         return $applied;
     }
 
@@ -1667,7 +1682,10 @@ final class QueryStateReplayer
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run): mixed
     {
-        return RecordedPayload::read($event, function () use ($event, $run): mixed {
+        return RecordedPayload::read(RecordedPayload::signalSource($event, $run), function () use (
+            $event,
+            $run
+        ): mixed {
             $payload = is_array($event->payload) ? $event->payload : [];
             $version = RunPayloadProtection::version($run);
             if ($version !== null) {
@@ -1718,7 +1736,7 @@ final class QueryStateReplayer
                 $this->stringValue($signal->payload_codec ?? null),
                 $run,
             );
-        });
+        }, $run);
     }
 
     /**

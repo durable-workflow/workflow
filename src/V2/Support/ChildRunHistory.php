@@ -682,6 +682,7 @@ final class ChildRunHistory
                 self::stringValue($resolutionEvent->payload['payload_codec'] ?? null),
                 $parentRun,
             ),
+            $parentRun,
         );
     }
 

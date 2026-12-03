@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Workflow\V2\Support;
 
+use Illuminate\Support\Facades\Log;
 use ReflectionMethod;
 use Workflow\Serializers\CodecDecodeException;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Exceptions\ExternalPayloadIntegrityException;
 use Workflow\V2\Exceptions\RecordedPayloadDecodeException;
 use Workflow\V2\Exceptions\WorkflowEntryArgumentsMismatchException;
@@ -24,7 +26,7 @@ final class RecordedPayload
      * @param callable(): T $read
      * @return T
      */
-    public static function read(?WorkflowHistoryEvent $event, callable $read): mixed
+    public static function read(?WorkflowHistoryEvent $event, callable $read, ?WorkflowRun $run = null): mixed
     {
         try {
             return $read();
@@ -34,8 +36,11 @@ final class RecordedPayload
                 throw $error;
             }
 
+            $sourceCodecError = $error instanceof ExternalPayloadIntegrityException
+                && $error->codecError === ExternalPayloadIntegrityException::SIZE_MISMATCH ? $error->codecError : null;
             $codecError = match (true) {
                 $error instanceof CodecDecodeException => 'invalid_avro_payload',
+                $sourceCodecError !== null => 'external_payload_integrity_mismatch',
                 $error instanceof ExternalPayloadIntegrityException => $error->codecError,
                 $error instanceof WorkflowEntryArgumentsMismatchException && $error->bindingReason === 'argument_type_mismatch'
                     => 'value_kind_mismatch',
@@ -45,8 +50,51 @@ final class RecordedPayload
                 throw $error;
             }
 
-            throw new RecordedPayloadDecodeException($sequence, $event->event_type, $codecError);
+            $context = array_filter([
+                'workflow_id' => $run?->workflow_instance_id,
+                'run_id' => $run?->id ?? $event->workflow_run_id,
+                'event_id' => $event->id,
+                'signal_name' => $event->payload['signal_name'] ?? null,
+                'update_name' => $event->payload['update_name'] ?? null,
+                'codec' => $event->payload['payload_codec'] ?? $run?->payload_codec ?? 'avro',
+                'exception_type' => $error::class,
+                'history_sequence' => $sequence,
+                'codec_error' => $codecError,
+            ], static fn (mixed $value): bool => $value !== null);
+            if (Log::getFacadeRoot() !== null) {
+                Log::warning('Workflow payload decode failed.', $context);
+            }
+
+            throw new RecordedPayloadDecodeException(
+                $sequence,
+                $event->event_type,
+                $codecError,
+                $context,
+                $sourceCodecError
+            );
         }
+    }
+
+    public static function signalSource(WorkflowHistoryEvent $event, ?WorkflowRun $run): WorkflowHistoryEvent
+    {
+        if ($run === null || $event->event_type !== HistoryEventType::SignalApplied) {
+            return $event;
+        }
+
+        $commandId = $event->workflow_command_id ?? $event->payload['workflow_command_id'] ?? null;
+        $signalId = $event->payload['signal_id'] ?? null;
+        if ($commandId === null && $signalId === null) {
+            return $event;
+        }
+
+        return $run->historyEvents->first(
+            static fn (WorkflowHistoryEvent $received): bool => $received->event_type === HistoryEventType::SignalReceived
+                && $received->sequence < $event->sequence
+                && (
+                    ($commandId !== null && $received->workflow_command_id === $commandId)
+                    || ($signalId !== null && ($received->payload['signal_id'] ?? null) === $signalId)
+                ),
+        ) ?? $event;
     }
 
     public static function activityResult(WorkflowHistoryEvent $event, ?WorkflowRun $run): mixed
@@ -68,7 +116,7 @@ final class RecordedPayload
             }
 
             return $serialized === null ? null : Serializer::unserializeWithCodec($codec, $serialized);
-        });
+        }, $run);
     }
 
     /**
@@ -82,28 +130,22 @@ final class RecordedPayload
         string $method,
     ): array {
         $accepted = ConditionWaitInputOrder::appliedUpdateAcceptedEvent($run, $event);
-        $source = ($accepted->payload['arguments'] ?? null) === null ? $event : $accepted;
+        $acceptedArguments = $accepted->payload['arguments'] ?? null;
+        $appliedArguments = $event->payload['arguments'] ?? null;
+        $source = $acceptedArguments === null ? $event : $accepted;
+        if ($acceptedArguments !== null && $appliedArguments !== null && $acceptedArguments !== $appliedArguments) {
+            // Older retained histories may carry a separate application copy.
+            // Check the committed input before replaying that application.
+            self::read(
+                $accepted,
+                static fn (): mixed => self::updateArguments($run, $acceptedArguments, $command),
+                $run
+            );
+            $source = $event;
+        }
 
         return self::read($source, static function () use ($run, $source, $command, $workflow, $method): array {
-            $stored = $source->payload['arguments'] ?? null;
-            $codec = $run->payload_codec ?? 'avro';
-            $version = RunPayloadProtection::version($run);
-
-            if ($version !== null) {
-                $arguments = RunPayloadProtection::inputArguments(
-                    $version,
-                    $run->namespace,
-                    $codec,
-                    'update_input',
-                    $stored,
-                );
-            } else {
-                $blob = ExternalPayloads::payloadBlob($stored, $codec, $run->namespace);
-                $arguments = $blob === null
-                    ? $command?->payloadArguments()
-                    : Serializer::unserializeWithCodec($codec, $blob);
-            }
-
+            $arguments = self::updateArguments($run, $source->payload['arguments'] ?? null, $command);
             $target = new ReflectionMethod($workflow, $method);
             $parameters = $workflow->resolveMethodDependencies(
                 is_array($arguments) ? array_values($arguments) : [],
@@ -118,6 +160,27 @@ final class RecordedPayload
             }
 
             return $parameters;
-        });
+        }, $run);
+    }
+
+    private static function updateArguments(WorkflowRun $run, mixed $stored, ?WorkflowCommand $command): mixed
+    {
+        $codec = $run->payload_codec ?? 'avro';
+        $version = RunPayloadProtection::version($run);
+        if ($version !== null) {
+            return RunPayloadProtection::inputArguments(
+                $version,
+                $run->namespace,
+                $codec,
+                'update_input',
+                $stored,
+            );
+        }
+
+        $blob = ExternalPayloads::payloadBlob($stored, $codec, $run->namespace);
+
+        return $blob === null
+            ? $command?->payloadArguments()
+            : Serializer::unserializeWithCodec($codec, $blob);
     }
 }
