@@ -1,0 +1,97 @@
+{
+  "format_version": 1,
+  "status": "source_proposal_not_enabled",
+  "vectors": [
+    {
+      "id": "successful_completion_without_history_progress",
+      "history_sequence": 4,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": null}
+      ],
+      "workflow_task_turn": {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": null},
+      "last_command_sequence_before": 3,
+      "last_command_sequence_after": 3
+    },
+    {
+      "id": "one_input_application_across_two_equal_cut_turns",
+      "history_sequence": 4,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": 4}
+      ],
+      "workflow_task_turn_inputs": [
+        {"history_sequence": 4, "turn_sequence": 2}
+      ],
+      "last_command_sequence_before": 3,
+      "last_command_sequence_after": 3
+    },
+    {
+      "id": "application_outcome_predates_applying_turn_start",
+      "history_sequence": 5,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 3, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 5, "history_end_sequence": 5}
+      ],
+      "workflow_task_turn_inputs": [
+        {"history_sequence": 4, "turn_sequence": 2}
+      ]
+    },
+    {
+      "id": "retained_checkpoint_and_replacement_attempt",
+      "history_sequence": 4,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 1, "history_end_sequence": null}
+      ],
+      "workflow_task_turn": {"turn_sequence": 1, "history_start_sequence": 1, "history_end_sequence": null},
+      "first_claim_history_sequence": 1,
+      "replacement_claim_history_sequence": 4
+    },
+    {
+      "id": "activation_and_carried_successor_at_same_command_cursor",
+      "history_sequence": 5,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 5},
+        {"turn_sequence": 2, "history_start_sequence": 5, "history_end_sequence": null}
+      ],
+      "workflow_task_turn": {"turn_sequence": 2, "history_start_sequence": 5, "history_end_sequence": null},
+      "last_command_sequence_before": 3,
+      "last_command_sequence_after": 3,
+      "activation": {
+        "schema_version": 1,
+        "turn_sequence": 1,
+        "effective_history_sequence": 5,
+        "added_sdk_behavior_flags": ["example.replay-order-v1"]
+      },
+      "effective_sdk_behavior_flags": ["example.replay-order-v1"]
+    },
+    {
+      "id": "exact_completion_retry_after_carried_successor_advances",
+      "history_sequence": 5,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": 5}
+      ],
+      "retained_receipt_workflow_task_turn": {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": null},
+      "retained_receipt_carried_lease_usable": false
+    },
+    {
+      "id": "terminal_activation_precedes_terminal_event",
+      "history_sequence": 6,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 6}
+      ],
+      "activation": {
+        "schema_version": 1,
+        "turn_sequence": 1,
+        "effective_history_sequence": 5,
+        "added_sdk_behavior_flags": ["example.replay-order-v1"]
+      },
+      "terminal_history_sequence": 6
+    },
+    {
+      "id": "legacy_history_has_no_turn_projection",
+      "history_sequence": 4
+    }
+  ]
+}

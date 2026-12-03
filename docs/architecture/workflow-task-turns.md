@@ -1,0 +1,117 @@
+# Workflow task turns
+
+The SDK behavior flag and staged patch contracts use the same run-local turn
+record. `workflow_task_turn` identifies the turn in a live workflow-task claim.
+`workflow_task_turns` is the ordered record of turns in replay history and
+exports. A claim and a history response for that claim use the same turn
+identity. The following is a closed turn.
+
+```json
+{"turn_sequence": 7, "history_start_sequence": 31, "history_end_sequence": 35}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `turn_sequence` | Positive run-local ordinal. New tracked runs start at 1. An advancing completion permits the next ordinal. Continue-as-new restarts numbering in its new run. |
+| `history_start_sequence` | Inclusive run history cut at the first claim of this turn. Zero identifies an empty history. The cut is stable across a replacement attempt and retained delivery. |
+| `history_end_sequence` | Inclusive run history cut at the successful advancing completion. It is `null` while the turn is open. The producer records the integer cut in the same transaction as the completion. |
+
+Complete projections are ordered by consecutive ordinals and have at most one
+open turn at the tail. The end of a closed turn is greater than or equal to its
+start. The next start is greater than or equal to the previous end. Inputs can
+append history between turns. A completion without a history write can close
+a turn at its start, and the successor can start at that same position. Neither
+the history cut nor the command cursor identifies the turn by itself.
+
+## Producer authority
+
+Create or resume the open turn under the same run and lease authority as the
+claim. Serialize claims that can advance the same tracked run. An update can
+be admitted or validated while a turn is open. Its execution waits if it
+would advance a different turn. A retained checkpoint can write history while
+leaving the open turn unchanged. A replacement physical task carries the same
+logical turn even when the replaced row is marked complete. A rejected
+completion, a lease loss and an incompatibility release leave the turn open.
+A read-only query does not create or advance a turn. A successful completion
+that advances the workflow
+closes exactly one turn, even if no command or event was written. A terminal
+workflow completion closes its turn without creating a successor.
+
+Materialize a carried successor after the emitting turn closes, in the same
+transaction. An exact completion retry returns the original receipt and
+successor projection even if the successor has since advanced. Replaying that
+projection grants no lease. Deliver or re-deliver the carried lease only while
+it remains valid under the existing lease checks. An admitted exact poll retry
+returns the original claim projection. A new attempt for the same turn can
+have a later physical claim snapshot. Its original start cut still sets the
+inherited flag state. Staged patch readiness follows the separate claim and
+commit rules in the [staged patch contract](staged-workflow-patches.md).
+
+An accepted input may appear inside a turn's history range before any turn
+applies it. Bind each durable replay-visible application to its applying
+`turn_sequence`. `workflow_task_turn_inputs` carries the associations ordered
+by `history_sequence`, for example `{ "history_sequence": 4, "turn_sequence": 2 }`.
+The history sequence
+references the existing portable application event when it exists, or the
+input outcome that the workflow applied when the application has no separate
+event. The referenced event and turn must exist in the same run. An outcome
+may precede its applying turn's start. It must not follow that turn's committed
+end. Each reference appears once, even when several turns can see that event.
+A producer records the association atomically with the application, including
+applications committed by retained checkpoints. History projections and
+integrity-protected exports preserve this association alongside the turn
+records. Claim metadata for an unapplied input remains separate from the
+recorded association.
+
+A worker stays in the logical turn after it consumes the final recorded
+command and only advances at the replay boundary for that turn. A live claim
+gives the current turn explicitly. An offline reader selects turns by ordinal
+and dispatches recorded applications to their associated turns, including
+across empty command ranges. A reader refuses missing or inconsistent
+application evidence when a history requires it.
+
+Paginated history for a claim pins the recorded turn view to the same run and
+claim history snapshot used for the events. Turn pagination progresses by
+ordinal or an equivalent bounded cursor across equal history cuts and pages
+with no events. A retained checkpoint can supply a new snapshot for the same
+open turn. A page must not include a successor from a later claim's view.
+
+## SDK behavior flags
+
+The negotiated completion proposal is `sdk_behavior_flags`. A successful
+advancing completion that adds flags appends one `SdkBehaviorFlagsActivated`
+event. Its payload carries `schema_version` (`1`), `turn_sequence`,
+`effective_history_sequence`, and `added_sdk_behavior_flags`. The effective
+position is the activation event's own run history sequence. It may precede
+the turn's end, for example when a terminal event follows it. An accepted
+activation belongs to the emitting turn. A replay of that turn uses the flag
+set inherited at its start. A successor uses additions committed by earlier
+turns whose effective positions are at or before its start. The live claim's
+`effective_sdk_behavior_flags` carries that same set. A retained or refused
+completion adds no flags.
+
+## Compatibility
+
+Treat this projection as a candidate for an additive worker-protocol minor.
+Advertise claim and history support only after both paths are implemented and
+qualified. Flag authoring and staged patch rollout retain their independent
+capability and readiness checks. The numeric worker-protocol minor belongs to
+the producer integration that publishes the capability.
+
+An absent turn projection in a legacy history carries no ordinal evidence.
+Never synthesize ordinals from physical task rows, task IDs, event count or
+command count. Begin with runs tracked from their first claim. Existing runs
+retain legacy behavior until a compatible upgrade path can prove the required
+boundary history. If a history requires turns, a missing or inconsistent
+projection is invalid. An older reader must be fenced out before receiving
+work that depends on the projection.
+
+A portable export revision that carries turns includes the ordered records in
+its integrity-protected data. It preserves the original history positions and
+ordinals when supported targets import the bundle. An unsupported target
+refuses the revision before creating runnable work. On an import that restores
+an open turn, the ready continuation binds to that preserved ordinal. An
+export preserves gaps in a partial or pruned history. The proposed
+[record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
+[vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
+the candidate format independently of the producer's storage layout.
