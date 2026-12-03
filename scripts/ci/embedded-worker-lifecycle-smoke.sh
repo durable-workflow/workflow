@@ -157,7 +157,26 @@ run_recovery() {
     php "$fixture/verify-recovery.php" "$case_evidence" "$case" > "$case_evidence/result.json"
 }
 
+run_cancellation() {
+    local case=cancel-observation case_evidence="$evidence/cancel-observation"
+    export DW_V2_ACTIVITY_TASK_LEASE_SECONDS=300 DW_V2_MATCHING_ROLE_QUEUE_WAKE=false
+    prepare_case "$case"
+    seed_activity
+    start_worker "$case_evidence"
+    await_callback "$case_evidence" started
+    php "$fixture/inspect.php" cancel "$case" > "$case_evidence/request.json"
+    await_callback "$case_evidence" request_observed
+    kill -TERM "$worker_pid"
+    seed_activity
+    await_worker_exit
+    wait "$worker_pid"
+    worker_pid=
+    php "$fixture/inspect.php" snapshot "$case" > "$case_evidence/cancelled.json"
+    php "$fixture/verify-cancellation.php" "$case_evidence" > "$case_evidence/result.json"
+}
+
 run_drain sigterm-drain started
 run_drain terminal-report classified_failure
 run_recovery expiry
 run_recovery stale-report
+run_cancellation

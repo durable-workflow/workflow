@@ -55,6 +55,15 @@ if ($mode === 'start') {
     exit;
 }
 
+if ($mode === 'cancel') {
+    $command = $stub->requestCancellation('synthetic lifecycle cancellation', 30);
+    if (! $command->accepted()) {
+        throw new RuntimeException('The lifecycle cancellation request was refused.');
+    }
+    emitLifecycleEvidence(['accepted' => true, 'observed_ns' => hrtime(true)]);
+    exit;
+}
+
 if ($mode !== 'snapshot') {
     throw new LogicException('Unknown embedded lifecycle inspection mode.');
 }
