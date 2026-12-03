@@ -1800,6 +1800,13 @@ final class WorkflowExecutor
         WorkflowContinuation $frame,
         WorkflowHistoryEvent|WorkflowTimer $timer,
     ): ?WorkflowTaskStep {
+        if (WorkflowTaskTurns::tracking($run)) {
+            if (! $timer instanceof WorkflowHistoryEvent) {
+                throw new LogicException('A tracked workflow timer requires its recorded outcome.');
+            }
+            WorkflowTaskTurns::recordOutcomeApplication($run, $task, $timer);
+        }
+
         $workflow = $frame->workflow;
         $workflowExecution = $frame->execution;
         $current = &$frame->current;
