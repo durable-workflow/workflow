@@ -720,6 +720,27 @@ class BuildWorkflowTrustTest(unittest.TestCase):
         self.assertNotIn("--configuration", self.unit_coverage_launcher)
         self.assertIn("--contract=resources/v2-unit-coverage-contract.json", self.unit_coverage_launcher)
 
+    def test_release_candidate_requires_installed_embedded_replay(self) -> None:
+        preflight = self.job_source("preflight")
+        self.assertIn("REPLAY_DISPATCH: ${{ inputs.embedded_release_replay }}", preflight)
+        self.assertIn("github.event.pull_request.base.sha", preflight)
+        self.assertIn("github.event.before", preflight)
+        self.assertIn('git rev-parse --verify "refs/tags/$baseline^{commit}"', preflight)
+        replay = self.job_source("embedded-release-replay")
+        self.assertIn("if: needs.preflight.outputs.replay_required == 'true'", replay)
+        self.assertIn('git archive --format=zip --prefix=workflow/ HEAD', replay)
+        self.assertIn("scripts/ci/verify-release-archive.py", replay)
+        self.assertIn("repository: durable-workflow/.github", replay)
+        self.assertRegex(replay, r"WORKFLOW_CORPUS_REVISION: [a-f0-9]{40}\n")
+        self.assertIn('test "$(git -C .embedded-release-corpus rev-parse HEAD)" = "$WORKFLOW_CORPUS_REVISION"', replay)
+        self.assertIn('test -f "$retained/manifest.json"', replay)
+        self.assertIn("run: bash scripts/ci/upgrade-php.sh prepare 8.3 laravel", replay)
+        self.assertIn("run: bash scripts/ci/release-replay-php.sh", replay)
+        self.assertIn("embedded-release-replay", workflow_job_needs(self.build, "build"))
+        build = self.job_source("build")
+        self.assertIn("REPLAY_RESULT: ${{ needs.embedded-release-replay.result }}", build)
+        self.assertIn("true:success|false:skipped", build)
+
     def test_pull_request_tracing_is_independent_and_required(self) -> None:
         self.assertEqual({"preflight"}, workflow_job_ancestors(self.build, "pr-tracing"))
         self.assertNotIn("pr-tracing", workflow_job_ancestors(self.build, "pr-unit-contracts"))
