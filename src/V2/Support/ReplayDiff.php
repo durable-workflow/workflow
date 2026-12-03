@@ -7,6 +7,7 @@ namespace Workflow\V2\Support;
 use Throwable;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Exceptions\HistoryEventShapeMismatchException;
+use Workflow\V2\Exceptions\RecordedPayloadDecodeException;
 use Workflow\V2\Models\WorkflowFailure;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
@@ -106,6 +107,16 @@ final class ReplayDiff
     {
         try {
             $state = $this->replayer->replay($run);
+        } catch (RecordedPayloadDecodeException $failure) {
+            return $this->report(
+                status: self::STATUS_FAILED,
+                reason: RecordedPayloadDecodeException::REASON,
+                context: $context,
+                error: [
+                    'failure' => $failure->failure(),
+                    'message' => $failure->getMessage(),
+                ],
+            );
         } catch (HistoryEventShapeMismatchException $mismatch) {
             $source = $mismatch->workflowSource();
 

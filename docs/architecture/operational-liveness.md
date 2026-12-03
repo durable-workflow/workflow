@@ -498,6 +498,27 @@ Frozen `liveness_state` values:
 - `workflow_replay_blocked` — the run's history cannot be replayed
   by the current engine build; a compatible worker or a manual
   repair is required.
+  A task blocked on a recorded payload exposes `replay_blocked_failure`
+  in the task view. Its `payload_type_mismatch` reason is accompanied by
+  the history sequence, event type, and a fixed codec error when the
+  failure qualifies for a portable code. Restore the compatible reader or
+  the original external object, then request repair on the same run. The
+  hold keeps committed workflow history available while repair is pending.
+  A size-only discrepancy with a matching digest retains
+  `source_codec_error: external_payload_size_mismatch` and has no
+  normalized digest code. If the fetched object's SHA-256 differs, the
+  fault uses `external_payload_sha256_mismatch`.
+  Embedded activity and child results and signal waits return mixed
+  values, so their conformance controls exercise the Avro decoder or
+  external-object verification. A committed update also checks the
+  receiving method's declared argument kind before invoking it.
+  Signal faults point to the associated `SignalReceived` history sequence.
+  If replay fails while reading a separate `SignalApplied` copy, it also
+  reports its `payload_sequence` and the expected `payload_sha256` for an
+  external object. Use that history event to locate the reference to repair.
+  Older applied records without a retained receipt use their own sequence.
+  Offline verification checks a pending input at the open wait without
+  applying it. Ordinary queries continue to use only committed applications.
 - `activity_running_without_task` — an activity attempt is running
   with no workflow task enqueued; the task is deferred to avoid
   duplication, and the attempt completion re-enqueues the next

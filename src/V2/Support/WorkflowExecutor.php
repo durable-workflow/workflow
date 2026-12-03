@@ -41,6 +41,7 @@ use Workflow\V2\Exceptions\ConditionWaitDefinitionMismatchException;
 use Workflow\V2\Exceptions\DurableOperationCancelledException;
 use Workflow\V2\Exceptions\ExternalSignalRefusedException;
 use Workflow\V2\Exceptions\HistoryEventShapeMismatchException;
+use Workflow\V2\Exceptions\RecordedPayloadDecodeException;
 use Workflow\V2\Exceptions\StructuralLimitExceededException;
 use Workflow\V2\Exceptions\UnresolvedWorkflowFailureException;
 use Workflow\V2\Exceptions\UnsupportedWorkflowYieldException;
@@ -4277,14 +4278,10 @@ final class WorkflowExecutor
         /** @var WorkflowCommand|null $command */
         $command = $run->commands
             ->filter(
-                static fn (WorkflowCommand $command): bool => $command->command_type === CommandType::Signal
+                fn (WorkflowCommand $command): bool => $command->command_type === CommandType::Signal
                     && $command->status === CommandStatus::Accepted
                     && $command->applied_at === null
-                    && WorkflowPayloadDecoder::commandTargetName($command, [
-                        'workflow_id' => $run->workflow_instance_id,
-                        'run_id' => $run->id,
-                        'signal_name' => $signalCall->name,
-                    ]) === $signalCall->name
+                    && $this->pendingSignalName($run, $command) === $signalCall->name
             )
             ->sort(static function (WorkflowCommand $left, WorkflowCommand $right): int {
                 $leftSequence = $left->command_sequence ?? PHP_INT_MAX;
@@ -4319,6 +4316,14 @@ final class WorkflowExecutor
         return $event;
     }
 
+    private function pendingSignalName(WorkflowRun $run, WorkflowCommand $command): ?string
+    {
+        $received = $this->signalReceivedEventForCommand($run, $command);
+
+        return $this->stringValue($received?->payload['signal_name'] ?? null)
+            ?? RecordedPayload::read($received, $command->targetName(...), $run);
+    }
+
     private function applySignal(
         WorkflowRun $run,
         WorkflowTask $task,
@@ -4329,17 +4334,26 @@ final class WorkflowExecutor
         ?array $parallelMetadata = null,
     ): WorkflowHistoryEvent {
         $version = RunPayloadProtection::version($run);
+        $received = $this->signalReceivedEventForCommand($run, $command);
         if ($version === null) {
-            $value = $this->signalPayloadValue($run, $command, $signalCall->name);
+            $value = RecordedPayload::read(
+                $received,
+                fn (): mixed => $this->signalPayloadValue($run, $command, $signalCall->name, $received),
+                $run,
+            );
         } else {
             if (($command->protectedSignal()['version'] ?? null) !== $version) {
                 throw new PayloadProtectionException('payload_protection_required');
             }
-            RunPayloadProtection::signalValue(
-                $version,
-                $run->namespace,
-                $command->payload_codec ?? 'avro',
-                $command->payload,
+            RecordedPayload::read(
+                $received,
+                static fn (): mixed => RunPayloadProtection::signalValue(
+                    $version,
+                    $run->namespace,
+                    $command->payload_codec ?? 'avro',
+                    $received->payload['arguments'] ?? $command->payload,
+                ),
+                $run,
             );
         }
         $signal = WorkflowSignal::query()
@@ -4480,52 +4494,50 @@ final class WorkflowExecutor
 
     private function signalValue(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
     {
-        $version = RunPayloadProtection::version($run);
-        if ($version !== null) {
-            return RunPayloadProtection::signalValue(
-                $version,
-                $run->namespace,
-                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
-                $event->payload['arguments'] ?? null,
+        return RecordedPayload::readSignal($event, function () use ($event, $run): mixed {
+            $version = RunPayloadProtection::version($run);
+            if ($version !== null) {
+                return RunPayloadProtection::signalValue(
+                    $version,
+                    $run->namespace,
+                    $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
+                    $event->payload['arguments'] ?? null,
+                );
+            }
+
+            $serialized = ExternalPayloads::payloadBlob(
+                $event->payload['value'] ?? null,
+                $run?->payload_codec,
+                $run?->namespace,
             );
-        }
 
-        $serialized = ExternalPayloads::payloadBlob(
-            $event->payload['value'] ?? null,
-            $run?->payload_codec,
-            $run?->namespace,
-        );
+            if (! is_string($serialized)) {
+                return null;
+            }
 
-        if (! is_string($serialized)) {
-            return null;
-        }
-
-        return WorkflowPayloadDecoder::unserializeWithRun($serialized, $run, [
-            'workflow_id' => $run?->workflow_instance_id,
-            'run_id' => $run?->id,
-            'event_id' => $event->id,
-            'signal_name' => $this->stringValue($event->payload['signal_name'] ?? null),
-        ]);
+            return $this->unserializePayloadWithRun($serialized, $run);
+        }, $run);
     }
 
-    private function signalPayloadValue(WorkflowRun $run, WorkflowCommand $command, string $signalName): mixed
-    {
-        if (is_string($command->payload) && ExternalPayloads::isStoredReference($command->payload)) {
-            $blob = ExternalPayloads::resolveStoredPayload(
-                $command->payload,
-                $command->payload_codec,
-                $run->namespace,
-            );
+    private function signalPayloadValue(
+        WorkflowRun $run,
+        WorkflowCommand $command,
+        string $signalName,
+        ?WorkflowHistoryEvent $received,
+    ): mixed {
+        $stored = $received->payload['arguments'] ?? null;
+        $blob = ExternalPayloads::payloadBlob($stored, $command->payload_codec, $run->namespace);
+        $external = is_string($command->payload) && ExternalPayloads::isStoredReference($command->payload);
+        if ($blob === null && $external) {
+            $blob = ExternalPayloads::resolveStoredPayload($command->payload, $command->payload_codec, $run->namespace);
+        }
+        if ($blob !== null) {
             $decoded = Serializer::unserializeWithCodec($command->payload_codec ?? $run->payload_codec, $blob);
             $arguments = is_array($decoded)
-                ? RunCommandContract::acceptedSignalArguments($run, $signalName, $decoded)
+                ? ($external ? RunCommandContract::acceptedSignalArguments($run, $signalName, $decoded) : $decoded)
                 : [];
         } else {
-            $arguments = WorkflowPayloadDecoder::commandArguments($command, [
-                'workflow_id' => $command->workflow_instance_id,
-                'run_id' => $command->workflow_run_id,
-                'signal_name' => $signalName,
-            ]);
+            $arguments = $command->payloadArguments();
         }
 
         if ($arguments === []) {
@@ -5738,6 +5750,10 @@ final class WorkflowExecutor
         ?int $failedStepSequence = null,
         bool $advanceTurn = true,
     ): void {
+        if ($throwable instanceof RecordedPayloadDecodeException) {
+            throw $throwable;
+        }
+
         if ($throwable instanceof WorkflowCancellationRequestedException
             && is_string($run->cancellation_request_command_id)) {
             $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.', $advanceTurn);
@@ -6506,36 +6522,8 @@ final class WorkflowExecutor
     private function activityResult(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
     {
         ExecutionTracing::linkOutcome($run, $event);
-        $serialized = ExternalPayloads::payloadBlob(
-            $event->payload['result'] ?? null,
-            $this->stringValue($event->payload['payload_codec'] ?? null) ?? $this->stringValue(
-                $run?->payload_codec ?? null
-            ),
-            is_string($run?->namespace) ? $run->namespace : null,
-        );
 
-        $version = RunPayloadProtection::version($run);
-        if ($version !== null) {
-            return RunPayloadProtection::open(
-                $version,
-                $run->namespace,
-                $this->stringValue($event->payload['payload_codec'] ?? null) ?? $run->payload_codec ?? 'avro',
-                'activity_result',
-                $serialized ?? throw new PayloadProtectionException('payload_protection_required'),
-            );
-        }
-
-        if ($serialized === null) {
-            return null;
-        }
-
-        $codec = $this->stringValue($event->payload['payload_codec'] ?? null);
-
-        if ($codec !== null) {
-            return Serializer::unserializeWithCodec($codec, $serialized);
-        }
-
-        return $this->unserializePayloadWithRun($serialized, $run);
+        return RecordedPayload::activityResult($event, $run);
     }
 
     private function sideEffectResult(WorkflowHistoryEvent $event, ?WorkflowRun $run = null): mixed
@@ -7714,39 +7702,7 @@ final class WorkflowExecutor
 
                 $method = WorkflowDefinition::resolveUpdateTarget($workflow::class, $target)['method'] ?? $target;
 
-                $serializedArguments = $event->payload['arguments'] ?? null;
-                $version = RunPayloadProtection::version($run);
-                if ($version !== null) {
-                    $arguments = RunPayloadProtection::inputArguments(
-                        $version,
-                        $run->namespace,
-                        $run->payload_codec ?? CodecRegistry::defaultCodec(),
-                        'update_input',
-                        $serializedArguments,
-                    );
-                } else {
-                    $arguments = is_string($serializedArguments)
-                        ? WorkflowPayloadDecoder::unserializeWithRun($serializedArguments, $run, [
-                            'workflow_id' => $run->workflow_instance_id,
-                            'run_id' => $run->id,
-                            'event_id' => $event->id,
-                            'update_name' => $target,
-                            'workflow_command_id' => $command?->id,
-                        ])
-                        : ($command === null
-                            ? null
-                            : WorkflowPayloadDecoder::commandArguments($command, [
-                                'workflow_id' => $run->workflow_instance_id,
-                                'run_id' => $run->id,
-                                'event_id' => $event->id,
-                                'update_name' => $target,
-                            ]));
-                }
-
-                $parameters = $workflow->resolveMethodDependencies(
-                    is_array($arguments) ? array_values($arguments) : [],
-                    new ReflectionMethod($workflow, $method),
-                );
+                $parameters = RecordedPayload::updateParameters($run, $event, $command, $workflow, $method);
 
                 $receives = UpdateMessageReceives::fromPayload(is_array($event->payload) ? $event->payload : []);
 

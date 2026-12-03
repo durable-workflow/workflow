@@ -98,6 +98,44 @@ final class ConditionWaitInputOrder
      */
     public static function updateAcceptedSequence(WorkflowRun $run, ?string $updateId, ?string $commandId): ?int
     {
+        $accepted = self::updateAcceptedEvent($run, $updateId, $commandId);
+
+        return $accepted?->sequence === null ? null : (int) $accepted->sequence;
+    }
+
+    /**
+     * The history sequence of the acceptance behind a recorded UpdateApplied.
+     *
+     * History without a matching UpdateAccepted falls back to the applied
+     * record itself, which is never earlier than the acceptance.
+     */
+    public static function appliedUpdateAcceptedSequence(WorkflowRun $run, WorkflowHistoryEvent $applied): ?int
+    {
+        $accepted = self::appliedUpdateAcceptedEvent($run, $applied) ?? $applied;
+
+        return $accepted->sequence === null ? null : (int) $accepted->sequence;
+    }
+
+    public static function appliedUpdateAcceptedEvent(
+        WorkflowRun $run,
+        WorkflowHistoryEvent $applied
+    ): ?WorkflowHistoryEvent {
+        $updateId = $applied->payload['update_id'] ?? null;
+
+        return self::updateAcceptedEvent(
+            $run,
+            is_string($updateId) && $updateId !== '' ? $updateId : null,
+            is_string($applied->workflow_command_id) && $applied->workflow_command_id !== ''
+                ? $applied->workflow_command_id
+                : null,
+        );
+    }
+
+    private static function updateAcceptedEvent(
+        WorkflowRun $run,
+        ?string $updateId,
+        ?string $commandId,
+    ): ?WorkflowHistoryEvent {
         if ($updateId === null && $commandId === null) {
             return null;
         }
@@ -111,26 +149,7 @@ final class ConditionWaitInputOrder
                 )
         );
 
-        return $accepted?->sequence === null ? null : (int) $accepted->sequence;
-    }
-
-    /**
-     * The history sequence of the acceptance behind a recorded UpdateApplied.
-     *
-     * History without a matching UpdateAccepted falls back to the applied
-     * record itself, which is never earlier than the acceptance.
-     */
-    public static function appliedUpdateAcceptedSequence(WorkflowRun $run, WorkflowHistoryEvent $applied): ?int
-    {
-        $updateId = $applied->payload['update_id'] ?? null;
-
-        return self::updateAcceptedSequence(
-            $run,
-            is_string($updateId) && $updateId !== '' ? $updateId : null,
-            is_string($applied->workflow_command_id) && $applied->workflow_command_id !== ''
-                ? $applied->workflow_command_id
-                : null,
-        ) ?? ($applied->sequence === null ? null : (int) $applied->sequence);
+        return $accepted;
     }
 
     private function evaluate(int $sequence): void

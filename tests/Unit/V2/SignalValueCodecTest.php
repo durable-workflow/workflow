@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Unit\V2;
 
 use Orchestra\Testbench\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Exceptions\WorkflowPayloadDecodeException;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
@@ -36,9 +38,12 @@ final class SignalValueCodecTest extends TestCase
         $this->assertSame($value, $this->invokeSignalValue($event, $run));
     }
 
-    public function testSignalValueRejectsJsonTaggedPayloadWithRunCodec(): void
+    #[DataProvider('signalSequences')]
+    public function testSignalValueRejectsJsonTaggedPayloadWithRunCodec(?int $sequence): void
     {
         $event = new WorkflowHistoryEvent();
+        $event->event_type = HistoryEventType::SignalApplied;
+        $event->sequence = $sequence;
         $event->payload = [
             'value' => '{"count":3}',
         ];
@@ -66,9 +71,12 @@ final class SignalValueCodecTest extends TestCase
         $this->assertSame($value, $this->invokeSignalValue($event, null));
     }
 
-    public function testSignalValueDoesNotSniffUntaggedJsonWhenRunCodecUnavailable(): void
+    #[DataProvider('signalSequences')]
+    public function testSignalValueDoesNotSniffUntaggedJsonWhenRunCodecUnavailable(?int $sequence): void
     {
         $event = new WorkflowHistoryEvent();
+        $event->event_type = HistoryEventType::SignalApplied;
+        $event->sequence = $sequence;
         $event->payload = [
             'value' => '{"legacy":"payload"}',
         ];
@@ -76,6 +84,12 @@ final class SignalValueCodecTest extends TestCase
         $this->expectException(WorkflowPayloadDecodeException::class);
 
         $this->invokeSignalValue($event, null);
+    }
+
+    public static function signalSequences(): iterable
+    {
+        yield 'no sequence' => [null];
+        yield 'recorded signal' => [4];
     }
 
     public function testSignalValueReturnsNullForMissingSerializedValue(): void

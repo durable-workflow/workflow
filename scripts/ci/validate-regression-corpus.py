@@ -173,6 +173,7 @@ OFFICIAL_BINDING_CONSUMER_SUPPORT = {
         "tests/Fixtures/V2/TestConstructorInjectionWorkflow.php",
         "tests/Fixtures/V2/TestTracingReplayActivity.php",
         "tests/Fixtures/V2/TestTracingReplayWorkflow.php",
+        "tests/Fixtures/V2/TestRestoredActivityPayloadWorkflow.php",
         "tests/Fixtures/V2/TestEntryArgumentsMismatchWorkflow.php",
         "tests/Fixtures/V2/TestPortableLocalActivityIdentityWorkflow.php",
         "tests/Fixtures/V2/TestPortableDescriptorReferencesWorkflow.php",

@@ -45,13 +45,24 @@ final class ExternalPayloadStorage
         }
 
         $data = $driver->get($reference->uri);
+        $digestMatches = hash_equals($reference->sha256, hash('sha256', $data));
 
         if (strlen($data) !== $reference->sizeBytes) {
-            throw new ExternalPayloadIntegrityException('External payload size does not match its reference.');
+            throw new ExternalPayloadIntegrityException(
+                'External payload size does not match its reference.',
+                codecError: $digestMatches
+                    ? ExternalPayloadIntegrityException::SIZE_MISMATCH
+                    : ExternalPayloadIntegrityException::SHA256_MISMATCH,
+                referenceSha256: $reference->sha256,
+            );
         }
 
-        if (! hash_equals($reference->sha256, hash('sha256', $data))) {
-            throw new ExternalPayloadIntegrityException('External payload hash does not match its reference.');
+        if (! $digestMatches) {
+            throw new ExternalPayloadIntegrityException(
+                'External payload hash does not match its reference.',
+                codecError: ExternalPayloadIntegrityException::SHA256_MISMATCH,
+                referenceSha256: $reference->sha256,
+            );
         }
 
         self::rememberVerified($cacheKey, $data);

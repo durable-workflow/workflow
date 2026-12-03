@@ -4689,6 +4689,53 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $this->assertRecordedFanOutHistory($fixture, $workflow);
     }
 
+    public function testRestoredActivityPayloadCorpusReportsTheMalformedProjection(): void
+    {
+        $file = dirname(__DIR__, 2) . '/Fixtures/V2/ReplayRegression/restored-activity-payload-map-cold-replay.json';
+        if (! is_file($file)) {
+            // The corpus policy also runs the current tests against the
+            // unmodified baseline before adding each new fixture.
+            self::markTestSkipped('The restored payload corpus case is absent.');
+        }
+
+        self::stopWorkers();
+        config([
+            'queue.default' => 'database',
+        ]);
+        Queue::fake();
+        $fixture = json_decode((string) file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+        // The live start below writes its own receipt at sequence 1.
+        $fixture['history'] = array_slice($fixture['history'], 1);
+        $run = $this->createRunFromFixture($fixture);
+        $run->load('historyEvents');
+        $event = $run->historyEvents->firstWhere('event_type', HistoryEventType::ActivityCompleted);
+        $this->assertInstanceOf(WorkflowHistoryEvent::class, $event);
+        $original = $event->getRawOriginal();
+        $payload = $event->payload;
+        $payload['result']['blob'] = 'AA==';
+        $event->forceFill([
+            'payload' => $payload,
+        ]);
+
+        $replay = new ReplayDiff();
+        $fault = $replay->diffRun($run);
+        $this->assertSame('failed', $fault['status']);
+        $this->assertSame('payload_type_mismatch', $fault['reason']);
+        $this->assertSame([
+            'reason' => 'payload_type_mismatch',
+            'sequence' => 5,
+            'event_type' => 'ActivityCompleted',
+            'codec_error' => 'invalid_avro_payload',
+        ], $fault['error']['failure']);
+        $this->assertSame($original, $event->fresh()->getRawOriginal());
+
+        $fresh = $run->fresh(['historyEvents']);
+        $this->assertSame('replayed', $replay->diffRun($fresh)['status']);
+        $this->runReadyWorkflowTask($fresh);
+        $this->assertSame(RunStatus::Completed, $run->fresh()->status);
+        $this->assertSame($fixture['expected']['result'], WorkflowStub::loadRun($run->id)->output());
+    }
+
     /**
      * @param array<string, mixed> $fixture
      */
