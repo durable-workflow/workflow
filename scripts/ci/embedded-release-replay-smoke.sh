@@ -75,14 +75,24 @@ verify_offline() {
   php "$fixture/inspect.php" offline "$family" "$bundle" "$label-report.json" > "$label-outcome.json"
 }
 
+capture_history() {
+  local identifier=$1 output=$2
+  local private_export="$scratch/export.json"
+  php artisan workflow:v2:history-export "$identifier" --no-interaction --output="$private_export" > /dev/null
+  if grep -Fq -- "$scratch/" "$private_export"; then
+    printf 'The history export includes the local application path.\n' >&2
+    return 1
+  fi
+  mv -- "$private_export" "$output"
+}
+
 capture_reordered_completion() {
   local database=$1 output=$2
   export DB_DATABASE="$database"
   mkdir -- "$output/controls"
   php "$fixture/inspect.php" replace-completion-result single-activity > "$output/reordered-binding.json"
   php "$fixture/inspect.php" resume single-activity
-  php artisan workflow:v2:history-export release-replay-single-activity --no-interaction \
-    > "$output/controls/reorder-after-restart.json"
+  capture_history release-replay-single-activity "$output/controls/reorder-after-restart.json"
 }
 
 verify_reordered_completion() {
@@ -123,7 +133,7 @@ qualify() {
   php "$fixture/inspect.php" resume "$family"
   worker "$output/writer-finish.pid"
   php "$fixture/inspect.php" finish "$family" > "$output/writer-live.json"
-  php artisan workflow:v2:history-export "release-replay-$family" --no-interaction --output="$output/history.json" > /dev/null
+  capture_history "release-replay-$family" "$output/history.json"
   php "$fixture/project.php" "$output/history.json" "$output/checkpoint.json" > "$output/writer-portable.json"
   verify_offline "$family" "$output/history.json" "$output/writer-offline"
 
@@ -139,7 +149,7 @@ qualify() {
   worker "$output/replacement.pid"
   php "$fixture/inspect.php" finish "$family" > "$output/reader-live.json"
   cmp "$output/writer-live.json" "$output/reader-live.json"
-  php artisan workflow:v2:history-export "release-replay-$family" --no-interaction --output="$output/reader-history.json" > /dev/null
+  capture_history "release-replay-$family" "$output/reader-history.json"
   php "$fixture/project.php" "$output/reader-history.json" "$output/reader-checkpoint.json" > "$output/reader-portable.json"
   cmp "$output/writer-portable.json" "$output/reader-portable.json"
   test "$(cat "$output/writer-start.pid")" != "$(cat "$output/replacement.pid")"
