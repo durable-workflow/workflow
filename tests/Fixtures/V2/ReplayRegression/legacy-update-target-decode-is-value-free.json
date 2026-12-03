@@ -1,0 +1,124 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "legacy-update-target-decode-is-value-free",
+  "protocol_version": "1.20",
+  "bindings": ["php"],
+  "consumers": ["workflow-fiber-runner"],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestUpdateWorkflow",
+    "arguments": [],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-12-03T00:00:01.000000Z",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "SignalWaitOpened",
+      "recorded_at": "2026-12-03T00:00:02.000000Z",
+      "payload": {
+        "signal_name": "name-provided",
+        "signal_wait_id": "legacy-update-target-signal-wait",
+        "sequence": 1
+      }
+    },
+    {
+      "sequence": 3,
+      "event_type": "UpdateAccepted",
+      "recorded_at": "2026-12-03T00:00:03.000000Z",
+      "payload": {
+        "workflow_command_id": "legacy-update-target-command",
+        "update_id": "legacy-update-target-update",
+        "update_name": "approve",
+        "arguments": "wwHioz3/VYAiNwwEAgEKBmFwaQA="
+      }
+    },
+    {
+      "sequence": 4,
+      "event_type": "UpdateApplied",
+      "recorded_at": "2026-12-03T00:00:04.000000Z",
+      "payload": {
+        "workflow_command_id": "legacy-update-target-command",
+        "update_id": "legacy-update-target-update",
+        "update_name": "approve",
+        "arguments": "wwHioz3/VYAiNwwEAgEKBmFwaQA=",
+        "sequence": 1
+      }
+    },
+    {
+      "sequence": 5,
+      "event_type": "UpdateCompleted",
+      "recorded_at": "2026-12-03T00:00:05.000000Z",
+      "payload": {
+        "workflow_command_id": "legacy-update-target-command",
+        "update_id": "legacy-update-target-update",
+        "update_name": "approve",
+        "sequence": 1,
+        "result": "wwHioz3/VYAiNw4EEGFwcHJvdmVkAgEMZXZlbnRzDAQKDnN0YXJ0ZWQKIGFwcHJvdmVkOnllczphcGkAAA=="
+      }
+    },
+    {
+      "sequence": 6,
+      "event_type": "SignalReceived",
+      "recorded_at": "2026-12-03T00:00:06.000000Z",
+      "payload": {
+        "signal_id": "legacy-update-target-signal",
+        "signal_name": "name-provided",
+        "signal_wait_id": "legacy-update-target-signal-wait",
+        "arguments": "wwHioz3/VYAiNwwCCgxUYXlsb3IA",
+        "payload_codec": "avro"
+      }
+    },
+    {
+      "sequence": 7,
+      "event_type": "SignalApplied",
+      "recorded_at": "2026-12-03T00:00:07.000000Z",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "name-provided",
+        "signal_wait_id": "legacy-update-target-signal-wait",
+        "value": "wwHioz3/VYAiNwoMVGF5bG9y"
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": {
+      "approved": true,
+      "events": ["started", "approved:yes:api", "signal:Taylor"],
+      "workflow_id": "regression-corpus-legacy-update-target-decode-is-value-free",
+      "run_id": "regression-corpus-run-legacy-update-target-decode-is-value-free"
+    },
+    "commands": [{"type": "complete_workflow"}]
+  },
+  "legacy_update_target_decode": {
+    "update": "approve",
+    "update_arguments": [true, "api"],
+    "signal": "name-provided",
+    "signal_arguments": ["Taylor"],
+    "malformed_command_payload": "wwHioz3/VYAiNwoydG9rX2xpdmVfNDExMTExMTExMQ==",
+    "payload_text": "tok_live_4111111111",
+    "exception": "Workflow\\V2\\Exceptions\\WorkflowPayloadDecodeException",
+    "message": "Failed to decode workflow command payload (invalid_avro_payload).",
+    "diagnostics": {
+      "codec": "avro",
+      "exception_type": "Workflow\\Serializers\\CodecDecodeException",
+      "codec_error": "invalid_avro_payload"
+    },
+    "diagnostic_keys": [
+      "codec",
+      "codec_error",
+      "event_id",
+      "exception_type",
+      "run_id",
+      "workflow_command_id",
+      "workflow_id"
+    ],
+    "run_status": "waiting"
+  }
+}

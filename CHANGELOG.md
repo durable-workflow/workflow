@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Keep workflow payload decode warnings and exceptions free of application
+  payload bytes. Diagnostics retain workflow and event identity, codec
+  metadata, and a fixed failure code. `WorkflowPayloadDecodeException` no
+  longer carries the decoder error as its previous exception, and its message
+  no longer includes codec or decoder text. Callers that inspected either
+  should read `context['exception_type']` and `context['codec_error']`
+  instead. (#1405)
+
 ## 2.48.3
 
 - Avoid a PostgreSQL deadlock when an activity effect is admitted while a

@@ -1293,8 +1293,9 @@ silent replay skips. When v2 decodes a persisted signal/update history
 payload or a queued signal/update command payload, the worker logs a
 `Workflow payload decode failed.` warning with workflow-scoped context:
 `workflow_id`, `run_id`, `event_id` or `workflow_command_id`,
-`signal_name` or `update_name`, `codec`, `exception_type`, and a short
-`payload_head` prefix for triage.
+`signal_name` or `update_name`, `codec`, `exception_type`, a fixed
+`codec_error`, and the history sequence when known. Decode diagnostics
+omit payload bytes and the decoder's original message and cause.
 
 The default policy is fail-visible: replay surfaces
 `Workflow\V2\Exceptions\WorkflowPayloadDecodeException`, and worker

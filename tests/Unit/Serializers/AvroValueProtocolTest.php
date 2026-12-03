@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Serializers;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Database\ModelIdentifier;
+use Illuminate\Support\Facades\Facade;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Workflow\Serializers\Avro;
@@ -13,6 +15,8 @@ use Workflow\Serializers\AvroMapValue;
 use Workflow\Serializers\CodecDecodeException;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Exceptions\WorkflowPayloadDecodeException;
+use Workflow\V2\Support\WorkflowPayloadDecoder;
 
 final class AvroValueProtocolTest extends TestCase
 {
@@ -336,6 +340,65 @@ final class AvroValueProtocolTest extends TestCase
         } catch (InvalidArgumentException|CodecDecodeException $exception) {
             self::assertIsString($error);
             self::assertStringContainsString($error, $exception->getMessage());
+
+            if ($operation === 'decode_reject' && is_string($expected) && $expected !== '') {
+                // A rejected payload's application value must not reach the diagnostic (#1405).
+                self::assertStringNotContainsString($expected, $exception->getMessage(), $fixture['id']);
+                self::assertStringNotContainsString(substr($expected, 0, 8), $exception->getMessage(), $fixture['id']);
+                self::assertWorkflowDecoderRejectsWithoutPayloadBytes($wire, $expected, $fixture['id']);
+            }
+        }
+    }
+
+    /**
+     * The workflow decoder wraps this codec rejection for replay and its warning.
+     */
+    private static function assertWorkflowDecoderRejectsWithoutPayloadBytes(
+        string $wire,
+        string $expected,
+        string $id,
+    ): void {
+        $logger = new class() {
+            /**
+             * @var list<array{message: string, context: array<string, mixed>}>
+             */
+            public array $warnings = [];
+
+            /**
+             * @param array<string, mixed> $context
+             */
+            public function warning(string $message, array $context = []): void
+            {
+                $this->warnings[] = [
+                    'message' => $message,
+                    'context' => $context,
+                ];
+            }
+        };
+        $container = new Container();
+        $container->instance('log', $logger);
+        $previousApplication = Facade::getFacadeApplication();
+        Facade::clearResolvedInstance('log');
+        Facade::setFacadeApplication($container);
+
+        try {
+            WorkflowPayloadDecoder::unserializeWithRun($wire, null, [
+                'receiver_name' => 'codec fixture',
+            ]);
+            self::fail("Expected the workflow decoder to reject {$id}.");
+        } catch (WorkflowPayloadDecodeException $exception) {
+            self::assertNull($exception->getPrevious(), $id);
+            self::assertSame('invalid_avro_payload', $exception->context['codec_error'] ?? null, $id);
+            self::assertArrayNotHasKey('payload_head', $exception->context, $id);
+            self::assertCount(1, $logger->warnings, $id);
+            self::assertSame($exception->context, $logger->warnings[0]['context'], $id);
+
+            $diagnostics = $exception->getMessage() . json_encode($exception->context, JSON_THROW_ON_ERROR);
+            self::assertStringNotContainsString(substr($wire, 0, 16), $diagnostics, $id);
+            self::assertStringNotContainsString(substr($expected, 0, 8), $diagnostics, $id);
+        } finally {
+            Facade::clearResolvedInstance('log');
+            Facade::setFacadeApplication($previousApplication);
         }
     }
 
