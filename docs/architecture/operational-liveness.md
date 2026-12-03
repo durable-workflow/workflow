@@ -498,6 +498,12 @@ Frozen `liveness_state` values:
 - `workflow_replay_blocked` — the run's history cannot be replayed
   by the current engine build; a compatible worker or a manual
   repair is required.
+  A task blocked on a recorded payload exposes `replay_blocked_failure`
+  in the task view. Its `payload_type_mismatch` reason is accompanied by
+  the history sequence, event type, and a fixed codec error. Restore the
+  compatible reader or the original external object, then request repair
+  on the same run. The hold keeps committed workflow history available
+  while repair is pending.
 - `activity_running_without_task` — an activity attempt is running
   with no workflow task enqueued; the task is deferred to avoid
   duplication, and the attempt completion re-enqueues the next

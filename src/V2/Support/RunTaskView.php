@@ -150,6 +150,11 @@ final class RunTaskView
                         'replay_blocked_reason' => $replayBlocked
                             ? self::stringValue($task->payload['replay_blocked_reason'] ?? null)
                             : null,
+                        'replay_blocked_failure' => $replayBlocked && is_array(
+                            $task->payload['replay_blocked_failure'] ?? null
+                        )
+                            ? $task->payload['replay_blocked_failure']
+                            : null,
                         'replay_blocked_workflow_sequence' => $replayBlocked
                             ? self::intValue($task->payload['replay_blocked_workflow_sequence'] ?? null)
                             : null,
@@ -791,6 +796,7 @@ final class RunTaskView
             'replay_blocked_current_condition_definition_fingerprint' => null,
             'replay_blocked_expected_history_shape' => null,
             'replay_blocked_recorded_event_types' => [],
+            'replay_blocked_failure' => null,
             'created_at' => null,
             'updated_at' => null,
         ];

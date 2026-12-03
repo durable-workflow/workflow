@@ -17,6 +17,7 @@ use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Exceptions\PromotedBuildUnavailableException;
+use Workflow\V2\Exceptions\RecordedPayloadDecodeException;
 use Workflow\V2\Interceptors\WorkerInterceptors;
 use Workflow\V2\Interceptors\WorkflowTaskInterceptorFailed;
 use Workflow\V2\Models\WorkflowRun;
@@ -256,6 +257,11 @@ final class RunWorkflowTask implements ShouldQueue
         } catch (WorkflowTaskInterceptorFailed $failure) {
             $continuation?->disable('workflow_task_interceptor_failed');
             $nextTask = WorkerInterceptors::releaseFailedTask($this->taskId, $failure);
+        } catch (RecordedPayloadDecodeException $failure) {
+            $continuation?->disable(RecordedPayloadDecodeException::REASON);
+            $this->recordPayloadReplayHold($failure);
+
+            return null;
         } catch (Throwable $throwable) {
             $continuation?->disable('transaction_failure');
             if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
@@ -345,6 +351,44 @@ final class RunWorkflowTask implements ShouldQueue
             $this->projectRun($run->fresh(['instance', 'tasks', 'activityExecutions', 'failures']));
 
             return $task;
+        });
+    }
+
+    private function recordPayloadReplayHold(RecordedPayloadDecodeException $failure): void
+    {
+        // The execution transaction rolled back any work attempted before the
+        // recorded decode failed. Fence the hold against a replacement claim.
+        SqliteTransaction::forTask($this->taskId, function () use ($failure): void {
+            /** @var WorkflowTask|null $task */
+            $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)
+                ->lockForUpdate()
+                ->find($this->taskId);
+            if ($task === null || ! EmbeddedLocalActivityScope::owns($task)) {
+                return;
+            }
+
+            /** @var WorkflowRun $run */
+            $run = ConfiguredV2Models::query('run_model', WorkflowRun::class)
+                ->lockForUpdate()
+                ->findOrFail($task->workflow_run_id);
+            if ($run->status->isTerminal()) {
+                return;
+            }
+
+            $task->forceFill([
+                'status' => TaskStatus::Failed,
+                'leased_at' => null,
+                'lease_owner' => null,
+                'lease_expires_at' => null,
+                'last_error' => $failure->getMessage(),
+                'payload' => [
+                    ...($task->payload ?? []),
+                    'replay_blocked' => true,
+                    'replay_blocked_reason' => RecordedPayloadDecodeException::REASON,
+                    'replay_blocked_failure' => $failure->failure(),
+                ],
+            ])->save();
+            $this->projectRun($run->fresh(['instance', 'tasks', 'activityExecutions', 'failures']));
         });
     }
 

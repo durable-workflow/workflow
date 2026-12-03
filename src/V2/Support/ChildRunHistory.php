@@ -674,11 +674,14 @@ final class ChildRunHistory
             $payload = self::outputPayloadForChildRun($childRun);
         }
 
-        return self::unserializeOutputPayload(
-            $payload,
-            $childRun,
-            self::stringValue($resolutionEvent->payload['payload_codec'] ?? null),
-            $parentRun,
+        return RecordedPayload::read(
+            $resolutionEvent,
+            static fn (): mixed => self::unserializeOutputPayload(
+                $payload,
+                $childRun,
+                self::stringValue($resolutionEvent->payload['payload_codec'] ?? null),
+                $parentRun,
+            ),
         );
     }
 
