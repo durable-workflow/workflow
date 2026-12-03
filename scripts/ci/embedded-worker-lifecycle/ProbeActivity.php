@@ -13,10 +13,6 @@ use Workflow\V2\Support\RunActivityView;
 
 final class ProbeActivity extends Activity
 {
-    private const OBSERVATION_INTERVAL_MS = 50;
-
-    private const REQUEST_BUDGET_MS = 250;
-
     public function handle(string $case): string
     {
         $directory = getenv('WORKFLOW_LIFECYCLE_PROBE_DIR');
@@ -67,8 +63,12 @@ final class ProbeActivity extends Activity
         $deadline = hrtime(true) + 15_000_000_000;
         $requestSeen = false;
         $deliverySeen = false;
-        $run = WorkflowRun::query()->findOrFail($this->runId());
-        $run->getConnection()->getPdo()->exec('PRAGMA busy_timeout = ' . self::REQUEST_BUDGET_MS);
+        $budget = json_decode((string) file_get_contents($directory . '/observation-budget.json'), true, flags: JSON_THROW_ON_ERROR);
+        $connection = 'workflow_lifecycle_observer';
+        config(["database.connections.$connection" => array_replace(config('database.connections.sqlite'), [
+            'busy_timeout' => $budget['observation_request_timeout_ms'],
+        ])]);
+        $run = WorkflowRun::on($connection)->findOrFail($this->runId());
         while (hrtime(true) < $deadline) {
             $started = hrtime(true);
             $run = $run->fresh(['historyEvents', 'activityExecutions']);
@@ -85,7 +85,7 @@ final class ProbeActivity extends Activity
                 ->firstWhere('id', $this->activityId());
             $attempt = collect($activity['attempts'] ?? [])->firstWhere('id', $this->attemptId());
             $requestMs = (hrtime(true) - $started) / 1_000_000;
-            if ($requestMs > self::REQUEST_BUDGET_MS) {
+            if ($requestMs > $budget['observation_request_timeout_ms']) {
                 throw new RuntimeException('A cancellation observation query exceeded its declared budget.');
             }
             if ($deliverySeen && ($attempt['cancel_requested'] ?? false) === true
@@ -95,14 +95,11 @@ final class ProbeActivity extends Activity
                     'cancel_requested' => true,
                     'can_continue' => false,
                     'request_ms' => $requestMs,
-                    'observation_interval_ms' => self::OBSERVATION_INTERVAL_MS,
-                    'observation_request_timeout_ms' => self::REQUEST_BUDGET_MS,
-                    'callback_cleanup_timeout_ms' => 100,
                 ]);
 
                 return 'observed cancellation';
             }
-            usleep(self::OBSERVATION_INTERVAL_MS * 1000);
+            usleep($budget['observation_interval_ms'] * 1000);
         }
 
         throw new RuntimeException('The activity did not observe canonical cancellation.');

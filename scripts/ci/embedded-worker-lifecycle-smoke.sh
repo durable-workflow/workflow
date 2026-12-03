@@ -7,6 +7,9 @@ installed_app="$(realpath "${WORKFLOW_LIFECYCLE_APP:?Set the installed Laravel a
 version=${WORKFLOW_LIFECYCLE_VERSION:?Set the installed Workflow version}
 reference=${WORKFLOW_LIFECYCLE_REFERENCE:?Set the installed Workflow reference}
 evidence=${WORKFLOW_LIFECYCLE_EVIDENCE_DIR:?Set a new lifecycle evidence directory}
+workflow_archive=${WORKFLOW_LIFECYCLE_WORKFLOW_ARCHIVE_SHA256:?Set the installed Workflow archive SHA-256}
+laravel_archive=${WORKFLOW_LIFECYCLE_LARAVEL_ARCHIVE_SHA256:?Set the installed Laravel archive SHA-256}
+[[ "$workflow_archive" =~ ^[0-9a-f]{64}$ && "$laravel_archive" =~ ^[0-9a-f]{64}$ ]]
 mkdir -p -- "$(dirname -- "$evidence")"
 mkdir -- "$evidence"
 evidence="$(realpath "$evidence")"
@@ -83,7 +86,7 @@ await_worker_exit() {
 }
 
 run_drain() {
-    local case=$1 phase=$2 sent exited status=0
+    local case=$1 phase=$2 sent draining exited status=0
     local case_evidence="$evidence/$case"
     prepare_case "$case"
     php "$fixture/inspect.php" start after-drain
@@ -96,6 +99,7 @@ run_drain() {
 
     sent="$(monotonic_ns)"
     kill -TERM "$worker_pid"
+    draining="$(monotonic_ns)"
     touch "$case_evidence/release-$case"
     await_worker_exit
     wait "$worker_pid" || status=$?
@@ -105,7 +109,7 @@ run_drain() {
     php "$fixture/inspect.php" snapshot "$case" > "$case_evidence/active.json"
     php "$fixture/inspect.php" snapshot after-drain > "$case_evidence/waiting.json"
     php "$fixture/inspect.php" queue > "$case_evidence/queued-after-drain.json"
-    php "$fixture/verify-drain.php" "$case_evidence" "$case" "$sent" "$exited" "$status" \
+    php "$fixture/verify-drain.php" "$case_evidence" "$case" "$sent" "$draining" "$exited" "$status" \
         > "$case_evidence/result.json"
 }
 
@@ -161,6 +165,7 @@ run_cancellation() {
     local case=cancel-observation case_evidence="$evidence/cancel-observation"
     export DW_V2_ACTIVITY_TASK_LEASE_SECONDS=300 DW_V2_MATCHING_ROLE_QUEUE_WAKE=false
     prepare_case "$case"
+    cp "$fixture/observation-budget.json" "$case_evidence/"
     seed_activity
     start_worker "$case_evidence"
     await_callback "$case_evidence" started
@@ -180,3 +185,4 @@ run_drain terminal-report classified_failure
 run_recovery expiry
 run_recovery stale-report
 run_cancellation
+php "$fixture/write-receipts.php" "$evidence" "$workflow_archive" "$laravel_archive" > "$evidence/receipt.json"

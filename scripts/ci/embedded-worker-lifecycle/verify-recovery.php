@@ -39,9 +39,44 @@ $reports = array_values(array_filter($observations, static fn (array $row): bool
 $expectedReports = $case === 'stale-report' ? [2, 1] : [2];
 requireRecovery(array_column($reports, 'attempt') === $expectedReports, 'The callback reports did not reach the requested boundary.');
 
+$receipt = null;
 if ($case === 'stale-report') {
     $before = json_decode((string) file_get_contents($directory . '/before-stale-report.json'), true, flags: JSON_THROW_ON_ERROR);
     requireRecovery($before === $snapshot, 'Returning the old callback changed the settled workflow history.');
+    $original = $starts[0]['attempt_id'];
+    $replacement = $starts[1]['attempt_id'];
+    $runId = $snapshot['run_id'];
+    $receipt = [
+        'run_id' => $runId,
+        'activity_id' => $starts[0]['activity_id'],
+        'original_attempt' => [
+            'id' => $original,
+            'owner' => $snapshot['attempt_owners'][$original],
+            'number' => $starts[0]['attempt'],
+            'callbacks' => 1,
+        ],
+        'replacement_attempt' => [
+            'id' => $replacement,
+            'owner' => $snapshot['attempt_owners'][$replacement],
+            'number' => $starts[1]['attempt'],
+            'callbacks' => 1,
+        ],
+        'retry' => [
+            'reason' => $retries[0]['retry_reason'],
+            'activity_id' => $retries[0]['activity_id'],
+            'attempt_id' => $retries[0]['attempt_id'],
+        ],
+        'terminal_outcomes' => [[
+            'run_id' => $runId,
+            'activity_id' => $outcomes[0]['activity_id'],
+            'attempt_id' => $outcomes[0]['attempt_id'],
+            'kind' => 'completed',
+        ]],
+        'stale_report' => [
+            'attempt_id' => $reports[1]['attempt_id'],
+            'recorded' => false,
+        ],
+    ];
 }
 
 echo json_encode([
@@ -51,4 +86,5 @@ echo json_encode([
     'callback_reports' => array_column($reports, 'attempt'),
     'durable_terminal_outcomes' => count($outcomes),
     'durable_attempt' => $outcomes[0]['attempt'],
+    'shared_receipt' => $receipt,
 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;

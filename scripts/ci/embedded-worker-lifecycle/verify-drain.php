@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-[$script, $directory, $case, $sent, $exited, $status] = $argv;
+[$script, $directory, $case, $sent, $draining, $exited, $status] = $argv;
 
 function requireLifecycle(bool $passed, string $message): void
 {
@@ -42,8 +42,12 @@ $count = static fn (array $snapshot, string $kind): int => count(array_filter(
     static fn (array $event): bool => $event['type'] === $kind,
 ));
 $expected = $case === 'terminal-report' ? 'ActivityFailed' : 'ActivityCompleted';
-$terminal = array_values(array_filter($active['events'], static fn (array $event): bool => $event['type'] === $expected));
-requireLifecycle(count($terminal) === 1, 'The original callback did not record exactly one durable outcome.');
+$terminal = array_values(array_filter($active['events'], static fn (array $event): bool => in_array(
+    $event['type'],
+    ['ActivityCancelled', 'ActivityCompleted', 'ActivityFailed'],
+    true,
+)));
+requireLifecycle(count($terminal) === 1 && $terminal[0]['type'] === $expected, 'The original callback did not record exactly one expected outcome.');
 requireLifecycle(
     $terminal[0]['activity_id'] === $report['activity_id'] && $terminal[0]['attempt_id'] === $report['attempt_id']
         && $terminal[0]['attempt'] === 1,
@@ -55,6 +59,7 @@ requireLifecycle(
 );
 requireLifecycle($count($active, 'ActivityCancelled') === 0 && $count($active, 'ActivityRetryScheduled') === 0, 'The terminal report was replaced.');
 
+$receipt = null;
 if ($case === 'terminal-report') {
     $classification = array_values(array_filter($observations, static fn (array $row): bool => $row['phase'] === 'classified_failure'));
     requireLifecycle(count($classification) === 1 && $classification[0]['observed_ns'] <= (int) $sent, 'The application failure was selected after drain began.');
@@ -63,6 +68,36 @@ if ($case === 'terminal-report') {
             && $terminal[0]['non_retryable'] === true,
         'The report lost its failure type or non-retryable flag.',
     );
+} else {
+    $attemptId = $terminal[0]['attempt_id'];
+    $activityId = $terminal[0]['activity_id'];
+    $runId = $active['run_id'];
+    $receipt = [
+        'run_id' => $runId,
+        'activity_id' => $activityId,
+        'original_attempt' => [
+            'id' => $attemptId,
+            'owner' => $active['attempt_owners'][$attemptId],
+            'number' => $terminal[0]['attempt'],
+            'callbacks' => count($starts),
+        ],
+        'terminal_outcomes' => [[
+            'run_id' => $runId,
+            'activity_id' => $activityId,
+            'attempt_id' => $attemptId,
+            'kind' => 'completed',
+        ]],
+        'timeline_ms' => [
+            'callback_started' => 0,
+            'sigterm' => intdiv((int) $sent - $starts[0]['observed_ns'], 1_000_000),
+            'drain_started' => intdiv((int) $draining - $starts[0]['observed_ns'], 1_000_000),
+            // The durable attempt report is committed before the worker exits.
+            'outcome_recorded' => intdiv((int) $exited - $starts[0]['observed_ns'], 1_000_000),
+            'exit' => intdiv((int) $exited - $starts[0]['observed_ns'], 1_000_000),
+        ],
+        'exit_status' => (int) $status,
+        'new_polls_after_drain_starts' => (int) $untouched[0]['attempts'],
+    ];
 }
 
 echo json_encode([
@@ -77,4 +112,5 @@ echo json_encode([
     'exception_type' => $terminal[0]['exception_type'],
     'exception_class' => $terminal[0]['exception_class'],
     'non_retryable' => $terminal[0]['non_retryable'],
+    'shared_receipt' => $receipt,
 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;

@@ -6,6 +6,7 @@ use App\EmbeddedLifecycle\ProbeWorkflow;
 use Composer\InstalledVersions;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
+use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\WorkflowStub;
@@ -69,10 +70,13 @@ if ($mode !== 'snapshot') {
 }
 
 $run = WorkflowRun::query()->findOrFail($stub->runId());
+$events = $run->historyEvents()->orderBy('sequence')->get();
+$attemptIds = $events->map(static fn (WorkflowHistoryEvent $event): ?string => $event->payload['activity_attempt_id'] ?? null)->filter()->unique();
 emitLifecycleEvidence([
     'run_id' => $run->id,
     'status' => $run->status->value,
-    'events' => $run->historyEvents()->orderBy('sequence')->get()->map(
+    'attempt_owners' => ActivityAttempt::query()->whereIn('id', $attemptIds)->pluck('lease_owner', 'id')->all(),
+    'events' => $events->map(
         static fn (WorkflowHistoryEvent $event): array => [
             'sequence' => (int) $event->sequence,
             'type' => $event->event_type->value,

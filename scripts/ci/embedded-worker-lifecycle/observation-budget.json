@@ -1,0 +1,5 @@
+{
+  "observation_interval_ms": 50,
+  "observation_request_timeout_ms": 250,
+  "callback_cleanup_timeout_ms": 0
+}
