@@ -7,7 +7,6 @@ namespace Workflow\V2\Support;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use ReflectionMethod;
-use TypeError;
 use Workflow\Serializers\CodecDecodeException;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\Serializers\Serializer;
@@ -102,7 +101,7 @@ final class RecordedPayload
     {
         try {
             return self::read(self::signalSource($event, $run), $read, $run, $event);
-        } catch (CodecDecodeException | InvalidArgumentException | TypeError $error) {
+        } catch (CodecDecodeException | InvalidArgumentException $error) {
             $code = str_starts_with($error->getMessage(), 'unsupported_payload_codec:')
                 ? 'unsupported_payload_codec' : 'invalid_avro_payload';
             $context = array_filter([
