@@ -336,6 +336,12 @@ final class AvroValueProtocolTest extends TestCase
         } catch (InvalidArgumentException|CodecDecodeException $exception) {
             self::assertIsString($error);
             self::assertStringContainsString($error, $exception->getMessage());
+
+            if ($operation === 'decode_reject' && is_string($expected) && $expected !== '') {
+                // A rejected payload's application value must not reach the diagnostic (#1405).
+                self::assertStringNotContainsString($expected, $exception->getMessage(), $fixture['id']);
+                self::assertStringNotContainsString(substr($expected, 0, 8), $exception->getMessage(), $fixture['id']);
+            }
         }
     }
 
