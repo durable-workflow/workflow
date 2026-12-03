@@ -417,6 +417,11 @@ class WorkflowCommand extends Model
             return CommandRequestIdentity::fromCommand($this);
         }
 
+        $targeted = $this->commandContext()['fault_backoff_repair'] ?? null;
+        if ($this->command_type === CommandType::Repair && is_string($targeted['request_id'] ?? null)) {
+            return $targeted['request_id'];
+        }
+
         if (is_string($this->request_id ?? null) && $this->request_id !== '') {
             return $this->request_id;
         }

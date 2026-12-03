@@ -1,0 +1,46 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "workflow-fault-backoff-repair-receipt",
+  "protocol_version": "1.23",
+  "bindings": ["php"],
+  "consumers": ["workflow-fiber-runner"],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestGreetingWorkflow",
+    "arguments": ["Retained repair receipt"],
+    "payload_codec": "avro"
+  },
+  "fault_backoff_repair": {
+    "request_id": "release-replay-retry",
+    "delay_seconds": 30,
+    "consecutive_faults": 2
+  },
+  "history": [
+    {
+      "id": null,
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "payload": {}
+    },
+    {
+      "id": null,
+      "sequence": 2,
+      "event_type": "RepairRequested",
+      "payload": {
+        "command_type": "repair",
+        "outcome": "repair_dispatched",
+        "task_type": "workflow"
+      }
+    }
+  ],
+  "expected": {
+    "completed": false,
+    "result": null,
+    "commands": [
+      {
+        "type": "schedule_activity",
+        "activity_type": "Tests\\Fixtures\\V2\\TestGreetingActivity"
+      }
+    ]
+  }
+}
