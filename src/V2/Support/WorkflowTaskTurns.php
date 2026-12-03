@@ -7,6 +7,7 @@ namespace Workflow\V2\Support;
 use Illuminate\Database\Query\Builder;
 use LogicException;
 use stdClass;
+use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 
@@ -20,6 +21,8 @@ use Workflow\V2\Models\WorkflowTask;
 final class WorkflowTaskTurns
 {
     public const TABLE = 'workflow_task_turns';
+
+    public const INPUTS_TABLE = 'workflow_task_turn_inputs';
 
     public const TRACKING_COLUMN = 'workflow_task_turn_tracking';
 
@@ -92,9 +95,33 @@ final class WorkflowTaskTurns
         }
     }
 
+    public static function recordApplication(WorkflowRun $run, ?WorkflowTask $task, WorkflowHistoryEvent $event): void
+    {
+        if ($task === null || $event->workflow_run_id !== $run->id || $event->workflow_task_id !== $task->id
+            || $event->getConnection() !== $run->getConnection()) {
+            throw new LogicException('A tracked input application requires its owning workflow task.');
+        }
+
+        $turn = self::openTurnForWriter($run, $task)->lockForUpdate()->value('turn_sequence');
+        if ($turn === null) {
+            throw new LogicException('Only the writer of the open workflow task turn can apply a tracked input.');
+        }
+
+        HistoryTransactionMeter::current()?->chargeRows(1);
+        $row = [
+            'workflow_run_id' => $run->id,
+            'history_sequence' => (int) $event->sequence,
+            'turn_sequence' => (int) $turn,
+        ];
+        $run->getConnection()
+            ->table(self::INPUTS_TABLE)->insert($row);
+    }
+
     public static function prune(WorkflowRun $run): void
     {
         if (self::tracking($run)) {
+            $run->getConnection()
+                ->table(self::INPUTS_TABLE)->where('workflow_run_id', $run->id)->delete();
             $run->getConnection()
                 ->table(self::TABLE)->where('workflow_run_id', $run->id)->delete();
         }

@@ -28,6 +28,7 @@ use Workflow\V2\Support\PendingSignalCloser;
 use Workflow\V2\Support\ServiceCallWorkflowDelivery;
 use Workflow\V2\Support\TerminalCancellationHistory;
 use Workflow\V2\Support\WorkflowSignalReadScope;
+use Workflow\V2\Support\WorkflowTaskTurns;
 
 class WorkflowHistoryEvent extends Model
 {
@@ -471,6 +472,10 @@ class WorkflowHistoryEvent extends Model
 
                     /** @var self $event */
                     $event = ConfiguredV2Models::query('history_event_model', self::class)->create($values);
+                    if (($eventType === HistoryEventType::SignalApplied || $eventType === HistoryEventType::UpdateApplied)
+                        && WorkflowTaskTurns::tracking($lockedRun)) {
+                        WorkflowTaskTurns::recordApplication($lockedRun, $taskModel, $event);
+                    }
                     ExecutionTracing::observeOutcome($lockedRun, $taskModel, $event);
 
                     $eventUpdates = [

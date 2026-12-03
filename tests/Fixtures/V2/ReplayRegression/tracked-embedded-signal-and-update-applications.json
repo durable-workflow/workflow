@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "tracked-embedded-signal-and-update-applications",
+  "protocol_version": "1.0",
+  "bindings": ["php"],
+  "consumers": ["workflow-fiber-runner", "workflow-executor"],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestSignalThenUpdateWorkflow",
+    "arguments": [],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-12-03T12:00:00.000000Z",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "SignalWaitOpened",
+      "recorded_at": "2026-12-03T12:00:01.000000Z",
+      "payload": {
+        "sequence": 1,
+        "signal_name": "advance",
+        "signal_wait_id": "advance-wait"
+      }
+    }
+  ],
+  "expected": {
+    "completed": false,
+    "result": null,
+    "commands": []
+  },
+  "embedded_input_application": {
+    "event_types": ["SignalApplied", "UpdateApplied", "SignalApplied"],
+    "turn_sequences": [2, 2, 3],
+    "workflow_events": ["started", "signal:Taylor", "approved:yes:manual", "finish"]
+  }
+}
