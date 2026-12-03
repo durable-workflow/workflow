@@ -14,6 +14,19 @@
       "last_command_sequence_after": 3
     },
     {
+      "id": "one_input_application_across_two_equal_cut_turns",
+      "history_sequence": 4,
+      "workflow_task_turns": [
+        {"turn_sequence": 1, "history_start_sequence": 4, "history_end_sequence": 4},
+        {"turn_sequence": 2, "history_start_sequence": 4, "history_end_sequence": 4}
+      ],
+      "workflow_task_turn_inputs": [
+        {"history_sequence": 4, "turn_sequence": 2}
+      ],
+      "last_command_sequence_before": 3,
+      "last_command_sequence_after": 3
+    },
+    {
       "id": "retained_checkpoint_and_replacement_attempt",
       "history_sequence": 4,
       "workflow_task_turns": [

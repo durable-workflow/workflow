@@ -42,13 +42,26 @@ can have a later physical claim snapshot. Its original start cut still sets
 the inherited flag state. Staged patch readiness follows the separate claim
 and commit rules in the [staged patch contract](staged-workflow-patches.md).
 
-An accepted input may appear inside a turn's history range without having
-been applied by that turn. Readers use the existing delivery and application
-records for input decisions. A worker stays in the logical turn after it
-consumes the final recorded command and only advances at the replay boundary
-for that turn. A live claim gives the current turn explicitly. The offline
-adapter must also demonstrate that it can select the recorded turn transitions,
-including across empty command ranges.
+An accepted input may appear inside a turn's history range before any turn
+applies it. Bind each durable replay-visible application to its applying
+`turn_sequence`. `workflow_task_turn_inputs` carries the associations ordered
+by `history_sequence`, for example `{ "history_sequence": 4, "turn_sequence": 2 }`.
+The history sequence
+references the existing portable application event when it exists, or the
+input outcome that the workflow applied when the application has no separate
+event. The referenced event belongs to the same run. Each reference appears
+once, even when several turns can see that event. A producer records the
+association atomically with the application, including applications committed
+by retained checkpoints. History projections and integrity-protected exports
+preserve this association alongside the turn records. Claim metadata for an
+unapplied input remains separate from the recorded association.
+
+A worker stays in the logical turn after it consumes the final recorded
+command and only advances at the replay boundary for that turn. A live claim
+gives the current turn explicitly. An offline reader selects turns by ordinal
+and dispatches recorded applications to their associated turns, including
+across empty command ranges. A reader refuses missing or inconsistent
+application evidence when a history requires it.
 
 ## SDK behavior flags
 
