@@ -86,6 +86,13 @@ different page from its input association. A refresh token starts a new
 snapshot for the same attempt. Earlier page tokens keep their original view
 while that lease remains valid.
 
+When the worker also negotiates sticky history suffixes, the claim can omit
+events through its previously acknowledged cache boundary. Turn records and
+input associations still cover the whole claim snapshot. The worker joins
+its cached event prefix to the suffix before checking the input references.
+A refresh starts with the full event stream so the worker can recover from a
+cache miss.
+
 ## SDK behavior flags
 
 The negotiated completion proposal is `sdk_behavior_flags`. A successful
