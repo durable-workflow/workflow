@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Queued embedded V2 activities can read canonical cancellation and attempt
+  authority through `Workflow\V2\ActivityCancellationObservation::current($this)`.
+  The observation follows the current callback's captured attempt. (#1404)
+
 ## 2.48.4
 
 - Keep workflow payload decode warnings and exceptions free of application

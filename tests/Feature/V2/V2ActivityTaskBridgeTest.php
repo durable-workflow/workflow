@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\V2;
 
+use Closure;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -13,6 +14,8 @@ use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Activity;
+use Workflow\V2\ActivityCancellationObservation;
 use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Contracts\ExternalPayloadStorageDriver;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
@@ -23,6 +26,7 @@ use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
+use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Models\ActivityAttempt;
 use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowHistoryEvent;
@@ -30,8 +34,10 @@ use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimelineEntry;
+use Workflow\V2\Support\ActivityCancellation;
 use Workflow\V2\Support\ActivityRecovery;
 use Workflow\V2\Support\ActivitySnapshot;
+use Workflow\V2\Support\ActivityTaskClaimer;
 use Workflow\V2\Support\ActivityTimeoutEnforcer;
 use Workflow\V2\Support\DefaultActivityTaskBridge;
 use Workflow\V2\Support\DefaultHistoryProjectionRole;
@@ -547,11 +553,20 @@ final class V2ActivityTaskBridgeTest extends TestCase
                 'backoff_seconds' => [0],
             ],
         ])->save();
-        $original = $this->bridge->claimStatus($task->id, 'lost-original');
+        [$original] = ActivityTaskClaimer::claim($task->id, 'lost-original');
+        $this->assertNotNull($original);
+        $this->assertInstanceOf(DefaultActivityTaskBridge::class, $this->bridge);
 
         Date::setTestNow($task->fresh()->lease_expires_at->copy()->addSecond());
         try {
-            $this->assertFalse($this->bridge->complete($original['activity_attempt_id'], 'late original')['recorded']);
+            $this->assertSame(
+                [
+                    'can_continue' => false,
+                    'cancel_requested' => false,
+                ],
+                $this->bridge->observeEmbeddedClaim($original)
+            );
+            $this->assertFalse($this->bridge->complete($original->attemptId(), 'late original')['recorded']);
             $retry = TaskRepair::recoverExistingTask($task->fresh(), $run->fresh());
             $this->assertInstanceOf(WorkflowTask::class, $retry);
             $this->assertSame(TaskType::Activity, $retry->task_type);
@@ -560,8 +575,15 @@ final class V2ActivityTaskBridgeTest extends TestCase
             $this->assertTrue($replacement['claimed']);
             $this->assertSame($execution->id, $replacement['activity_execution_id']);
             $this->assertSame($run->id, $replacement['workflow_run_id']);
-            $this->assertNotSame($original['activity_attempt_id'], $replacement['activity_attempt_id']);
-            $this->assertFalse($this->bridge->complete($original['activity_attempt_id'], 'stale original')['recorded']);
+            $this->assertNotSame($original->attemptId(), $replacement['activity_attempt_id']);
+            $this->assertSame(
+                [
+                    'can_continue' => false,
+                    'cancel_requested' => false,
+                ],
+                $this->bridge->observeEmbeddedClaim($original)
+            );
+            $this->assertFalse($this->bridge->complete($original->attemptId(), 'stale original')['recorded']);
             $this->assertTrue(
                 $this->bridge->complete($replacement['activity_attempt_id'], 'replacement result')['recorded']
             );
@@ -1486,6 +1508,62 @@ final class V2ActivityTaskBridgeTest extends TestCase
         $this->assertSame('attempt_not_found', $status['reason']);
     }
 
+    public function testEmbeddedCallbackObservesCanonicalCancellationWithoutChangingTheAttempt(): void
+    {
+        Queue::fake();
+        [$run, $execution, $task] = $this->createActivityTask();
+        $execution->forceFill([
+            'activity_class' => EmbeddedCancellationObservationActivity::class,
+        ])->save();
+        $observations = [];
+        $snapshots = [];
+        $activity = new EmbeddedCancellationObservationActivity(static function (Activity $activity) use (
+            $run,
+            $execution,
+            $task,
+            &$observations,
+            &$snapshots
+        ): void {
+            $snapshot = static fn (): array => [
+                $execution->fresh()
+                    ->getAttributes(),
+                $task->fresh()
+                    ->getAttributes(),
+                ActivityAttempt::query()->findOrFail($execution->fresh()->current_attempt_id)->getAttributes(),
+                WorkflowHistoryEvent::query()->where('workflow_run_id', $run->id)->count(),
+            ];
+
+            $run->forceFill([
+                'cancellation_requested_at' => now(),
+            ])->save();
+            $snapshots[] = $snapshot();
+            $observations[] = ActivityCancellationObservation::current($activity);
+            $snapshots[] = $snapshot();
+
+            DB::transaction(static fn () => ActivityCancellation::record($run, $execution->fresh(), $task->fresh()));
+            $snapshots[] = $snapshot();
+            $observations[] = ActivityCancellationObservation::current($activity);
+            $snapshots[] = $snapshot();
+        });
+        $this->app->instance(EmbeddedCancellationObservationActivity::class, $activity);
+
+        $this->assertSame('unavailable', ActivityCancellationObservation::current($activity)->reason);
+        (new RunActivityTask($task->id))->handle();
+        $this->assertSame('unavailable', ActivityCancellationObservation::current($activity)->reason);
+        $this->assertCount(2, $observations);
+        $this->assertTrue($observations[0]->canContinue);
+        $this->assertFalse($observations[0]->cancelRequested);
+        $this->assertNull($observations[0]->reason);
+        $this->assertFalse($observations[1]->canContinue);
+        $this->assertTrue($observations[1]->cancelRequested);
+        $this->assertSame('cancelled', $observations[1]->reason);
+        $this->assertSame($snapshots[0], $snapshots[1]);
+        $this->assertSame($snapshots[2], $snapshots[3]);
+        $this->assertSame(ActivityStatus::Cancelled, $execution->fresh()->status);
+        $this->assertSame(1, WorkflowHistoryEvent::query()->where('workflow_run_id', $run->id)
+            ->where('event_type', HistoryEventType::ActivityCancelled)->count());
+    }
+
     public function testHeartbeatRenewsLeaseAndRecords(): void
     {
         [$run, $execution, $task] = $this->createActivityTask();
@@ -1946,5 +2024,23 @@ final class V2ActivityTaskBridgeTest extends TestCase
         }
 
         @rmdir($directory);
+    }
+}
+
+final class EmbeddedCancellationObservationActivity extends Activity
+{
+    /**
+     * @param Closure(Activity): void $check
+     */
+    public function __construct(
+        private readonly Closure $check
+    ) {
+    }
+
+    public function handle(string $name): string
+    {
+        ($this->check)($this);
+
+        return $name;
     }
 }
