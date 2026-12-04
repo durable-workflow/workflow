@@ -86,11 +86,11 @@ final class LaravelDependencySecurityPolicyTest extends TestCase
         }
         foreach ([
             '12.68.9', '12.70.99', '12.71.99', '12.72.0', '12.73.99',
-            '13.29.9', '13.39.99', '13.40.99', '13.41.0', '13.42.99',
+            '13.29.9', '13.39.99', '13.40.99', '13.41.0', '13.42.99', '13.43.0', '13.44.0',
         ] as $version) {
             $this->assertFalse(Semver::satisfies($version, $constraint), "{$version} is below its floor");
         }
-        foreach (['12.74.0', '13.43.0'] as $version) {
+        foreach (['12.74.0', '13.44.1'] as $version) {
             $this->assertTrue(Semver::satisfies($version, $constraint), $version);
         }
         foreach ($policy['supported_majors'] as $major) {

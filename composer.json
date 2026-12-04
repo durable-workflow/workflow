@@ -60,7 +60,7 @@
     ],
     "require": {
         "php": "^8.2",
-        "laravel/framework": "^12.74.0|^13.43.0",
+        "laravel/framework": "^12.74.0|^13.44.1",
         "react/promise": "^2.9|^3.0",
         "apache/avro": "^1.12",
         "symfony/yaml": "^6.0|^7.0|^8.0"
@@ -87,7 +87,7 @@
             "dev-main": "2.0.x-dev"
         },
         "durable-workflow": {
-            "product-train": "2.48.4",
+            "product-train": "2.49.0",
             "laravel-embedded-upgrade-contract": "resources/laravel-embedded-upgrade-contract.json",
             "laravel-dependency-security-policy": "resources/laravel-dependency-security-policy.json"
         },

@@ -40,9 +40,28 @@ $expectedReports = $case === 'stale-report' ? [2, 1] : [2];
 requireRecovery(array_column($reports, 'attempt') === $expectedReports, 'The callback reports did not reach the requested boundary.');
 
 $receipt = null;
+$publicObservations = null;
 if ($case === 'stale-report') {
     $before = json_decode((string) file_get_contents($directory . '/before-stale-report.json'), true, flags: JSON_THROW_ON_ERROR);
     requireRecovery($before === $snapshot, 'Returning the old callback changed the settled workflow history.');
+    $replacementObservation = $reports[0]['public_observation'] ?? null;
+    $originalObservation = $reports[1]['public_observation'] ?? null;
+    if ($replacementObservation !== null || $originalObservation !== null
+        || getenv('WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION') === '1') {
+        requireRecovery($replacementObservation === [
+            'cancel_requested' => false,
+            'can_continue' => true,
+            'reason' => null,
+        ] && $originalObservation === [
+            'cancel_requested' => false,
+            'can_continue' => false,
+            'reason' => 'lease_lost',
+        ], 'The public callback observation did not distinguish the replacement from the stale attempt.');
+        $publicObservations = [
+            'original' => $originalObservation,
+            'replacement' => $replacementObservation,
+        ];
+    }
     $original = $starts[0]['attempt_id'];
     $replacement = $starts[1]['attempt_id'];
     $runId = $snapshot['run_id'];
@@ -86,5 +105,6 @@ echo json_encode([
     'callback_reports' => array_column($reports, 'attempt'),
     'durable_terminal_outcomes' => count($outcomes),
     'durable_attempt' => $outcomes[0]['attempt'],
+    'public_observations' => $publicObservations,
     'shared_receipt' => $receipt,
 ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;

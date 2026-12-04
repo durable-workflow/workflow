@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.49.0
 
 - Queued embedded V2 activities can read canonical cancellation and attempt
   authority through `Workflow\V2\ActivityCancellationObservation::current($this)`.
   The observation follows the current callback's captured attempt. (#1404)
+- Require Laravel 13.44.1 or newer on the 13.x line for the framework fix for
+  GHSA-c25c-x5r7-2v5m. Laravel 12 remains supported from 12.74.0.
 
 ## 2.48.4
 
