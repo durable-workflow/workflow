@@ -44,7 +44,6 @@ container worker-lifecycle bridge \
     --env DW_CI_CA_SHA256 --env SSL_CERT_FILE --env CURL_CA_BUNDLE --env GIT_SSL_CAINFO \
     --env COMPOSER_CAFILE --env SSL_CERT_DIR --env GIT_SSL_CAPATH --env COMPOSER_CAPATH \
     --env WORKFLOW_LIFECYCLE_VERSION --env WORKFLOW_LIFECYCLE_REFERENCE --env WORKFLOW_LIFECYCLE_LARAVEL_VERSION \
-    --env WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION \
     --env "WORKFLOW_LIFECYCLE_EVIDENCE_DIR=$state/work/worker-lifecycle-evidence" \
     --workdir /source --entrypoint /bin/bash "$image" -euc '
         composer() {

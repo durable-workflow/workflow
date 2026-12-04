@@ -23,10 +23,9 @@ observation request is bounded to 250 ms. The fixture returns inline with zero
 additional cleanup allowance. These settings govern the fixture's observation
 loop. Workflow's queue connection keeps its installed configuration.
 
-Qualify a release that supplies the public API with
-`WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION=1` when running
-`scripts/ci/install-embedded-worker-lifecycle.sh` for its exact package version.
-The cancellation case records the active attempt during a pending request and
-its stop after delivery. In `stale_report`, the replacement observes active
-authority and the original observes `lease_lost`. The durable outcome remains
-the replacement's result.
+The installed fixture requires the public API from Workflow 2.49.0 onward.
+For a local rehearsal with a development package, set
+`WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION=1`. The cancellation case records
+the active attempt during a pending request and its stop after delivery. In
+`stale_report`, the replacement observes active authority and the original
+observes `lease_lost`. The durable outcome remains the replacement's result.
