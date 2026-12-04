@@ -103,11 +103,12 @@ completion adds no flags.
 ## Negotiation and compatibility
 
 The candidate capability is `workflow_task_turns`, with minimum worker
-protocol `1.24`. A worker offers it in its registration's `capability_manifest`
-using `supported: true` and `minimum_protocol_version: "1.24"`. It can use
-the server's existing registration protocol to offer the capability. The
-producer acknowledges it in the registration response's `server_capabilities`
-only when both the claim and paginated history paths are qualified. An
+protocol `1.24`. A qualified producer advertises the capability in cluster
+discovery under `worker_protocol.server_capabilities`. A worker offers it in
+its registration's `capability_manifest` using `supported: true` and
+`minimum_protocol_version: "1.24"`. It uses the existing registration protocol
+to make the offer. The producer acknowledges it in the registration response's
+`server_capabilities` and selects protocol `1.24` in that response. An
 acknowledged worker requests `1.24` for the workflow claim and its history
 pages. Claim routing checks the registered capability and the request version
 before leasing work that requires turns.
