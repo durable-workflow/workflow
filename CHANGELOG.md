@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.49.0
 
 - Queued embedded V2 activities can read canonical cancellation and attempt
   authority through `Workflow\V2\ActivityCancellationObservation::current($this)`.

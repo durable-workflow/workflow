@@ -34,6 +34,9 @@ cd "$scratch"
 cp .env.example .env
 php artisan key:generate --no-interaction --force --quiet
 php "$fixture/inspect.php" version "$version" "$reference" > "$evidence/package.json"
+if [[ "${WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION:-0}" == 1 ]]; then
+    php -r 'require "vendor/autoload.php"; if (! class_exists(Workflow\V2\ActivityCancellationObservation::class)) { fwrite(STDERR, "The installed package must expose the public activity cancellation observation.\n"); exit(1); }'
+fi
 
 monotonic_ns() {
     php -r 'echo hrtime(true);'

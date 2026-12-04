@@ -22,6 +22,21 @@ if (! is_int($request) || ! is_int($delivery) || ! is_array($stopped)
     throw new RuntimeException('The callback did not observe the canonical cancellation state.');
 }
 
+$publicObservation = $stopped['public_observation'] ?? null;
+if ($publicObservation !== null || getenv('WORKFLOW_LIFECYCLE_REQUIRE_PUBLIC_OBSERVATION') === '1') {
+    if (($phases['request_observed']['public_observation'] ?? null) !== [
+        'cancel_requested' => false,
+        'can_continue' => true,
+        'reason' => null,
+    ] || $publicObservation !== [
+        'cancel_requested' => true,
+        'can_continue' => false,
+        'reason' => 'cancelled',
+    ]) {
+        throw new RuntimeException('The public callback observation did not distinguish a pending request from cancellation.');
+    }
+}
+
 $requestToDelivery = ($delivery - $request) / 1_000_000;
 $deliveryToStop = ($stopped['observed_ns'] - $delivery) / 1_000_000;
 $budget = json_decode((string) file_get_contents($directory . '/observation-budget.json'), true, flags: JSON_THROW_ON_ERROR);
@@ -51,7 +66,9 @@ $observation = [
 
 echo json_encode([
     'case' => 'cancel-observation',
-    'observation' => 'embedded activity operator view polled by the test callback',
+    'observation' => $publicObservation === null
+        ? 'embedded activity operator view polled by the test callback'
+        : 'public activity cancellation observation',
     'request_observed_to_delivery_ms' => $requestToDelivery,
     'delivery_to_callback_stop_ms' => $deliveryToStop,
     'callback_stop_budget_ms' => array_sum($budget),
