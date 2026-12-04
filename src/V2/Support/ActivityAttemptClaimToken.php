@@ -19,6 +19,11 @@ final class ActivityAttemptClaimToken
 {
     private const KEY_CONTEXT = 'durable-workflow/v2/activity-attempt-claim-token/v1';
 
+    public static function canIssue(): bool
+    {
+        return self::key() !== null;
+    }
+
     public static function issue(string $attemptId): ?string
     {
         $key = self::key();

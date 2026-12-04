@@ -719,7 +719,8 @@ before an adapter can claim automatic renewal.
 ## Remote activity-attempt settlement
 
 A successful `POST {webhooks}/activity-tasks/{taskId}/claim` returns an opaque
-`claim_token` with the new `activity_attempt_id`. Only the claim response
+`claim_token` with the new `activity_attempt_id` and a `private, no-store`
+cache policy. Only the successful claim response
 carries it. Status, history, poll and refusal responses never include it, and
 it is not stored. The token is derived from the attempt ID with a key derived
 from the application key, so each claim gets a distinct token. Rotating
@@ -734,7 +735,9 @@ detail, and records no outcome, heartbeat, lease renewal or audit history.
 The webhooks use the optional `Workflow\V2\Contracts\ClaimBoundActivityTaskBridge`
 role, which verifies the token inside the locked outcome or heartbeat mutation.
 A bound activity bridge that does not implement the role answers these routes
-with 501. Trusted in-process `ActivityTaskBridge` calls keep their original
+and the claim route with 501. An unusable application key makes the claim route
+return 503. Both configuration failures leave the activity available for claim.
+Trusted in-process `ActivityTaskBridge` calls keep their original
 contract. The lease owner is a worker label, not a settlement credential.
 
 An adapter holding the original worker-registration incarnation fence may call

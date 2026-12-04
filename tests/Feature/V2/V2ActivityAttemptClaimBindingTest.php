@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\TestCase;
+use Workflow\V2\Contracts\ActivityTaskBridge;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Jobs\RunWorkflowTask;
@@ -56,12 +57,43 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
             ->where('workflow_run_id', $workflow->runId())
             ->where('task_type', TaskType::Workflow->value)
             ->value('id');
-        $history = $this->getJson("/webhooks/workflow-tasks/{$workflowTaskId}/history", $this->headers());
+        $history = $this->getJson("/webhooks/workflow-tasks/{$workflowTaskId}/history", $this->headers())->assertOk();
         $this->assertStringNotContainsString($claimToken, (string) $history->getContent());
 
         foreach (WorkflowHistoryEvent::query()->where('workflow_run_id', $workflow->runId())->get() as $event) {
             $this->assertStringNotContainsString($claimToken, (string) json_encode($event->payload));
         }
+    }
+
+    public function testUnavailableClaimConfigurationDoesNotConsumeReadyWork(): void
+    {
+        $workflow = WorkflowStub::make(TestGreetingWorkflow::class, 'claim-token-unavailable');
+        $workflow->start('Taylor');
+        $task = $this->stageFirstActivityTask($workflow);
+        $path = "/webhooks/activity-tasks/{$task->id}/claim";
+        $request = ['lease_owner' => 'remote-worker-1'];
+
+        $key = config('app.key');
+        config(['app.key' => '']);
+        $this->postJson($path, $request, $this->headers())->assertStatus(503)->assertExactJson([
+            'claimed' => false,
+            'reason' => 'claim_token_unavailable',
+        ]);
+        config(['app.key' => $key]);
+        $this->assertSame(TaskStatus::Ready, $task->refresh()->status);
+        $this->assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
+
+        $bridge = $this->app->make(ActivityTaskBridge::class);
+        $this->mock(ActivityTaskBridge::class)->shouldNotReceive('claimStatus');
+        $this->postJson($path, $request, $this->headers())->assertStatus(501)->assertExactJson([
+            'claimed' => false,
+            'reason' => 'claim_bound_bridge_unavailable',
+        ]);
+        $this->app->instance(ActivityTaskBridge::class, $bridge);
+        $this->assertSame(TaskStatus::Ready, $task->refresh()->status);
+        $this->assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
+
+        $this->postJson($path, $request, $this->headers())->assertOk()->assertJsonPath('claimed', true);
     }
 
     public function testOnlyTheClaimTokenHolderCanCompleteTheAttempt(): void
@@ -192,6 +224,7 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
 
         $known->assertStatus(409)->assertJsonPath('reason', 'claim_mismatch');
         $unknown->assertStatus(409)->assertJsonPath('reason', 'claim_mismatch');
+        $this->assertSame($known->json(), $unknown->json());
     }
 
     public function testATokenIsBoundToItsOwnAttempt(): void
@@ -244,6 +277,8 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
         ], $this->headers())
             ->assertOk()
             ->assertJsonPath('claimed', true);
+        $this->assertTrue($claim->headers->hasCacheControlDirective('private'));
+        $this->assertTrue($claim->headers->hasCacheControlDirective('no-store'));
 
         return [$workflow, (string) $claim->json('activity_attempt_id'), (string) $claim->json('claim_token')];
     }

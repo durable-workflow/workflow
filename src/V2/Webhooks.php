@@ -1055,7 +1055,16 @@ final class Webhooks
     {
         self::guardTaskInScope($taskId);
 
-        $payload = ActivityTaskBridge::claimStatus($taskId, $leaseOwner);
+        $bridge = self::claimBoundActivityTaskBridge();
+        if ($bridge === null) {
+            return response()->json(['claimed' => false, 'reason' => 'claim_bound_bridge_unavailable'], 501);
+        }
+
+        if (! ActivityAttemptClaimToken::canIssue()) {
+            return response()->json(['claimed' => false, 'reason' => 'claim_token_unavailable'], 503);
+        }
+
+        $payload = $bridge->claimStatus($taskId, $leaseOwner);
         $payload = self::projectWorkerArgumentEnvelope($payload);
 
         // Only the caller that wins this claim learns the attempt's settlement
@@ -1071,7 +1080,8 @@ final class Webhooks
         };
 
         $response = response()
-            ->json($payload, $status);
+            ->json($payload, $status)
+            ->header('Cache-Control', 'private, no-store');
 
         if (is_int($payload['retry_after_seconds'] ?? null)) {
             $response->header('Retry-After', (string) $payload['retry_after_seconds']);
@@ -1085,6 +1095,10 @@ final class Webhooks
      */
     private static function activityAttemptStatusResponse(array $payload)
     {
+        if (($payload['reason'] ?? null) === 'claim_mismatch') {
+            $payload['activity_attempt_id'] = null;
+        }
+
         $status = match ($payload['reason'] ?? null) {
             'attempt_not_found' => 404,
             'claim_mismatch' => 409,
@@ -1132,6 +1146,10 @@ final class Webhooks
      */
     private static function activityAttemptOutcomeResponse(array $payload)
     {
+        if (($payload['reason'] ?? null) === 'claim_mismatch') {
+            $payload['task_id'] = null;
+        }
+
         $status = match ($payload['reason'] ?? null) {
             null => 200,
             'attempt_not_found' => 404,
