@@ -3,7 +3,7 @@
     "require": {
         "php": "^8.5",
         "durable-workflow/workflow": "2.5.23",
-        "laravel/framework": "13.43.0",
+        "laravel/framework": "13.45.0",
         "orchestra/testbench": "11.2.0"
     },
     "config": {
