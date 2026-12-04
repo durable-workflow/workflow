@@ -271,6 +271,50 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLea
         return $this->observeAttempt($attemptId, false);
     }
 
+    /**
+     * @internal Read canonical stop state against the original embedded claim.
+     * @return array{can_continue: bool, cancel_requested: bool}
+     */
+    public function observeEmbeddedClaim(ActivityTaskClaim $claim): array
+    {
+        return ConfiguredV2Models::connection()->transaction(static function () use ($claim): array {
+            $rows = self::lockedObservationRows($claim->attemptId());
+            $attempt = $rows['attempt'];
+            $execution = $rows['execution'];
+            $run = $rows['run'];
+            $task = $rows['task'];
+
+            $currentIdentity = [
+                'workflow_task_id' => $task?->id,
+                'workflow_run_id' => $run?->id,
+                'activity_execution_id' => $execution?->id,
+                'activity_attempt_id' => $execution?->current_attempt_id,
+                'attempt_number' => $execution?->attempt_count,
+                'lease_owner' => $task?->lease_owner,
+            ];
+            if ($attempt === null || $task === null
+                || $currentIdentity !== $claim->identity()
+                || self::nonEmptyString($task->lease_owner) === null
+                || $attempt->lease_owner !== $task->lease_owner
+                || $attempt->workflow_run_id !== $run?->id
+                || $attempt->attempt_number !== $task->attempt_count
+                || $task->task_type !== TaskType::Activity
+                || ($task->payload['activity_execution_id'] ?? null) !== $execution?->id) {
+                return [
+                    'can_continue' => false,
+                    'cancel_requested' => false,
+                ];
+            }
+
+            [$canContinue, $cancelRequested] = self::attemptContinuationState($attempt, $execution, $run, $task);
+
+            return [
+                'can_continue' => $canContinue,
+                'cancel_requested' => $cancelRequested,
+            ];
+        });
+    }
+
     public function heartbeat(string $attemptId, array $progress = []): array
     {
         return $this->observeAttempt($attemptId, true, HeartbeatProgress::normalizeForWrite($progress));

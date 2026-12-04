@@ -590,6 +590,19 @@ heartbeat deadline. Timeout enforcement rechecks the latest durable state under
 locks, so a stale scanner candidate cannot undo that valid renewal. Timeout and
 repair remain responsible for recovering work after refused late outcomes.
 
+## Embedded activity cancellation observation
+
+`Workflow\V2\ActivityCancellationObservation::current($this)` gives a running
+queued embedded activity an immutable, read-only observation of its original
+attempt. It exposes `cancelRequested`, `canContinue`, and `reason`.
+
+The reason is `null` while the attempt can continue, `cancelled` after canonical
+cancellation, `lease_lost` after the attempt loses authority, and `unavailable`
+outside a running queued callback, including direct and inline activity calls.
+An otherwise active attempt remains eligible while its cancellation request is
+pending. Keep using `heartbeat()` to report progress and renew the application
+heartbeat within its existing limits.
+
 ## Embedded activity heartbeat checkpoints
 
 A queued embedded V2 activity can call `$this->heartbeatCheckpoint($details)`

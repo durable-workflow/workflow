@@ -49,6 +49,32 @@ retain the original captured lease and outcome handling. They receive no new
 renewal authority. An activity retained by the runtime's explicit abandon policy
 can renew only within that policy's original recorded deadlines.
 
+## Observe cancellation during a queued callback
+
+Read the captured attempt between bounded units of work in a queued embedded
+V2 activity. Return from the callback when `canContinue` becomes false, after any
+application-local cleanup. The runtime decides which outcome can be recorded.
+
+```php
+use Workflow\V2\ActivityCancellationObservation;
+
+public function handle(array $batches): void
+{
+    foreach ($batches as $batch) {
+        if (! ActivityCancellationObservation::current($this)->canContinue) {
+            return;
+        }
+
+        $this->processBatch($batch);
+    }
+}
+```
+
+`cancelRequested` records canonical cancellation of the current attempt.
+`reason` distinguishes cancellation, loss of authority, and unavailable
+observation. Direct and inline activities have unavailable observation. Keep
+reporting application progress through the existing heartbeat API as needed.
+
 ## Activity effect admission
 
 Embedded V2 applications can opt in to experimental effect admission after

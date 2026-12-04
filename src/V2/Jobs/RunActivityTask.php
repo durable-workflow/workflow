@@ -26,6 +26,7 @@ use Workflow\V2\Support\ActivityOutcomeRecorder;
 use Workflow\V2\Support\ActivityRetryPolicy;
 use Workflow\V2\Support\ActivityTaskClaim;
 use Workflow\V2\Support\ActivityTaskClaimer;
+use Workflow\V2\Support\DefaultActivityTaskBridge;
 use Workflow\V2\Support\EmbeddedActivityLease;
 use Workflow\V2\Support\EntityReferenceArguments;
 use Workflow\V2\Support\EntryMethod;
@@ -51,9 +52,12 @@ final class RunActivityTask implements ShouldQueue
     public mixed $dispatchObservabilityContext = null;
 
     /**
-     * @var WeakMap<Activity, array{handle: ActivityEffectCapability, attempt: ActivityEffectAttempt}>|null
+     * @var WeakMap<Activity, array{
+     *     claim: ActivityTaskClaim,
+     *     effect: array{handle: ActivityEffectCapability, attempt: ActivityEffectAttempt}|null,
+     * }>|null
      */
-    private static ?WeakMap $activityEffects = null;
+    private static ?WeakMap $activityHandlers = null;
 
     public function __construct(
         public readonly string $taskId,
@@ -120,7 +124,18 @@ final class RunActivityTask implements ShouldQueue
      */
     public static function effectCapability(Activity $activity): ?ActivityEffectCapability
     {
-        return self::$activityEffects[$activity]['handle'] ?? null;
+        return self::$activityHandlers[$activity]['effect']['handle'] ?? null;
+    }
+
+    /**
+     * @internal Observe only the claim bound to this activity's running handler.
+     * @return array{can_continue: bool, cancel_requested: bool}|null
+     */
+    public static function observeCancellation(Activity $activity): ?array
+    {
+        $claim = self::$activityHandlers[$activity]['claim'] ?? null;
+
+        return $claim === null ? null : app(DefaultActivityTaskBridge::class)->observeEmbeddedClaim($claim);
     }
 
     /**
@@ -132,7 +147,7 @@ final class RunActivityTask implements ShouldQueue
         string $effectKey,
         mixed $intent,
     ): ActivityEffectResult {
-        $context = self::$activityEffects[$activity] ?? null;
+        $context = self::$activityHandlers[$activity]['effect'] ?? null;
         if ($context === null || $context['handle'] !== $handle) {
             return new ActivityEffectResult('unavailable');
         }
@@ -209,6 +224,7 @@ final class RunActivityTask implements ShouldQueue
                         $activity,
                         $entryMethod->getName(),
                         $arguments,
+                        $claim,
                         $effect,
                     ),
                 );
@@ -248,21 +264,21 @@ final class RunActivityTask implements ShouldQueue
         Activity $activity,
         string $method,
         array $arguments,
+        ActivityTaskClaim $claim,
         ?ActivityEffectAttempt $effect,
     ): mixed {
-        if ($effect === null) {
-            return $activity->{$method}(...$arguments);
-        }
-
-        self::$activityEffects ??= new WeakMap();
-        self::$activityEffects[$activity] = [
-            'handle' => new ActivityEffectCapability($activity),
-            'attempt' => $effect,
+        self::$activityHandlers ??= new WeakMap();
+        self::$activityHandlers[$activity] = [
+            'claim' => $claim,
+            'effect' => $effect === null ? null : [
+                'handle' => new ActivityEffectCapability($activity),
+                'attempt' => $effect,
+            ],
         ];
         try {
             return $activity->{$method}(...$arguments);
         } finally {
-            unset(self::$activityEffects[$activity]);
+            unset(self::$activityHandlers[$activity]);
         }
     }
 }
