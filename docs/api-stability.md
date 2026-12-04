@@ -716,6 +716,27 @@ a longer activity to retain a short worker-loss recovery interval without
 requiring business progress heartbeats. Actual worker integration is required
 before an adapter can claim automatic renewal.
 
+## Remote activity-attempt settlement
+
+A successful `POST {webhooks}/activity-tasks/{taskId}/claim` returns an opaque
+`claim_token` with the new `activity_attempt_id`. Only the claim response
+carries it. Status, history, poll and refusal responses never include it, and
+it is not stored. The token is derived from the attempt ID with a key derived
+from the application key, so each claim gets a distinct token. Rotating
+`APP_KEY` invalidates the tokens of in-flight remote attempts.
+
+`POST {webhooks}/activity-attempts/{attemptId}/complete`, `/fail` and
+`/heartbeat` require that `claim_token` in the request body. A missing or
+malformed token is a 422 validation error. A token that does not belong to the
+attempt returns 409 with reason `claim_mismatch`. The refusal is the same
+whether or not the attempt exists, carries no attempt, run, task or owner
+detail, and records no outcome, heartbeat, lease renewal or audit history.
+The webhooks use the optional `Workflow\V2\Contracts\ClaimBoundActivityTaskBridge`
+role, which verifies the token inside the locked outcome or heartbeat mutation.
+A bound activity bridge that does not implement the role answers these routes
+with 501. Trusted in-process `ActivityTaskBridge` calls keep their original
+contract. The lease owner is a worker label, not a settlement credential.
+
 An adapter holding the original worker-registration incarnation fence may call
 `ActivityTimeoutEnforcer::revokeWorkerLease(taskId, namespace, leaseOwner)` at
 deregistration. The runtime rechecks the original task, attempt generation,

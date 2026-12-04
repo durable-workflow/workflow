@@ -15,6 +15,8 @@ use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
 use Workflow\Serializers\PayloadProtectionException;
+use Workflow\V2\Contracts\ActivityTaskBridge as ActivityTaskBridgeContract;
+use Workflow\V2\Contracts\ClaimBoundActivityTaskBridge;
 use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowControlPlane;
@@ -27,6 +29,7 @@ use Workflow\V2\Exceptions\InvalidCommandRequestIdException;
 use Workflow\V2\Exceptions\UpdateValidationFailedException;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\ActivityAttemptClaimToken;
 use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
@@ -158,13 +161,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $progress = self::resolveActivityHeartbeatProgress($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptStatusResponse(
-                ActivityTaskBridge::heartbeatStatus(
-                    $attemptId,
-                    self::resolveActivityHeartbeatProgress($request->all()),
-                )
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_heartbeat_unavailable');
+            }
+
+            return self::activityAttemptStatusResponse($bridge->heartbeatForClaim($attemptId, $claimToken, $progress));
         })->name('workflows.v2.activity-attempts.heartbeat');
 
         Route::post("{$basePath}/activity-attempts/{attemptId}/complete", static function (
@@ -173,10 +178,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $result = self::resolveActivityResult($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptOutcomeResponse(
-                ActivityTaskBridge::complete($attemptId, self::resolveActivityResult($request->all())),
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_completion_unavailable');
+            }
+
+            return self::activityAttemptOutcomeResponse($bridge->completeForClaim($attemptId, $claimToken, $result));
         })->name('workflows.v2.activity-attempts.complete');
 
         Route::post("{$basePath}/activity-attempts/{attemptId}/fail", static function (
@@ -185,10 +195,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $failure = self::resolveActivityFailure($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptOutcomeResponse(
-                ActivityTaskBridge::fail($attemptId, self::resolveActivityFailure($request->all())),
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_failure_unavailable');
+            }
+
+            return self::activityAttemptOutcomeResponse($bridge->failForClaim($attemptId, $claimToken, $failure));
         })->name('workflows.v2.activity-attempts.fail');
 
         Route::get("{$basePath}/workflow-tasks/poll", static function (Request $request) {
@@ -1042,6 +1057,13 @@ final class Webhooks
 
         $payload = ActivityTaskBridge::claimStatus($taskId, $leaseOwner);
         $payload = self::projectWorkerArgumentEnvelope($payload);
+
+        // Only the caller that wins this claim learns the attempt's settlement
+        // credential. No other projection carries it.
+        $payload['claim_token'] = ($payload['claimed'] ?? false) === true
+            && is_string($payload['activity_attempt_id'] ?? null)
+                ? ActivityAttemptClaimToken::issue($payload['activity_attempt_id'])
+                : null;
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,
@@ -1063,11 +1085,46 @@ final class Webhooks
      */
     private static function activityAttemptStatusResponse(array $payload)
     {
-        $status = ($payload['reason'] ?? null) === 'attempt_not_found'
-            ? 404
-            : 200;
+        $status = match ($payload['reason'] ?? null) {
+            'attempt_not_found' => 404,
+            'claim_mismatch' => 409,
+            default => 200,
+        };
 
         return response()->json($payload, $status);
+    }
+
+    private static function claimBoundActivityTaskBridge(): ?ClaimBoundActivityTaskBridge
+    {
+        $bridge = app(ActivityTaskBridgeContract::class);
+
+        return $bridge instanceof ClaimBoundActivityTaskBridge ? $bridge : null;
+    }
+
+    private static function activityClaimBoundUnavailable(string $attemptId, string $reason)
+    {
+        return response()->json([
+            'recorded' => false,
+            'task_id' => $attemptId,
+            'reason' => $reason,
+            'next_task_id' => null,
+        ], 501);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function resolveRequiredActivityClaimToken(array $payload): string
+    {
+        $token = $payload['claim_token'] ?? null;
+
+        if (! is_string($token) || $token === '' || strlen($token) > 255) {
+            throw ValidationException::withMessages([
+                'claim_token' => ['The claim_token field must be the non-empty claim_token returned by the claim.'],
+            ]);
+        }
+
+        return $token;
     }
 
     /**

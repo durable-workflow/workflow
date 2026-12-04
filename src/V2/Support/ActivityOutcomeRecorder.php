@@ -42,7 +42,15 @@ final class ActivityOutcomeRecorder
         ?string $codec = null,
         ?int $admissionDeadline = null,
         bool $embeddedProtection = false,
+        bool $claimBound = false,
+        ?string $claimToken = null,
     ): array {
+        // A remote settlement must prove the claim before any refusal path can
+        // append audit history or change task, attempt, or run state.
+        if ($claimBound && ! ActivityAttemptClaimToken::matches($attemptId, $claimToken)) {
+            return self::ignored('claim_mismatch');
+        }
+
         $sqlite = (new ActivityAttempt())->getConnection()
             ->getDriverName() === 'sqlite';
         $attemptedOutcome = $throwable === null ? 'completed' : 'failed';
@@ -73,6 +81,8 @@ final class ActivityOutcomeRecorder
             $attemptedOutcome,
             $admissionDeadline,
             $embeddedProtection,
+            $claimBound,
+            $claimToken,
             &$preparedProtectedResult,
         ): array {
             // Even an unlocked SQLite read can wait behind an exclusive writer.
@@ -121,6 +131,12 @@ final class ActivityOutcomeRecorder
                 ->where('workflow_task_id', $task->id)
                 ->exists()) {
                 return self::ignored('stale_attempt');
+            }
+
+            // Re-prove the claim while the task and execution rows are locked,
+            // before the run is locked or any outcome state is written.
+            if ($claimBound && ! ActivityAttemptClaimToken::matches($attemptId, $claimToken)) {
+                return self::ignored('claim_mismatch');
             }
 
             /** @var WorkflowRun $run */
@@ -624,8 +640,16 @@ final class ActivityOutcomeRecorder
         string $attemptId,
         mixed $result,
         ?Throwable $throwable,
-        ?string $codec = null
+        ?string $codec = null,
+        bool $claimBound = false,
+        ?string $claimToken = null,
     ): array {
+        // Prove the claim first, so an unclaimed caller learns nothing about
+        // whether the attempt exists and reaches no refusal path that writes.
+        if ($claimBound && ! ActivityAttemptClaimToken::matches($attemptId, $claimToken)) {
+            return self::ignored('claim_mismatch');
+        }
+
         /** @var ActivityAttempt|null $attempt */
         $attempt = ActivityAttempt::query()
             ->with('execution')
@@ -656,6 +680,8 @@ final class ActivityOutcomeRecorder
             ActivityRetryPolicy::maxAttemptsFromSnapshot($execution),
             ActivityRetryPolicy::backoffSecondsFromSnapshot($execution, $attemptNumber),
             $codec,
+            claimBound: $claimBound,
+            claimToken: $claimToken,
         );
     }
 

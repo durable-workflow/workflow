@@ -404,6 +404,7 @@ final class V2WebhookWorkflowTest extends TestCase
         $attemptId = $claim->json('activity_attempt_id');
 
         $heartbeat = $this->postJson("/webhooks/activity-attempts/{$attemptId}/heartbeat", [
+            'claim_token' => $claim->json('claim_token'),
             'progress' => [
                 'message' => 'Running remote work',
                 'current' => 2,
@@ -437,6 +438,7 @@ final class V2WebhookWorkflowTest extends TestCase
 
         $complete = $this->postJson("/webhooks/activity-attempts/{$attemptId}/complete", [
             'result' => 'Hello from webhook bridge!',
+            'claim_token' => $claim->json('claim_token'),
         ]);
 
         $complete
@@ -494,6 +496,7 @@ final class V2WebhookWorkflowTest extends TestCase
         $attemptId = $claim->json('activity_attempt_id');
 
         $failed = $this->postJson("/webhooks/activity-attempts/{$attemptId}/fail", [
+            'claim_token' => $claim->json('claim_token'),
             'failure' => [
                 'type' => 'payments.gateway-timeout',
                 'class' => \RuntimeException::class,
