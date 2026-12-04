@@ -76,6 +76,16 @@ ordinal or an equivalent bounded cursor across equal history cuts and pages
 with no events. A retained checkpoint can supply a new snapshot for the same
 open turn. A page must not include a successor from a later claim's view.
 
+Each continuation page echoes the `task_id`, `workflow_task_attempt`, and
+`last_history_sequence` of its snapshot. Every tracked page has
+`workflow_task_turns` and `workflow_task_turn_inputs` arrays, including empty
+arrays when a stream has no records on that page. `next_history_page_token`
+continues until all three streams are exhausted. The reader assembles the
+streams before checking references, since a turn or event can arrive on a
+different page from its input association. A refresh token starts a new
+snapshot for the same attempt. Earlier page tokens keep their original view
+while that lease remains valid.
+
 ## SDK behavior flags
 
 The negotiated completion proposal is `sdk_behavior_flags`. A successful
@@ -90,13 +100,25 @@ turns whose effective positions are at or before its start. The live claim's
 `effective_sdk_behavior_flags` carries that same set. A retained or refused
 completion adds no flags.
 
-## Compatibility
+## Negotiation and compatibility
 
-Treat this projection as a candidate for an additive worker-protocol minor.
-Advertise claim and history support only after both paths are implemented and
-qualified. Flag authoring and staged patch rollout retain their independent
-capability and readiness checks. The numeric worker-protocol minor belongs to
-the producer integration that publishes the capability.
+The candidate capability is `workflow_task_turns`, with minimum worker
+protocol `1.24`. A worker offers it in its registration's `capability_manifest`
+using `supported: true` and `minimum_protocol_version: "1.24"`. It can use
+the server's existing registration protocol to offer the capability. The
+producer acknowledges it in the registration response's `server_capabilities`
+only when both the claim and paginated history paths are qualified. An
+acknowledged worker requests `1.24` for the workflow claim and its history
+pages. Claim routing checks the registered capability and the request version
+before leasing work that requires turns.
+
+A capable worker can still receive a legacy run. A tracked run's executing
+claims carry the open `workflow_task_turn` and its recorded projection. A
+read-only replay receives the applicable projection without creating a turn.
+Enable tracked assignment only when every workflow claim route, including
+carried, sticky and affinity claims, and replaying query and update routes can
+honor that distinction. Flag authoring and staged patch rollout retain their
+independent capability and readiness checks.
 
 An absent turn projection in a legacy history carries no ordinal evidence.
 Never synthesize ordinals from physical task rows, task IDs, event count or
