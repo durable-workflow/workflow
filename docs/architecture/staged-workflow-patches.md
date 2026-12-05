@@ -76,6 +76,13 @@ defined behavior.
 
 ## Replay and rollback
 
+A producer adds `staged_workflow_patch: true` to the stored
+`VersionMarkerRecorded` payload when it accepts a staged decision. The
+producer derives this field from the claim and the rollout authority. The
+worker submits the standard version marker command. Preserve the field when
+exporting and importing the event so dispatch and claim release can identify
+the recorded staged decision. Legacy markers may omit the field.
+
 A committed marker determines the result at its recorded position. Repeated
 calls for the same change ID use that decision. A committed historical turn
 that took the unmarked legacy branch replays that branch without a marker or a
