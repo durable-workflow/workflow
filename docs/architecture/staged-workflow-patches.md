@@ -83,6 +83,14 @@ worker submits the standard version marker command. Preserve the field when
 exporting and importing the event so dispatch and claim release can identify
 the recorded staged decision. Legacy markers may omit the field.
 
+Query claims for a staged-capable registration carry the logical turns and
+committed input applications through the query's history cutoff. An observed
+timer or activity outcome awaiting its applying turn leaves the query at the
+last committed observation. A query release uses the query task ID,
+`query_task_attempt`, lease owner, and registration token with the same
+structured incompatibility details. The query stays pending for a
+compatible registration.
+
 A committed marker determines the result at its recorded position. Repeated
 calls for the same change ID use that decision. A committed historical turn
 that took the unmarked legacy branch replays that branch without a marker or a
