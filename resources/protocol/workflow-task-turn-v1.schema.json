@@ -8,5 +8,29 @@
     "turn_sequence": {"type": "integer", "minimum": 1},
     "history_start_sequence": {"type": "integer", "minimum": 0},
     "history_end_sequence": {"type": ["integer", "null"], "minimum": 0}
+  },
+  "$defs": {
+    "stagedPatchState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turn_sequence", "states"],
+      "properties": {
+        "turn_sequence": {"type": "integer", "minimum": 1},
+        "states": {
+          "type": "object",
+          "propertyNames": {"pattern": "^[^\\u0000\\u0009-\\u000b\\u000d\\u0020](?:[\\s\\S]*[^\\u0000\\u0009-\\u000b\\u000d\\u0020])?(?![\\s\\S])"},
+          "additionalProperties": {"enum": ["unready", "inactive", "active"]}
+        }
+      }
+    },
+    "pendingInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["history_sequence", "turn_sequence"],
+      "properties": {
+        "history_sequence": {"type": "integer", "minimum": 1},
+        "turn_sequence": {"type": "integer", "minimum": 1}
+      }
+    }
   }
 }

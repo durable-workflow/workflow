@@ -26,6 +26,31 @@ For a change ID configured for staged rollout, missing state means unready.
 A retained turn and an exact poll retry keep the original claim's state. A
 new claim can use current state for an uncommitted decision.
 
+### Registration and claim fields
+
+The `staged_workflow_patches` capability requires the negotiated
+`workflow_task_turns` capability. Use their existing discovery, registration
+and acknowledgement flow at worker protocol 1.24. A registration that offers
+staged patches includes a top-level `supported_patch_ids` array of unique
+change IDs. An explicit empty array declares no supported patches. IDs are
+nonempty and compare verbatim. Exclude the leading or trailing spaces,
+tabs, line breaks, vertical tabs and NUL characters that the marker command
+would trim.
+
+A negotiated claim for a tracked run includes
+`staged_workflow_patch_state`, containing the current open
+`turn_sequence` and a `states` object keyed by configured change ID.
+The values are `unready`, `inactive` and `active`. An empty object means
+there is no ready staged decision for that claim. An omitted key gives
+no authority to write a staged marker. The producer loads the state under
+the same authority as the claim and keeps the original snapshot through
+retention and an exact poll retry. A worker refuses a snapshot whose
+ordinal differs from the claim or that reports readiness for a change ID
+it did not declare. A worker does not use a snapshot attached to any other
+task or a snapshot received without registration acknowledgement.
+The [claim schema](../../resources/protocol/workflow-task-turn-v1.schema.json)
+defines the snapshot shape under `stagedPatchState`.
+
 | State when making the first decision | Result of `Patched` | Durable action |
 | --- | --- | --- |
 | Unready | `false` | No marker. The next command uses the same sequence slot. |

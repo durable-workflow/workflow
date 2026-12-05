@@ -63,6 +63,16 @@ integrity-protected exports preserve this association alongside the turn
 records. Claim metadata for an unapplied input remains separate from the
 recorded association.
 
+An executing claim may supply `workflow_task_pending_input` with
+`history_sequence` and the current `turn_sequence`. It identifies the
+existing outcome or receipt supplying the resume input for that claim.
+The reference must be within the claim's history cut and must identify
+that input in the same run. The worker may use it to resume the matching
+wait in the open turn. A pending reference is carried with its original
+claim and is never counted as a committed application. When the history
+snapshot already contains the application, the producer sends only the
+recorded association. Cold replay uses only the recorded associations.
+
 For a sequential remote activity, the first accepted checkpoint or advancing
 completion of the resuming turn binds its terminal outcome. The reference
 names the original completion, terminal failure, or timeout event. A retry
