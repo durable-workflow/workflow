@@ -1442,6 +1442,14 @@ final class EmbeddedV2HistoryImport
         $warnings = [];
         $runStatus = is_string($workflow['status'] ?? null) ? RunStatus::tryFrom($workflow['status']) : null;
 
+        if (($bundle['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION) {
+            self::addFinding(
+                $errors,
+                'target.workflow_task_turn_import_unsupported',
+                'The embedded target cannot restore workflow task turns yet.'
+            );
+        }
+
         if (! ConfiguredV2Models::connection()->getSchemaBuilder()->hasColumn('workflow_runs', 'import_source')) {
             self::addFinding(
                 $errors,

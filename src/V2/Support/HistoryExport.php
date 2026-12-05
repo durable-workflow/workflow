@@ -40,6 +40,8 @@ final class HistoryExport
 
     public const SCHEMA_VERSION = 2;
 
+    public const TRACKED_SCHEMA_VERSION = 3;
+
     private const INTEGRITY_CANONICALIZATION = 'json-recursive-ksort-v1';
 
     /**
@@ -49,7 +51,25 @@ final class HistoryExport
         WorkflowRun $run,
         ?CarbonInterface $exportedAt = null,
         HistoryExportRedactor|callable|null $redactor = null,
+        int $schemaVersion = self::SCHEMA_VERSION,
     ): array {
+        if ($schemaVersion === self::TRACKED_SCHEMA_VERSION && $run->exists) {
+            return $run->getConnection()
+                ->transaction(static function () use ($run, $exportedAt, $redactor): array {
+                    $locked = $run->newModelQuery()
+                        ->whereKey($run->getKey())
+                        ->lockForUpdate()
+                        ->firstOrFail();
+                    if (! WorkflowTaskTurns::tracking($locked)) {
+                        throw new LogicException('History format 3 requires a tracked workflow run.');
+                    }
+
+                    return self::build($locked, $exportedAt, $redactor, WorkflowTaskTurns::exportProjection($locked));
+                });
+        }
+        if ($schemaVersion !== self::SCHEMA_VERSION) {
+            throw new LogicException('The requested history export format is unavailable for this run.');
+        }
         $trackingRun = $run;
         if ($run->exists && ! array_key_exists(WorkflowTaskTurns::TRACKING_COLUMN, $run->getAttributes())) {
             // Read the persisted row without loading relations or naming a column
@@ -65,6 +85,19 @@ final class HistoryExport
             );
         }
 
+        return self::build($run, $exportedAt, $redactor);
+    }
+
+    /**
+     * @param array<string, mixed>|null $projection
+     * @return array<string, mixed>
+     */
+    private static function build(
+        WorkflowRun $run,
+        ?CarbonInterface $exportedAt,
+        HistoryExportRedactor|callable|null $redactor,
+        ?array $projection = null,
+    ): array {
         $exportedAt ??= now();
         $sourceNode = RoleTopologySnapshot::currentNode();
 
@@ -99,7 +132,7 @@ final class HistoryExport
 
         $bundle = [
             'schema' => self::SCHEMA,
-            'schema_version' => self::SCHEMA_VERSION,
+            'schema_version' => $projection === null ? self::SCHEMA_VERSION : self::TRACKED_SCHEMA_VERSION,
             'exported_at' => self::timestamp($exportedAt),
             'dedupe_key' => self::dedupeKey($run),
             // Retention cleanup deletes a pruned run's history, so its export
@@ -200,6 +233,15 @@ final class HistoryExport
                 'children' => self::childLinks($run, $lineageSnapshot['continued_workflows']),
             ],
         ];
+
+        if ($projection !== null) {
+            $bundle += $projection;
+            $turnData = [$projection['workflow_task_turns'], $projection['workflow_task_turn_inputs']];
+            if (isset($projection['workflow_task_open_turn'])) {
+                $turnData[] = self::canonicalOpenTurn($projection['workflow_task_open_turn']);
+            }
+            $bundle['dedupe_key'] .= ':turns:' . hash('sha256', self::canonicalJson($turnData));
+        }
 
         $bundle = self::withRedaction($bundle, $run, $redactor);
         $bundle['codec_schemas'] = self::collectCodecSchemas($bundle);
@@ -628,7 +670,11 @@ final class HistoryExport
     {
         unset($bundle['integrity']);
 
-        $canonicalJson = self::canonicalJson($bundle);
+        $unsigned = $bundle;
+        if (isset($unsigned['workflow_task_open_turn'])) {
+            $unsigned['workflow_task_open_turn'] = self::canonicalOpenTurn($unsigned['workflow_task_open_turn']);
+        }
+        $canonicalJson = self::canonicalJson($unsigned);
         $signingKey = self::signingKey();
 
         $bundle['integrity'] = [
@@ -641,6 +687,20 @@ final class HistoryExport
         ];
 
         return $bundle;
+    }
+
+    /**
+     * The portable digest uses the same associative decoding as the offline verifier.
+     * The emitted patch state remains a JSON object, including when empty.
+     *
+     * @param array<string, mixed> $openTurn
+     * @return array<string, mixed>
+     */
+    private static function canonicalOpenTurn(array $openTurn): array
+    {
+        $openTurn['staged_patch_states'] = (array) $openTurn['staged_patch_states'];
+
+        return $openTurn;
     }
 
     /**

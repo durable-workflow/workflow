@@ -97,6 +97,11 @@ final class BundleIntegrityVerifier
         $rawIntegrity = $bundle['integrity'] ?? null;
         $unsignedBundle = $bundle;
         unset($unsignedBundle['integrity']);
+        if (($bundle['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION
+            && ($unsignedBundle['workflow_task_open_turn']['staged_patch_states'] ?? null) instanceof \stdClass) {
+            $unsignedBundle['workflow_task_open_turn']['staged_patch_states'] =
+                (array) $unsignedBundle['workflow_task_open_turn']['staged_patch_states'];
+        }
 
         self::checkSchema($bundle, $findings);
         self::checkRequiredSections($bundle, $findings);
@@ -104,6 +109,9 @@ final class BundleIntegrityVerifier
         self::checkRetainedDetails($bundle, $findings);
         self::checkPayloadManifest($bundle, $findings);
         self::checkHistoryEvents($bundle, $findings);
+        if (($bundle['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION) {
+            self::checkTurnProjection($bundle, $findings);
+        }
         self::checkCommandHistoryConsistency($bundle, $findings);
         self::checkRedaction($bundle, $findings);
 
@@ -193,15 +201,16 @@ final class BundleIntegrityVerifier
                 'Bundle is missing schema_version.',
                 'schema_version'
             );
-        } elseif ($version !== HistoryExport::SCHEMA_VERSION) {
+        } elseif (! in_array($version, [HistoryExport::SCHEMA_VERSION, HistoryExport::TRACKED_SCHEMA_VERSION], true)) {
             self::addFinding(
                 $findings,
                 'bundle.schema_version_unsupported',
                 self::SEVERITY_ERROR,
                 sprintf(
-                    'Bundle schema_version %d is not the v2 history-export structural marker (%d); the v2 bundle shape is frozen and a different value indicates a parallel primitive that this verifier does not recognize.',
+                    'Bundle schema_version %d is unsupported. This verifier accepts history export formats %d and %d.',
                     $version,
                     HistoryExport::SCHEMA_VERSION,
+                    HistoryExport::TRACKED_SCHEMA_VERSION,
                 ),
                 'schema_version',
                 [
@@ -219,6 +228,149 @@ final class BundleIntegrityVerifier
                 'Bundle is missing exported_at; replay reports cannot be ordered without it.',
                 'exported_at',
             );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     * @param list<array{rule: string, severity: string, message: string, path: ?string, context: array<string, mixed>}> $findings
+     */
+    private static function checkTurnProjection(array $bundle, array &$findings): void
+    {
+        $turns = $bundle['workflow_task_turns'] ?? null;
+        $inputs = $bundle['workflow_task_turn_inputs'] ?? null;
+        if (! is_array($turns) || ! array_is_list($turns) || ! is_array($inputs) || ! array_is_list($inputs)) {
+            self::addFinding(
+                $findings,
+                'bundle.turn_projection_invalid',
+                self::SEVERITY_ERROR,
+                'A tracked history export requires ordered turn and input lists.',
+                'workflow_task_turns'
+            );
+
+            return;
+        }
+
+        $head = self::intValue($bundle['workflow']['last_history_sequence'] ?? null);
+        $bounds = self::turnBounds($turns, $head, $findings);
+        if ($bounds === null) {
+            return;
+        }
+
+        $last = array_key_last($bounds);
+        $open = $bundle['workflow_task_open_turn'] ?? null;
+        if ($last !== null && $bounds[$last] === null
+            ? ! self::validOpenTurn($open, $last)
+            : array_key_exists('workflow_task_open_turn', $bundle)) {
+            self::addFinding(
+                $findings,
+                'bundle.open_turn_invalid',
+                self::SEVERITY_ERROR,
+                'The open turn record must match the final open turn.',
+                'workflow_task_open_turn'
+            );
+        }
+
+        self::checkTurnApplications($bundle, $inputs, $bounds, $head, $findings);
+    }
+
+    /**
+     * @param list<mixed> $turns
+     * @param list<array{rule: string, severity: string, message: string, path: ?string, context: array<string, mixed>}> $findings
+     * @return array<int, int|null>|null
+     */
+    private static function turnBounds(array $turns, ?int $head, array &$findings): ?array
+    {
+        $previousEnd = 0;
+        $bounds = [];
+        foreach ($turns as $index => $turn) {
+            $start = $turn['history_start_sequence'] ?? null;
+            $end = $turn['history_end_sequence'] ?? null;
+            if (! is_array($turn) || ! array_key_exists('history_end_sequence', $turn)
+                || ($turn['turn_sequence'] ?? null) !== $index + 1 || $previousEnd === null
+                || ! is_int($start) || $start < $previousEnd
+                || ($end !== null && (! is_int($end) || $end < $start))
+                || ($head !== null && ($end ?? $start) > $head)) {
+                self::addFinding(
+                    $findings,
+                    'bundle.turn_projection_invalid',
+                    self::SEVERITY_ERROR,
+                    'The turn does not follow the recorded history order.',
+                    'workflow_task_turns.' . $index
+                );
+
+                return null;
+            }
+            $bounds[$index + 1] = $end;
+            $previousEnd = $end;
+        }
+
+        return $bounds;
+    }
+
+    private static function validOpenTurn(mixed $open, int $sequence): bool
+    {
+        $states = $open['staged_patch_states'] ?? null;
+        if (! is_array($open) || ($open['turn_sequence'] ?? null) !== $sequence
+            || self::stringValue($open['workflow_task_id'] ?? null) === null
+            || (! is_array($states) && ! $states instanceof \stdClass)) {
+            return false;
+        }
+        foreach ((array) $states as $changeId => $state) {
+            $id = (string) $changeId;
+            if ($id === '' || trim($id) !== $id || ! in_array($state, ['unready', 'inactive', 'active'], true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     * @param list<mixed> $inputs
+     * @param array<int, int|null> $bounds
+     * @param list<array{rule: string, severity: string, message: string, path: ?string, context: array<string, mixed>}> $findings
+     */
+    private static function checkTurnApplications(
+        array $bundle,
+        array $inputs,
+        array $bounds,
+        ?int $head,
+        array &$findings
+    ): void {
+        $complete = ($bundle['history_complete'] ?? false) === true;
+        $events = is_array($bundle['history_events'] ?? null) ? $bundle['history_events'] : [];
+        $sequences = [];
+        if ($complete) {
+            foreach ($events as $event) {
+                $sequence = $event['sequence'] ?? null;
+                if (is_int($sequence)) {
+                    $sequences[$sequence] = true;
+                }
+            }
+        }
+        $previousInput = 0;
+        foreach ($inputs as $index => $input) {
+            $history = $input['history_sequence'] ?? null;
+            $turn = $input['turn_sequence'] ?? null;
+            if (! is_int($history) || $history <= $previousInput || ! is_int($turn) || ! array_key_exists(
+                $turn,
+                $bounds
+            )
+                || ($head !== null && $history > $head) || ($bounds[$turn] !== null && $history > $bounds[$turn])
+                || ($complete && ! isset($sequences[$history]))) {
+                self::addFinding(
+                    $findings,
+                    'bundle.turn_application_invalid',
+                    self::SEVERITY_ERROR,
+                    'The input must reference its applying turn and an earlier or current history event.',
+                    'workflow_task_turn_inputs.' . $index
+                );
+
+                return;
+            }
+            $previousInput = $history;
         }
     }
 

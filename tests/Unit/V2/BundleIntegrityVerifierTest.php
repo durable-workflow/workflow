@@ -89,7 +89,7 @@ final class BundleIntegrityVerifierTest extends NonDatabaseTestCase
     public function testUnsupportedSchemaVersionIsReported(): void
     {
         $bundle = self::wellFormedBundle();
-        $bundle['schema_version'] = HistoryExport::SCHEMA_VERSION + 1;
+        $bundle['schema_version'] = HistoryExport::TRACKED_SCHEMA_VERSION + 1;
         $bundle['integrity'] = self::buildIntegrity($bundle);
 
         $report = BundleIntegrityVerifier::verify($bundle);
@@ -97,7 +97,7 @@ final class BundleIntegrityVerifierTest extends NonDatabaseTestCase
         $this->assertSame(BundleIntegrityVerifier::STATUS_FAILED, $report['status']);
         $finding = $this->finding($report, 'bundle.schema_version_unsupported');
         $this->assertSame(HistoryExport::SCHEMA_VERSION, $finding['context']['expected']);
-        $this->assertSame(HistoryExport::SCHEMA_VERSION + 1, $finding['context']['actual']);
+        $this->assertSame(HistoryExport::TRACKED_SCHEMA_VERSION + 1, $finding['context']['actual']);
     }
 
     public function testRequiredSectionsMustExist(): void

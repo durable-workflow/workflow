@@ -39,6 +39,8 @@ use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimer;
 use Workflow\V2\Models\WorkflowUpdate;
 use Workflow\V2\Support\ActivitySnapshot;
+use Workflow\V2\Support\BundleIntegrityVerifier;
+use Workflow\V2\Support\EmbeddedV2HistoryImport;
 use Workflow\V2\Support\ExternalPayloadReference;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\HistoryExport;
@@ -81,6 +83,52 @@ final class HistoryExportTest extends TestCase
             'Exporting a tracked workflow requires a history format that includes task turns.'
         );
         HistoryExport::forRun($partial);
+    }
+
+    public function testTrackedExportUsesThePersistedRunAndSignsBothProjections(): void
+    {
+        $run = $this->createMinimalCompletedRun('history-export-tracked-run');
+        $stale = $run->fresh();
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+
+        $empty = HistoryExport::forRun($stale, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
+        $this->assertSame([], $empty['workflow_task_turns']);
+        $this->assertSame([], $empty['workflow_task_turn_inputs']);
+        $this->assertArrayNotHasKey('workflow_task_open_turn', $empty);
+
+        $turns = $run->getConnection()
+            ->table(WorkflowTaskTurns::TABLE);
+        $turns->insert([
+            'workflow_run_id' => $run->id,
+            'turn_sequence' => 1,
+            'history_start_sequence' => 1,
+            'history_end_sequence' => 2,
+            'writing_task_id' => (string) Str::ulid(),
+        ]);
+
+        $bundle = HistoryExport::forRun($stale, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
+        $this->assertSame(3, $bundle['schema_version']);
+        $this->assertSame([[
+            'turn_sequence' => 1,
+            'history_start_sequence' => 1,
+            'history_end_sequence' => 2,
+        ]], $bundle['workflow_task_turns']);
+        $this->assertNotSame($empty['dedupe_key'], $bundle['dedupe_key']);
+        $this->assertTrue(BundleIntegrityVerifier::verify($bundle)['integrity']['checksum_matches']);
+
+        $import = EmbeddedV2HistoryImport::import($bundle);
+        $this->assertSame('rejected', $import['status']);
+        $this->assertContains(
+            'target.workflow_task_turn_import_unsupported',
+            array_column($import['eligibility']['errors'], 'rule')
+        );
+
+        $bundle['workflow_task_turns'][0]['history_end_sequence'] = 3;
+        $report = BundleIntegrityVerifier::verify($bundle);
+        $this->assertFalse($report['integrity']['checksum_matches']);
+        $this->assertContains('bundle.turn_projection_invalid', array_column($report['findings'], 'rule'));
     }
 
     public function testItDoesNotBackfillCommandContractsDuringExport(): void

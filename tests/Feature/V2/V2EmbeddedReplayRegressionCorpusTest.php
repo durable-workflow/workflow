@@ -4083,6 +4083,12 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         );
         self::assertTrue($workflow->refresh()->completed());
         self::assertTrue($workflow->output()['timers_completed']);
+        $bundle = HistoryExport::forRun($run, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
+        self::assertSame(
+            $fixture['embedded_timer_outcomes']['turn_sequences'],
+            array_column($bundle['workflow_task_turn_inputs'], 'turn_sequence'),
+        );
+        self::assertTrue($bundle['history_complete']);
     }
 
     public function testSignalAndUpdateApplicationsFollowTheirWorkflowTurns(): void
@@ -4190,6 +4196,17 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $this->assertSame($cut, (int) $open->history_start_sequence);
         $this->assertNull($open->history_end_sequence);
         $this->assertSame($fixture['embedded_task_turn']['committed_child_counts'][0], $run->childLinks()->count());
+
+        $bundle = HistoryExport::forRun($run, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
+        $this->assertSame($replacement->id, $bundle['workflow_task_open_turn']['workflow_task_id']);
+        $this->assertSame((int) $open->turn_sequence, $bundle['workflow_task_open_turn']['turn_sequence']);
+        $this->assertSame(
+            '{}',
+            json_encode($bundle['workflow_task_open_turn']['staged_patch_states'], JSON_THROW_ON_ERROR)
+        );
+        $this->assertFalse($bundle['history_complete']);
+        $encoded = json_encode($bundle, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        $this->assertTrue(BundleIntegrityVerifier::verifyJson($encoded)['integrity']['checksum_matches']);
 
         $this->runReadyTaskOfType($run->id, TaskType::Workflow);
         $closed = (clone $turns)->sole();
