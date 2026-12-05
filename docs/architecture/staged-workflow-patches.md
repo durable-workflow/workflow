@@ -20,14 +20,22 @@ unready. A busy workflow-task poller counts until its registration expires or
 it leaves the queue. Exclude activity-only pollers. If a runtime cannot
 account for all pollers that can take workflow work, keep the patch unready.
 
-During a Native rolling deployment, workflow starts use logical turns only
-if at least one live workflow-task poller serves the queue and every live
-workflow-task poller advertises `workflow_task_turns`. Starts on empty or
-mixed queues use the legacy replay format for the life of the run. A worker
-can run that format with a staged patch unready and without writing a staged
-marker. A pre-capability worker that rejoins can take ordinary work started
-while the queue is mixed. Enrolled runs continue to require a turn-aware
-worker. Patch readiness still requires the separate change-ID declaration.
+Native starts use logical turns when `DW_WORKFLOW_TURN_ENROLLMENT` is
+enabled, at least one live workflow-task poller serves the queue, and every
+live workflow-task poller advertises `workflow_task_turns`. Starts on empty
+or mixed queues use the legacy replay format for the life of the run. A
+worker can run that format with a staged patch unready and without writing a
+staged marker. A pre-capability worker that rejoins can take ordinary work
+started while the queue is mixed. Enrolled runs continue to require a
+turn-aware worker. Patch readiness still requires the separate change-ID
+declaration.
+
+Enrollment defaults off. A Native node with enrollment disabled still serves
+existing logical turns. It lists staged changes and refuses stage and
+activation requests with `workflow_turn_enrollment_disabled`. Upgrade the
+schema and all serving Native nodes before connecting turn-aware workers.
+Pausing enrollment on the updated nodes leaves recorded patch decisions
+available for replay.
 
 The producer freezes the decision state when it creates an ordinary or
 carried claim for the worker's authenticated namespace and actual queue.
