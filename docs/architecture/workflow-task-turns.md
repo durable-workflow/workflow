@@ -63,6 +63,13 @@ integrity-protected exports preserve this association alongside the turn
 records. Claim metadata for an unapplied input remains separate from the
 recorded association.
 
+For a sequential remote activity, the first accepted checkpoint or advancing
+completion of the resuming turn binds its terminal outcome. The reference
+names the original completion, terminal failure, or timeout event. A retry
+that schedules another activity attempt has yet to produce that outcome.
+Receiving the resuming claim leaves the input unapplied, and later checkpoints
+and completion reuse the recorded association.
+
 A worker stays in the logical turn after it consumes the final recorded
 command and only advances at the replay boundary for that turn. A live claim
 gives the current turn explicitly. An offline reader selects turns by ordinal
