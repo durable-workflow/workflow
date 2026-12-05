@@ -20,6 +20,15 @@ unready. A busy workflow-task poller counts until its registration expires or
 it leaves the queue. Exclude activity-only pollers. If a runtime cannot
 account for all pollers that can take workflow work, keep the patch unready.
 
+During a Native rolling deployment, workflow starts use logical turns only
+if at least one live workflow-task poller serves the queue and every live
+workflow-task poller advertises `workflow_task_turns`. Starts on empty or
+mixed queues use the legacy replay format for the life of the run. A worker
+can run that format with a staged patch unready and without writing a staged
+marker. A pre-capability worker that rejoins can take ordinary work started
+while the queue is mixed. Enrolled runs continue to require a turn-aware
+worker. Patch readiness still requires the separate change-ID declaration.
+
 The producer freezes the decision state when it creates an ordinary or
 carried claim for the worker's authenticated namespace and actual queue.
 For a change ID configured for staged rollout, missing state means unready.
