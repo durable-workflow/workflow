@@ -180,3 +180,26 @@ revision before creating runnable work. The proposed
 [record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
 [vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
 the candidate format independently of the producer's storage layout.
+
+## Failed-run redrive
+
+Native redrive of a tracked run copies the replayable prefix up to the
+failed step. It retains the original command and outcome events needed to
+replay that prefix. The successor has its own history sequence numbers.
+Rebase the retained turn boundaries and applied input references onto those
+numbers and open the turn that authored the failed step. Early inputs that
+were already applied in that turn remain applied. After replaying the
+prefix, the worker retries the failed step with the turn's original staged
+decision state.
+
+The redrive successor preserves the original entry clock in
+`WorkflowStarted.replayed_started_at` and advertises that clock through
+`replay_clock` with source `redrive_replayed_started_at`. A copied outcome
+uses `reused_recorded_at` as its replay time and names the immediate
+predecessor in `reused_from_run_id`. A repeated redrive preserves the
+original replay times. Readers apply these rules during both live and
+offline replay.
+
+A redrive preserves the recorded staged marker and its routing requirement.
+Only a worker that can replay the retained history can receive the
+successor's task.
