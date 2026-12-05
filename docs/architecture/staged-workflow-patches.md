@@ -91,6 +91,17 @@ last committed observation. A query release uses the query task ID,
 structured incompatibility details. The query stays pending for a
 compatible registration.
 
+Pre-admission update validation for a tracked run carries an inline replay
+snapshot with `history_events`, `workflow_task_turns`, and
+`workflow_task_turn_inputs` at the validation claim's history cut. A retry
+of the same live claim returns the same snapshot if new history has arrived.
+The validator uses the committed input applications and returns its verdict
+with `update_validation_attempt`, `lease_owner`, and `registration_token`.
+To release the claim, send the structured incompatibility report to the
+validation reject route. A release keeps the same update pending for another
+compatible worker and leaves the run's history unchanged. The next claim
+gets a new attempt and a fresh snapshot.
+
 A committed marker determines the result at its recorded position. Repeated
 calls for the same change ID use that decision. A committed historical turn
 that took the unmarked legacy branch replays that branch without a marker or a
