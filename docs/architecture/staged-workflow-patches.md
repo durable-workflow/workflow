@@ -74,6 +74,20 @@ ordinary claims until it can carry the same state and apply the same check.
 Existing `Patched` calls for change IDs outside staged rollout retain their
 defined behavior.
 
+Native's qualification control plane stages a patch with
+`POST /api/task-queues/{queue}/staged-workflow-patches` and activates it with
+`POST /api/task-queues/{queue}/staged-workflow-patches/activate`. Both commands
+take a JSON object with `change_id`. They use the existing operator or admin
+role and the request's resolved namespace. `GET` on the staging route lists
+the queue's patches with the current `state`, the permanent `active` flag,
+and the authenticated actor and time for staging and activation.
+
+The activation route returns `staged_workflow_patch_not_found` for an
+unstaged ID and `staged_workflow_patch_unready` if no workflow poller is live
+or any live workflow poller lacks the change ID. Repeating a committed stage
+or activation returns its original attribution. A later worker rejoin can
+make a patch unready while its permanent activation remains recorded.
+
 ## Replay and rollback
 
 A producer adds `staged_workflow_patch: true` to the stored
