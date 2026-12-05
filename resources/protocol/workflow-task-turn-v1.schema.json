@@ -23,6 +23,16 @@
         }
       }
     },
+    "portableOpenTurn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turn_sequence", "workflow_task_id", "staged_patch_states"],
+      "properties": {
+        "turn_sequence": {"type": "integer", "minimum": 1},
+        "workflow_task_id": {"type": "string", "minLength": 1},
+        "staged_patch_states": {"$ref": "#/$defs/stagedPatchState/properties/states"}
+      }
+    },
     "pendingInput": {
       "type": "object",
       "additionalProperties": false,

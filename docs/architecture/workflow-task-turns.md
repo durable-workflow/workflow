@@ -162,10 +162,21 @@ default for untracked runs. An export request for a revision that cannot
 represent the selected run returns a conflict.
 
 Export reads the events and both projections from the same snapshot and
-preserves gaps in partial or pruned history. Supported targets import the
-original positions and ordinals. An unsupported target refuses the revision
-before creating runnable work. On an import that restores an open turn, the
-ready continuation binds to that preserved ordinal. The proposed
+preserves gaps in partial or pruned history. If the export has an open turn,
+`workflow_task_open_turn` carries its `turn_sequence`, `workflow_task_id`,
+and `staged_patch_states`. Bundle integrity and the deduplication key bind
+this record together with both projection arrays.
+
+On a Native server in qualification mode, an authenticated administrator
+can send the revision 3 bundle to `POST /api/workflows/import/history`.
+The source must release live leases first. The target checks that the
+bundle contains every original event through its history head and restores
+the turn ordinals, committed input references, and staged marker provenance
+in one transaction. A ready continuation binds to the original open
+ordinal and receives a new lease. A staged decision frozen by the source
+still requires matching readiness and activation on the destination before
+the first marker can commit there. An unsupported target refuses the
+revision before creating runnable work. The proposed
 [record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
 [vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
 the candidate format independently of the producer's storage layout.
