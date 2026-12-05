@@ -63,6 +63,23 @@ integrity-protected exports preserve this association alongside the turn
 records. Claim metadata for an unapplied input remains separate from the
 recorded association.
 
+An executing claim may supply `workflow_task_pending_input` with
+`history_sequence` and the current `turn_sequence`. It identifies the
+existing outcome or receipt supplying the resume input for that claim.
+The reference must be within the claim's history cut and must identify
+that input in the same run. The worker may use it to resume the matching
+wait in the open turn. A pending reference is carried with its original
+claim and is never counted as a committed application. When the history
+snapshot already contains the application, the producer sends only the
+recorded association. Cold replay uses only the recorded associations.
+
+For a sequential remote activity, the first accepted checkpoint or advancing
+completion of the resuming turn binds its terminal outcome. The reference
+names the original completion, terminal failure, or timeout event. A retry
+that schedules another activity attempt has yet to produce that outcome.
+Receiving the resuming claim leaves the input unapplied, and later checkpoints
+and completion reuse the recorded association.
+
 A worker stays in the logical turn after it consumes the final recorded
 command and only advances at the replay boundary for that turn. A live claim
 gives the current turn explicitly. An offline reader selects turns by ordinal
@@ -75,6 +92,23 @@ claim history snapshot used for the events. Turn pagination progresses by
 ordinal or an equivalent bounded cursor across equal history cuts and pages
 with no events. A retained checkpoint can supply a new snapshot for the same
 open turn. A page must not include a successor from a later claim's view.
+
+Each continuation page echoes the `task_id`, `workflow_task_attempt`, and
+`last_history_sequence` of its snapshot. Every tracked page has
+`workflow_task_turns` and `workflow_task_turn_inputs` arrays, including empty
+arrays when a stream has no records on that page. `next_history_page_token`
+continues until all three streams are exhausted. The reader assembles the
+streams before checking references, since a turn or event can arrive on a
+different page from its input association. A refresh token starts a new
+snapshot for the same attempt. Earlier page tokens keep their original view
+while that lease remains valid.
+
+When the worker also negotiates sticky history suffixes, the claim can omit
+events through its previously acknowledged cache boundary. Turn records and
+input associations still cover the whole claim snapshot. The worker joins
+its cached event prefix to the suffix before checking the input references.
+A refresh starts with the full event stream so the worker can recover from a
+cache miss.
 
 ## SDK behavior flags
 
@@ -90,13 +124,26 @@ turns whose effective positions are at or before its start. The live claim's
 `effective_sdk_behavior_flags` carries that same set. A retained or refused
 completion adds no flags.
 
-## Compatibility
+## Negotiation and compatibility
 
-Treat this projection as a candidate for an additive worker-protocol minor.
-Advertise claim and history support only after both paths are implemented and
-qualified. Flag authoring and staged patch rollout retain their independent
-capability and readiness checks. The numeric worker-protocol minor belongs to
-the producer integration that publishes the capability.
+The candidate capability is `workflow_task_turns`, with minimum worker
+protocol `1.24`. A qualified producer advertises the capability in cluster
+discovery under `worker_protocol.server_capabilities`. A worker offers it in
+its registration's `capability_manifest` using `supported: true` and
+`minimum_protocol_version: "1.24"`. It uses the existing registration protocol
+to make the offer. The producer acknowledges it in the registration response's
+`server_capabilities` and selects protocol `1.24` in that response. An
+acknowledged worker requests `1.24` for the workflow claim and its history
+pages. Claim routing checks the registered capability and the request version
+before leasing work that requires turns.
+
+A capable worker can still receive a legacy run. A tracked run's executing
+claims carry the open `workflow_task_turn` and its recorded projection. A
+read-only replay receives the applicable projection without creating a turn.
+Enable tracked assignment only when every workflow claim route, including
+carried, sticky and affinity claims, and replaying query and update routes can
+honor that distinction. Flag authoring and staged patch rollout retain their
+independent capability and readiness checks.
 
 An absent turn projection in a legacy history carries no ordinal evidence.
 Never synthesize ordinals from physical task rows, task IDs, event count or
@@ -106,12 +153,53 @@ boundary history. If a history requires turns, a missing or inconsistent
 projection is invalid. An older reader must be fenced out before receiving
 work that depends on the projection.
 
-A portable export revision that carries turns includes the ordered records in
-its integrity-protected data. It preserves the original history positions and
-ordinals when supported targets import the bundle. An unsupported target
-refuses the revision before creating runnable work. On an import that restores
-an open turn, the ready continuation binds to that preserved ordinal. An
-export preserves gaps in a partial or pruned history. The proposed
+A client requests the tracked history export with `?schema_version=3`.
+It uses the `durable-workflow.v2.history-export` schema name with
+`schema_version: 3`. Both `workflow_task_turns` and
+`workflow_task_turn_inputs` are arrays covered by bundle integrity, including
+when a tracked run has yet to open its first turn. Version 2 remains the
+default for untracked runs. An export request for a revision that cannot
+represent the selected run returns a conflict.
+
+Export reads the events and both projections from the same snapshot and
+preserves gaps in partial or pruned history. If the export has an open turn,
+`workflow_task_open_turn` carries its `turn_sequence`, `workflow_task_id`,
+and `staged_patch_states`. Bundle integrity and the deduplication key bind
+this record together with both projection arrays.
+
+On a Native server in qualification mode, an authenticated administrator
+can send the revision 3 bundle to `POST /api/workflows/import/history`.
+The source must release live leases first. The target checks that the
+bundle contains every original event through its history head and restores
+the turn ordinals, committed input references, and staged marker provenance
+in one transaction. A ready continuation binds to the original open
+ordinal and receives a new lease. A staged decision frozen by the source
+still requires matching readiness and activation on the destination before
+the first marker can commit there. An unsupported target refuses the
+revision before creating runnable work. The proposed
 [record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
 [vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
 the candidate format independently of the producer's storage layout.
+
+## Failed-run redrive
+
+Native redrive of a tracked run copies the replayable prefix up to the
+failed step. It retains the original command and outcome events needed to
+replay that prefix. The successor has its own history sequence numbers.
+Rebase the retained turn boundaries and applied input references onto those
+numbers and open the turn that authored the failed step. Early inputs that
+were already applied in that turn remain applied. After replaying the
+prefix, the worker retries the failed step with the turn's original staged
+decision state.
+
+The redrive successor preserves the original entry clock in
+`WorkflowStarted.replayed_started_at` and advertises that clock through
+`replay_clock` with source `redrive_replayed_started_at`. A copied outcome
+uses `reused_recorded_at` as its replay time and names the immediate
+predecessor in `reused_from_run_id`. A repeated redrive preserves the
+original replay times. Readers apply these rules during both live and
+offline replay.
+
+A redrive preserves the recorded staged marker and its routing requirement.
+Only a worker that can replay the retained history can receive the
+successor's task.
