@@ -136,12 +136,19 @@ boundary history. If a history requires turns, a missing or inconsistent
 projection is invalid. An older reader must be fenced out before receiving
 work that depends on the projection.
 
-A portable export revision that carries turns includes the ordered records in
-its integrity-protected data. It preserves the original history positions and
-ordinals when supported targets import the bundle. An unsupported target
-refuses the revision before creating runnable work. On an import that restores
-an open turn, the ready continuation binds to that preserved ordinal. An
-export preserves gaps in a partial or pruned history. The proposed
+A client requests the tracked history export with `?schema_version=3`.
+It uses the `durable-workflow.v2.history-export` schema name with
+`schema_version: 3`. Both `workflow_task_turns` and
+`workflow_task_turn_inputs` are arrays covered by bundle integrity, including
+when a tracked run has yet to open its first turn. Version 2 remains the
+default for untracked runs. An export request for a revision that cannot
+represent the selected run returns a conflict.
+
+Export reads the events and both projections from the same snapshot and
+preserves gaps in partial or pruned history. Supported targets import the
+original positions and ordinals. An unsupported target refuses the revision
+before creating runnable work. On an import that restores an open turn, the
+ready continuation binds to that preserved ordinal. The proposed
 [record schema](../../resources/protocol/workflow-task-turn-v1.schema.json) and
 [vectors](../../resources/protocol/workflow-task-turn-v1-vectors.json) describe
 the candidate format independently of the producer's storage layout.
