@@ -99,9 +99,11 @@ If a worker understands staged patches but lacks support for a recorded patch,
 it reports a claim release and leaves the workflow task pending. The release
 carries `reason: "unsupported_workflow_patch"`, the recorded `change_id`, and
 its integer `recorded_version`. It uses the task ID,
-`lease_owner` and `workflow_task_attempt` of the active claim. Verify the
-recorded change and version against the task's history and verify the claiming
-registration incarnation under the lease fence.
+`lease_owner` and `workflow_task_attempt` of the active claim, along with
+the active worker registration's `registration_token`. Verify the recorded
+change and version against the claim's history snapshot and the token against
+the claiming incarnation. A release keeps the task ready and excludes that
+incarnation from taking it again.
 
 Dispatch this structured reason to the claim-release path before generic
 workflow-task failure handling. A transport that requires `type` and `message`
