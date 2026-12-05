@@ -1442,7 +1442,7 @@ final class EmbeddedV2HistoryImport
         $warnings = [];
         $runStatus = is_string($workflow['status'] ?? null) ? RunStatus::tryFrom($workflow['status']) : null;
 
-        if (($bundle['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION) {
+        if (($integrity['bundle']['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION) {
             self::addFinding(
                 $errors,
                 'target.workflow_task_turn_import_unsupported',

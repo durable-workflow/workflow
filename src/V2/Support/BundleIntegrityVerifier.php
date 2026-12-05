@@ -169,7 +169,8 @@ final class BundleIntegrityVerifier
     private static function checkSchema(array $bundle, array &$findings): void
     {
         $schema = self::stringValue($bundle['schema'] ?? null);
-        $version = self::intValue($bundle['schema_version'] ?? null);
+        $rawVersion = $bundle['schema_version'] ?? null;
+        $version = self::intValue($rawVersion);
 
         if ($schema === null) {
             self::addFinding(
@@ -200,6 +201,14 @@ final class BundleIntegrityVerifier
                 self::SEVERITY_ERROR,
                 'Bundle is missing schema_version.',
                 'schema_version'
+            );
+        } elseif ($version === HistoryExport::TRACKED_SCHEMA_VERSION && ! is_int($rawVersion)) {
+            self::addFinding(
+                $findings,
+                'bundle.schema_version_invalid',
+                self::SEVERITY_ERROR,
+                'Tracked history export schema_version must be an integer.',
+                'schema_version',
             );
         } elseif (! in_array($version, [HistoryExport::SCHEMA_VERSION, HistoryExport::TRACKED_SCHEMA_VERSION], true)) {
             self::addFinding(

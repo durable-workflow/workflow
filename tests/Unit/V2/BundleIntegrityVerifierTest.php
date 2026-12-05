@@ -100,6 +100,21 @@ final class BundleIntegrityVerifierTest extends NonDatabaseTestCase
         $this->assertSame(HistoryExport::TRACKED_SCHEMA_VERSION + 1, $finding['context']['actual']);
     }
 
+    public function testTrackedBundleRequiresAnIntegerSchemaVersion(): void
+    {
+        $bundle = self::wellFormedBundle();
+        $bundle['schema_version'] = (string) HistoryExport::TRACKED_SCHEMA_VERSION;
+        $bundle['workflow_task_turns'] = [];
+        $bundle['workflow_task_turn_inputs'] = [];
+        $bundle['integrity'] = self::buildIntegrity($bundle);
+
+        $report = BundleIntegrityVerifier::verify($bundle);
+
+        $this->assertSame(BundleIntegrityVerifier::STATUS_FAILED, $report['status']);
+        $this->assertSame(HistoryExport::TRACKED_SCHEMA_VERSION, $report['bundle']['schema_version']);
+        $this->assertSame('schema_version', $this->finding($report, 'bundle.schema_version_invalid')['path']);
+    }
+
     public function testRequiredSectionsMustExist(): void
     {
         $requiredSections = [
