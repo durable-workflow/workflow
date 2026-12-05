@@ -3538,6 +3538,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 'tracked-embedded-child-scheduling-turn',
                 'tracked-embedded-signal-and-update-applications',
                 'tracked-embedded-timer-outcome-before-turn',
+                'tracked-embedded-timer-application-export',
             ], true)) {
                 // Dedicated tests run the queued workflow and inspect its persisted turn records.
                 continue;
@@ -4083,6 +4084,79 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         );
         self::assertTrue($workflow->refresh()->completed());
         self::assertTrue($workflow->output()['timers_completed']);
+    }
+
+    public function testTrackedHistoryExportPreservesTheFirstApplyingTurn(): void
+    {
+        $path = self::FIXTURE_DIR . '/tracked-embedded-timer-application-export.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Tracked timer export evidence is absent.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+
+        $target = [
+            'target' => $run->id,
+            '--run' => true,
+        ];
+        $export = static function () use ($target): array {
+            self::assertSame(0, Artisan::call('workflow:v2:history-export', [
+                ...$target,
+                '--schema-version' => '3',
+            ]));
+            $wire = Artisan::output();
+            self::assertTrue(BundleIntegrityVerifier::verifyJson($wire)['integrity']['checksum_matches']);
+
+            return json_decode($wire, true, flags: JSON_THROW_ON_ERROR);
+        };
+
+        $applications = [];
+        $scenario = $fixture['embedded_timer_export'];
+        foreach ($fixture['workflow']['arguments'] as $index => $seconds) {
+            $this->travel($seconds + 1)
+                ->seconds();
+            $this->runReadyTaskOfType($run->id, TaskType::Timer);
+            $event = $run->historyEvents()
+                ->where('event_type', HistoryEventType::TimerFired->value)
+                ->reorder('sequence', 'desc')
+                ->firstOrFail();
+
+            // The timer result is durable before the workflow consumes it.
+            $pending = $export();
+            self::assertSame(3, $pending['schema_version']);
+            self::assertContains((int) $event->sequence, array_column($pending['history_events'], 'sequence'));
+            self::assertSame($applications, $pending['workflow_task_turn_inputs']);
+            self::assertFalse($pending['history_complete']);
+
+            $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+            $applications[] = [
+                'history_sequence' => (int) $event->sequence,
+                'turn_sequence' => $scenario['applying_turns'][$index],
+            ];
+            $applied = $export();
+            self::assertSame($applications, $applied['workflow_task_turn_inputs']);
+            self::assertSame(
+                range(1, $scenario['applying_turns'][$index]),
+                array_column($applied['workflow_task_turns'], 'turn_sequence'),
+            );
+            self::assertSame($scenario['history_complete_after_application'][$index], $applied['history_complete']);
+            self::assertArrayNotHasKey('workflow_task_open_turn', $applied);
+            self::assertNotSame($pending['dedupe_key'], $applied['dedupe_key']);
+        }
+
+        self::assertTrue($workflow->refresh()->completed());
+        self::assertSame(1, Artisan::call('workflow:v2:history-export', $target));
+        self::assertStringContainsString('requires a history format that includes task turns', Artisan::output());
     }
 
     public function testSignalAndUpdateApplicationsFollowTheirWorkflowTurns(): void
@@ -5045,9 +5119,11 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->sole();
 
-        $job = $taskType === TaskType::Activity
-            ? new RunActivityTask($task->id)
-            : new RunWorkflowTask($task->id);
+        $job = match ($taskType) {
+            TaskType::Activity => new RunActivityTask($task->id),
+            TaskType::Timer => new RunTimerTask($task->id),
+            default => new RunWorkflowTask($task->id),
+        };
 
         $this->app->call([$job, 'handle']);
     }

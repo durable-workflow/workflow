@@ -7,10 +7,11 @@ namespace Workflow\V2\Support;
 use Carbon\CarbonInterface;
 use Workflow\V2\Contracts\HistoryExportRedactor;
 use Workflow\V2\Contracts\OperatorObservabilityRepository;
+use Workflow\V2\Contracts\TrackedHistoryExportRepository;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
 
-final class DefaultOperatorObservabilityRepository implements OperatorObservabilityRepository
+final class DefaultOperatorObservabilityRepository implements OperatorObservabilityRepository, TrackedHistoryExportRepository
 {
     /**
      * @return array<string, mixed>
@@ -86,6 +87,13 @@ final class DefaultOperatorObservabilityRepository implements OperatorObservabil
         HistoryExportRedactor|callable|null $redactor = null,
     ): array {
         return HistoryExport::forRun($run, $exportedAt, $redactor);
+    }
+
+    public function runTrackedHistoryExport(
+        WorkflowRun $run,
+        HistoryExportRedactor|callable|null $redactor = null,
+    ): array {
+        return HistoryExport::forRun($run, redactor: $redactor, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
     }
 
     /**

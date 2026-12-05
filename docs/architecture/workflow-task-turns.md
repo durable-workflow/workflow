@@ -161,6 +161,11 @@ when a tracked run has yet to open its first turn. Version 2 remains the
 default for untracked runs. An export request for a revision that cannot
 represent the selected run returns a conflict.
 
+For a tracked embedded run, use `workflow:v2:history-export RUN_ID --run
+--schema-version=3`. The exporter reads the run, history and turn ledger
+together. The embedded runtime still requires staged rollout qualification
+before enabling new staged decisions.
+
 Export reads the events and both projections from the same snapshot and
 preserves gaps in partial or pruned history. If the export has an open turn,
 `workflow_task_open_turn` carries its `turn_sequence`, `workflow_task_id`,

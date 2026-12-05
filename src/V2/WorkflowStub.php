@@ -27,6 +27,7 @@ use Workflow\V2\Contracts\BufferedSignalProjectionRole;
 use Workflow\V2\Contracts\HistoryExportRedactor;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Contracts\OperatorObservabilityRepository;
+use Workflow\V2\Contracts\TrackedHistoryExportRepository;
 use Workflow\V2\Enums\ActivityStatus;
 use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Enums\CommandStatus;
@@ -78,6 +79,7 @@ use Workflow\V2\Support\CurrentRunResolver;
 use Workflow\V2\Support\ExecutionTracing;
 use Workflow\V2\Support\ExternalPayloads;
 use Workflow\V2\Support\ExternalSignalHistory;
+use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\LifecycleEventDispatcher;
 use Workflow\V2\Support\MemoUpsertService;
 use Workflow\V2\Support\NamespaceScope;
@@ -941,8 +943,10 @@ final class WorkflowStub
     /**
      * @return array<string, mixed>
      */
-    public function historyExport(HistoryExportRedactor|callable|null $redactor = null): array
-    {
+    public function historyExport(
+        HistoryExportRedactor|callable|null $redactor = null,
+        int $schemaVersion = HistoryExport::SCHEMA_VERSION,
+    ): array {
         $this->refresh();
 
         if ($this->run === null) {
@@ -951,6 +955,13 @@ final class WorkflowStub
 
         /** @var OperatorObservabilityRepository $repository */
         $repository = app(OperatorObservabilityRepository::class);
+
+        if ($schemaVersion === HistoryExport::TRACKED_SCHEMA_VERSION && $repository instanceof TrackedHistoryExportRepository) {
+            return $repository->runTrackedHistoryExport($this->run, $redactor);
+        }
+        if ($schemaVersion !== HistoryExport::SCHEMA_VERSION) {
+            throw new LogicException('The requested history export format is unavailable for this repository.');
+        }
 
         return $repository->runHistoryExport($this->run, redactor: $redactor);
     }

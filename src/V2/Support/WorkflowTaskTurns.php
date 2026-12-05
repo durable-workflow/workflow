@@ -122,6 +122,57 @@ final class WorkflowTaskTurns
         }
     }
 
+    /**
+     * Read while holding the run lock so the turn projection and history share a cutoff.
+     *
+     * @return array{
+     *     workflow_task_turns: list<array{turn_sequence: int, history_start_sequence: int, history_end_sequence: int|null}>,
+     *     workflow_task_turn_inputs: list<array{history_sequence: int, turn_sequence: int}>,
+     *     workflow_task_open_turn?: array{turn_sequence: int, workflow_task_id: string, staged_patch_states: stdClass}
+     * }
+     */
+    public static function exportProjection(WorkflowRun $run): array
+    {
+        $connection = $run->getConnection();
+        $rows = $connection->table(self::TABLE)
+            ->where('workflow_run_id', $run->id)
+            ->orderBy('turn_sequence')
+            ->get(['turn_sequence', 'history_start_sequence', 'history_end_sequence', 'writing_task_id']);
+        $projection = [
+            'workflow_task_turns' => [],
+            'workflow_task_turn_inputs' => [],
+        ];
+        foreach ($rows as $row) {
+            if (isset($projection['workflow_task_open_turn'])) {
+                throw new LogicException('Only the last recorded workflow task turn may be open.');
+            }
+            $sequence = (int) $row->turn_sequence;
+            $projection['workflow_task_turns'][] = [
+                'turn_sequence' => $sequence,
+                'history_start_sequence' => (int) $row->history_start_sequence,
+                'history_end_sequence' => $row->history_end_sequence === null ? null : (int) $row->history_end_sequence,
+            ];
+            if ($row->history_end_sequence === null) {
+                $projection['workflow_task_open_turn'] = [
+                    'turn_sequence' => $sequence,
+                    'workflow_task_id' => (string) $row->writing_task_id,
+                    'staged_patch_states' => new stdClass(),
+                ];
+            }
+        }
+
+        $projection['workflow_task_turn_inputs'] = $connection->table(self::INPUTS_TABLE)
+            ->where('workflow_run_id', $run->id)
+            ->orderBy('history_sequence')
+            ->get(['history_sequence', 'turn_sequence'])
+            ->map(static fn (stdClass $row): array => [
+                'history_sequence' => (int) $row->history_sequence,
+                'turn_sequence' => (int) $row->turn_sequence,
+            ])->all();
+
+        return $projection;
+    }
+
     private static function storeApplication(
         WorkflowRun $run,
         WorkflowTask $task,

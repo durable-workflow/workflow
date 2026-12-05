@@ -108,6 +108,18 @@ final class V2HistoryExportCommandTest extends TestCase
             ->assertFailed();
 
         $this->assertFileDoesNotExist($path);
+
+        $this->artisan('workflow:v2:history-export', [
+            'target' => $run->id,
+            '--run' => true,
+            '--schema-version' => '3',
+            '--output' => $path,
+        ])->assertSuccessful();
+
+        $bundle = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(HistoryExport::TRACKED_SCHEMA_VERSION, $bundle['schema_version']);
+        $this->assertSame([], $bundle['workflow_task_turns']);
+        $this->assertSame([], $bundle['workflow_task_turn_inputs']);
     }
 
     /**

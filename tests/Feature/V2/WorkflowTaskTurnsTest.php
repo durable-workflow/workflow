@@ -24,6 +24,8 @@ use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\BundleIntegrityVerifier;
+use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\WorkflowRunRetentionCleanup;
 use Workflow\V2\Support\WorkflowTaskTurns;
 use Workflow\V2\WorkflowStub;
@@ -99,6 +101,21 @@ final class WorkflowTaskTurnsTest extends TestCase
             'turn_sequence' => 1,
             'history_end_sequence' => null,
         ]);
+
+        $bundle = HistoryExport::forRun($run, schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION);
+        self::assertSame($replacement->id, $bundle['workflow_task_open_turn']['workflow_task_id']);
+        self::assertSame(1, $bundle['workflow_task_open_turn']['turn_sequence']);
+        self::assertSame(
+            '{}',
+            json_encode($bundle['workflow_task_open_turn']['staged_patch_states'], JSON_THROW_ON_ERROR)
+        );
+        self::assertSame([[
+            'history_sequence' => (int) $applied->sequence,
+            'turn_sequence' => 1,
+        ]], $bundle['workflow_task_turn_inputs']);
+        self::assertFalse($bundle['history_complete']);
+        $encoded = json_encode($bundle, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        self::assertTrue(BundleIntegrityVerifier::verifyJson($encoded)['integrity']['checksum_matches']);
     }
 
     public function testQueuedWorkflowClaimsAndClosesTwoTrackedTurns(): void

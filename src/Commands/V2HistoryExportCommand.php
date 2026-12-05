@@ -17,6 +17,7 @@ class V2HistoryExportCommand extends Command
         {target : Workflow instance id, or a workflow run id when --run is used}
         {--run : Treat the target argument as a workflow run id}
         {--run-id= : Selected run id when the target argument is a workflow instance id}
+        {--schema-version=2 : Use 3 to include tracked workflow task turns}
         {--output= : Write the JSON bundle to a file instead of stdout}
         {--pretty : Pretty-print the JSON bundle}';
 
@@ -32,6 +33,7 @@ class V2HistoryExportCommand extends Command
     {
         $target = trim((string) $this->argument('target'));
         $runId = $this->stringOption('run-id');
+        $schemaVersion = $this->stringOption('schema-version');
         $treatTargetAsRun = (bool) $this->option('run');
 
         if ($target === '') {
@@ -45,12 +47,17 @@ class V2HistoryExportCommand extends Command
 
             return self::FAILURE;
         }
+        if (! in_array($schemaVersion, ['2', '3'], true)) {
+            $this->error('Choose history export schema version 2 or 3.');
+
+            return self::FAILURE;
+        }
 
         try {
             $workflow = $treatTargetAsRun
                 ? WorkflowStub::loadRun($target)
                 : WorkflowStub::loadSelection($target, $runId);
-            $bundle = $workflow->historyExport();
+            $bundle = $workflow->historyExport(schemaVersion: (int) $schemaVersion);
             $json = $this->encode($bundle);
         } catch (ModelNotFoundException) {
             $this->error($this->notFoundMessage($target, $runId, $treatTargetAsRun));
