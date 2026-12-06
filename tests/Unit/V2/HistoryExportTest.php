@@ -120,10 +120,7 @@ final class HistoryExportTest extends TestCase
 
         $import = EmbeddedV2HistoryImport::import($bundle);
         $this->assertSame('rejected', $import['status']);
-        $this->assertContains(
-            'target.workflow_task_turn_import_unsupported',
-            array_column($import['eligibility']['errors'], 'rule')
-        );
+        $this->assertContains('target.run_id_conflict', array_column($import['eligibility']['errors'], 'rule'));
 
         $bundle['workflow_task_turns'][0]['history_end_sequence'] = 3;
         $report = BundleIntegrityVerifier::verify($bundle);

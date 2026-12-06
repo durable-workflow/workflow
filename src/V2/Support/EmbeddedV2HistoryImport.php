@@ -144,7 +144,7 @@ final class EmbeddedV2HistoryImport
             return [
                 ...$base,
                 'status' => 'rejected',
-                'rows' => self::emptyRows(),
+                'rows' => self::emptyRows($bundle),
             ];
         }
 
@@ -165,7 +165,7 @@ final class EmbeddedV2HistoryImport
                     'target.run_id_conflict',
                     'A workflow run with this run_id already exists and was not imported from the same bundle.',
                 ),
-                'rows' => self::emptyRows(),
+                'rows' => self::emptyRows($bundle),
             ];
         }
 
@@ -179,7 +179,7 @@ final class EmbeddedV2HistoryImport
                     'target.instance_namespace_conflict',
                     'A workflow instance with this instance_id already exists outside the target namespace.',
                 ),
-                'rows' => self::emptyRows(),
+                'rows' => self::emptyRows($bundle),
             ];
         }
 
@@ -197,7 +197,7 @@ final class EmbeddedV2HistoryImport
                     ...$base,
                     'status' => 'rejected',
                     'eligibility' => self::withEligibilityError($eligibility, $refusal->rule, $refusal->getMessage()),
-                    'rows' => self::emptyRows(),
+                    'rows' => self::emptyRows($bundle),
                 ];
             }
         }
@@ -206,7 +206,9 @@ final class EmbeddedV2HistoryImport
             return [
                 ...$base,
                 'status' => $existing['status'] === 'already_imported' ? 'already_imported' : 'dry_run',
-                'rows' => $existing['status'] === 'already_imported' ? self::emptyRows() : self::estimatedRows($bundle),
+                'rows' => $existing['status'] === 'already_imported' ? self::emptyRows($bundle) : self::estimatedRows(
+                    $bundle
+                ),
             ];
         }
 
@@ -219,7 +221,7 @@ final class EmbeddedV2HistoryImport
                     'target.transaction_in_progress',
                     'PostgreSQL history import must run outside an existing transaction so its serializable transaction can be retried safely.',
                 ),
-                'rows' => self::emptyRows(),
+                'rows' => self::emptyRows($bundle),
             ];
         }
 
@@ -244,7 +246,7 @@ final class EmbeddedV2HistoryImport
                     $throwable instanceof EmbeddedV2ImportTargetRefusal ? $throwable->rule : 'target.write_failed',
                     $throwable->getMessage(),
                 ),
-                'rows' => self::emptyRows(),
+                'rows' => self::emptyRows($bundle),
             ];
         }
 
@@ -294,7 +296,7 @@ final class EmbeddedV2HistoryImport
                 $transaction->statement('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
             }
             if ($alreadyImported) {
-                $rows = self::emptyRows();
+                $rows = self::emptyRows($bundle);
                 $rows['workflow_links'] = self::repairExistingLinks($bundle, $workflow);
 
                 return $rows;
@@ -335,7 +337,7 @@ final class EmbeddedV2HistoryImport
         if ($lineageErrors !== []) {
             throw new InvalidArgumentException($lineageErrors[0]['message']);
         }
-        $rows = self::emptyRows();
+        $rows = self::emptyRows($bundle);
         $namespace = self::stringValue($workflow['namespace'] ?? null);
         $runStatus = RunStatus::from($workflow['status']);
         $runId = $workflow['run_id'];
@@ -428,6 +430,9 @@ final class EmbeddedV2HistoryImport
             'import_dedupe_key' => self::stringValue($bundle['dedupe_key'] ?? null),
             'import_contract_version' => EmbeddedV2ImportContract::VERSION,
             'imported_at' => $importedAt,
+            ...(self::tracksTurns($bundle) ? [
+                WorkflowTaskTurns::TRACKING_COLUMN => true,
+            ] : []),
             'created_at' => self::timestamp($workflow['started_at'] ?? null) ?? $importedAt,
             'updated_at' => self::timestamp($workflow['last_progress_at'] ?? null) ?? $importedAt,
             ...(self::requiresConditionResolutionClock($bundle)
@@ -447,6 +452,10 @@ final class EmbeddedV2HistoryImport
         ])->save();
 
         $rows['workflow_history_events'] += self::writeHistoryEvents($bundle, $runId);
+        if (self::tracksTurns($bundle)) {
+            self::writeClosedTurns($bundle, $run, $rows);
+        }
+
         $rows['workflow_commands'] += self::writeCommands($bundle, $instanceId, $runId, $workflow);
         $rows['workflow_signal_records'] += self::writeSignals($bundle, $instanceId, $runId);
         $rows['workflow_updates'] += self::writeUpdates($bundle, $instanceId, $runId);
@@ -494,6 +503,45 @@ final class EmbeddedV2HistoryImport
         $rows['workflow_run_summaries'] = 1;
 
         return $rows;
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     * @param array<string, int> $rows
+     */
+    private static function writeClosedTurns(array $bundle, WorkflowRun $run, array &$rows): void
+    {
+        $connection = $run->getConnection();
+        $turns = self::listValue($bundle['workflow_task_turns']);
+        foreach (array_chunk($turns, 100) as $chunk) {
+            $connection->table(WorkflowTaskTurns::TABLE)->insert(array_map(static fn (array $turn): array => [
+                'workflow_run_id' => $run->id,
+                'turn_sequence' => $turn['turn_sequence'],
+                'history_start_sequence' => $turn['history_start_sequence'],
+                'history_end_sequence' => $turn['history_end_sequence'],
+                'writing_task_id' => null,
+            ], $chunk));
+        }
+
+        $inputs = self::listValue($bundle['workflow_task_turn_inputs']);
+        foreach (array_chunk($inputs, 100) as $chunk) {
+            $connection->table(WorkflowTaskTurns::INPUTS_TABLE)->insert(array_map(static fn (array $input): array => [
+                'workflow_run_id' => $run->id,
+                'history_sequence' => $input['history_sequence'],
+                'turn_sequence' => $input['turn_sequence'],
+            ], $chunk));
+        }
+
+        $rows[WorkflowTaskTurns::TABLE] = count($turns);
+        $rows[WorkflowTaskTurns::INPUTS_TABLE] = count($inputs);
+    }
+
+    /**
+     * @param array<string, mixed> $bundle
+     */
+    private static function tracksTurns(array $bundle): bool
+    {
+        return ($bundle['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION;
     }
 
     /**
@@ -1442,12 +1490,23 @@ final class EmbeddedV2HistoryImport
         $warnings = [];
         $runStatus = is_string($workflow['status'] ?? null) ? RunStatus::tryFrom($workflow['status']) : null;
 
-        if (($integrity['bundle']['schema_version'] ?? null) === HistoryExport::TRACKED_SCHEMA_VERSION) {
-            self::addFinding(
-                $errors,
-                'target.workflow_task_turn_import_unsupported',
-                'The embedded target cannot restore workflow task turns yet.'
-            );
+        if (self::tracksTurns($bundle)) {
+            if ($runStatus === null || ! $runStatus->isTerminal() || array_key_exists(
+                'workflow_task_open_turn',
+                $bundle
+            )) {
+                self::addFinding(
+                    $errors,
+                    'target.open_workflow_task_turn_import_unsupported',
+                    'Tracked imports require a terminal run with all workflow task turns closed.'
+                );
+            } elseif (! WorkflowTaskTurns::canRestoreClosedTurns(new WorkflowRun())) {
+                self::addFinding(
+                    $errors,
+                    'target.workflow_task_turn_storage_missing',
+                    'Run the workflow task turn import migration before restoring tracked history.'
+                );
+            }
         }
 
         if (! ConfiguredV2Models::connection()->getSchemaBuilder()->hasColumn('workflow_runs', 'import_source')) {
@@ -1837,7 +1896,7 @@ final class EmbeddedV2HistoryImport
     private static function estimatedRows(array $bundle): array
     {
         return [
-            ...self::emptyRows(),
+            ...self::emptyRows($bundle),
             'workflow_instances' => 1,
             'workflow_runs' => 1,
             'workflow_history_events' => count(self::listValue($bundle['history_events'] ?? null)),
@@ -1857,13 +1916,18 @@ final class EmbeddedV2HistoryImport
             )
                 + count(self::listValue((self::arrayValue($bundle['links'] ?? null) ?? [])['children'] ?? null)),
             'workflow_run_summaries' => 1,
+            ...(self::tracksTurns($bundle) ? [
+                WorkflowTaskTurns::TABLE => count(self::listValue($bundle['workflow_task_turns'] ?? null)),
+                WorkflowTaskTurns::INPUTS_TABLE => count(self::listValue($bundle['workflow_task_turn_inputs'] ?? null)),
+            ] : []),
         ];
     }
 
     /**
+     * @param array<string, mixed> $bundle
      * @return array<string, int>
      */
-    private static function emptyRows(): array
+    private static function emptyRows(array $bundle): array
     {
         return [
             'workflow_instances' => 0,
@@ -1881,6 +1945,10 @@ final class EmbeddedV2HistoryImport
             'workflow_memos' => 0,
             'workflow_search_attributes' => 0,
             'workflow_run_summaries' => 0,
+            ...(self::tracksTurns($bundle) ? [
+                WorkflowTaskTurns::TABLE => 0,
+                WorkflowTaskTurns::INPUTS_TABLE => 0,
+            ] : []),
         ];
     }
 

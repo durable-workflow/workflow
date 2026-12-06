@@ -1202,6 +1202,7 @@ final class EmbeddedV2HistoryImportTest extends TestCase
         $this->assertSame('workflow:v2:history-import {bundle}', $manifest['import']['command']);
         $this->assertSame(['embedded'], $manifest['eligibility']['supported_source_runtimes']);
         $this->assertSame('out_of_scope', $manifest['eligibility']['v1_history']);
+        $this->assertSame(3, $manifest['eligibility']['terminal_run_rules']['closed_turn_bundle_schema_version']);
         $this->assertContains('import_source', $manifest['visibility_and_audit']['workflow_run_columns']);
         $this->assertSame('embedded_v2_import', $manifest['visibility_and_audit']['summary_engine_source']);
     }

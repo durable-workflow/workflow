@@ -56,6 +56,10 @@ final class FailedRunRedriveEligibility
             return self::refuse('source_run_not_current');
         }
 
+        if ($source->status === RunStatus::Failed && WorkflowTaskTurns::requiresImportedReplay($source)) {
+            return self::refuse(WorkflowExecutionGate::BLOCKED_IMPORTED_WORKFLOW_TASK_TURNS);
+        }
+
         $plan = FailedRunRedrivePlan::forRun($source);
 
         if (! $plan['eligible']) {

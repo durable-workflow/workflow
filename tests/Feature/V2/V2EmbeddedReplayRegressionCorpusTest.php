@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\V2;
 
 use DateTimeImmutable;
+
 use Illuminate\Contracts\Bus\Dispatcher as BusDispatcher;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Events\QueryExecuted;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -104,6 +106,7 @@ use Workflow\V2\Support\DefaultHistoryProjectionRole;
 use Workflow\V2\Support\DefaultServiceControlPlane;
 use Workflow\V2\Support\DefaultWorkflowTaskBridge;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
+use Workflow\V2\Support\FailedRunRedriveEligibility;
 use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\MemoPayload;
 use Workflow\V2\Support\MessageStreamCursor;
@@ -126,6 +129,7 @@ use Workflow\V2\Support\WorkerProtocolVersion;
 use Workflow\V2\Support\WorkflowCommandNormalizer;
 use Workflow\V2\Support\WorkflowDefinition;
 use Workflow\V2\Support\WorkflowDefinitionFingerprint;
+use Workflow\V2\Support\WorkflowExecutionGate;
 use Workflow\V2\Support\WorkflowFiberRunner;
 use Workflow\V2\Support\WorkflowReplayer;
 use Workflow\V2\Support\WorkflowRunRetentionCleanup;
@@ -4137,6 +4141,14 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             self::assertContains((int) $event->sequence, array_column($pending['history_events'], 'sequence'));
             self::assertSame($applications, $pending['workflow_task_turn_inputs']);
             self::assertFalse($pending['history_complete']);
+            $refusal = EmbeddedV2HistoryImport::import($pending, [
+                'dry_run' => true,
+            ]);
+            self::assertSame('rejected', $refusal['status']);
+            self::assertContains(
+                'target.open_workflow_task_turn_import_unsupported',
+                array_column($refusal['eligibility']['errors'], 'rule'),
+            );
 
             $this->runReadyTaskOfType($run->id, TaskType::Workflow);
             $applications[] = [
@@ -4157,6 +4169,55 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         self::assertTrue($workflow->refresh()->completed());
         self::assertSame(1, Artisan::call('workflow:v2:history-export', $target));
         self::assertStringContainsString('requires a history format that includes task turns', Artisan::output());
+
+        WorkflowTaskTurns::prune($run->fresh());
+        $this->clearWorkflowState();
+        $dryRun = EmbeddedV2HistoryImport::import($applied, [
+            'dry_run' => true,
+        ]);
+        self::assertSame('dry_run', $dryRun['status'], json_encode($dryRun, JSON_THROW_ON_ERROR));
+        self::assertSame(3, $dryRun['rows']['workflow_task_turns']);
+        self::assertSame(2, $dryRun['rows']['workflow_task_turn_inputs']);
+        self::assertNull(WorkflowRun::query()->find($run->id));
+
+        $import = EmbeddedV2HistoryImport::import($applied);
+        self::assertSame('imported', $import['status'], json_encode($import, JSON_THROW_ON_ERROR));
+        self::assertSame(3, $import['rows']['workflow_task_turns']);
+        self::assertSame(2, $import['rows']['workflow_task_turn_inputs']);
+        $restored = WorkflowRun::query()->findOrFail($run->id);
+        self::assertTrue(WorkflowTaskTurns::tracking($restored));
+        self::assertSame(3, $restored->getConnection()
+            ->table(WorkflowTaskTurns::TABLE)
+            ->where('workflow_run_id', $restored->id)
+            ->whereNull('writing_task_id')
+            ->count());
+        self::assertSame(
+            WorkflowExecutionGate::BLOCKED_IMPORTED_WORKFLOW_TASK_TURNS,
+            WorkflowExecutionGate::blockedReason($restored),
+        );
+        $failed = clone $restored;
+        $failed->status = RunStatus::Failed;
+        self::assertSame(
+            WorkflowExecutionGate::BLOCKED_IMPORTED_WORKFLOW_TASK_TURNS,
+            FailedRunRedriveEligibility::evaluate($failed, $failed)['reason'],
+        );
+        $roundTrip = $export();
+        foreach (['workflow_task_turns', 'workflow_task_turn_inputs'] as $projection) {
+            self::assertSame($applied[$projection], $roundTrip[$projection]);
+        }
+        self::assertSame(
+            array_column($applied['history_events'], 'sequence', 'id'),
+            array_column($roundTrip['history_events'], 'sequence', 'id'),
+        );
+        self::assertArrayNotHasKey('workflow_task_open_turn', $roundTrip);
+        $retry = EmbeddedV2HistoryImport::import($applied);
+        self::assertSame('already_imported', $retry['status']);
+        self::assertSame(0, $retry['rows']['workflow_task_turns']);
+        self::assertSame(0, $retry['rows']['workflow_task_turn_inputs']);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Replaying an imported tracked history requires a turn-aware embedded replayer.');
+        (new WorkflowReplayer())->replay($restored);
     }
 
     public function testSignalAndUpdateApplicationsFollowTheirWorkflowTurns(): void

@@ -172,6 +172,13 @@ preserves gaps in partial or pruned history. If the export has an open turn,
 and `staged_patch_states`. Bundle integrity and the deduplication key bind
 this record together with both projection arrays.
 
+The embedded importer accepts a complete revision 3 history for a terminal
+embedded run with closed turns. It copies the turn boundaries and input
+applications with the retained history and derives no physical writer for
+a closed turn. The restored run can be inspected and exported again.
+Embedded execution and redrive of the restored history require a
+turn-aware embedded replayer.
+
 On a Native server in qualification mode, an authenticated administrator
 can send the revision 3 bundle to `POST /api/workflows/import/history`.
 The source must release live leases first. The target checks that the

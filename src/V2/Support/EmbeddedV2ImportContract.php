@@ -69,6 +69,7 @@ final class EmbeddedV2ImportContract
                 'terminal_run_rules' => [
                     'history_complete_must_be_true' => true,
                     'may_import_non_current_runs_for_visibility' => true,
+                    'closed_turn_bundle_schema_version' => HistoryExport::TRACKED_SCHEMA_VERSION,
                 ],
             ],
             'source_of_truth' => [
