@@ -16,8 +16,7 @@ database as the runtime.
 
 This package also provides the orchestration engine hosted by
 [Durable Workflow Server](https://github.com/durable-workflow/server). Use the
-[PHP SDK](https://github.com/durable-workflow/sdk-php) with Server or
-[Durable Workflow Cloud](https://cloud.durable-workflow.com/) when workers need
+[PHP SDK](https://github.com/durable-workflow/sdk-php) with Server when workers need
 to run outside the Laravel application or across PHP, Python, and Rust.
 
 Current Workflow requires **PHP 8.2 or newer** and **Laravel 12.74.0 or newer
@@ -201,7 +200,6 @@ validation and updates.
 | --- | --- | --- |
 | Embedded Laravel | Workflows and activities live inside one Laravel application. | Your application owns persistence and queue execution. |
 | Self-hosted Server | Workers run independently or in multiple languages. | Your team operates Server, MySQL, Redis, and optional Waterline. |
-| Durable Workflow Cloud | You want a managed runtime for PHP, Python, and Rust workers. | Durable Workflow operates the runtime and persistence. |
 
 Embedded runs remain owned by the Laravel application. Moving new work to
 Server or Cloud does not reinterpret existing embedded history.
