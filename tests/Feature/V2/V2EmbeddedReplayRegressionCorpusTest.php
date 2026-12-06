@@ -3543,6 +3543,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
                 'tracked-embedded-signal-and-update-applications',
                 'tracked-embedded-timer-outcome-before-turn',
                 'tracked-embedded-timer-application-export',
+                'terminal-tracked-history-import',
             ], true)) {
                 // Dedicated tests run the queued workflow and inspect its persisted turn records.
                 continue;
@@ -4141,14 +4142,6 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             self::assertContains((int) $event->sequence, array_column($pending['history_events'], 'sequence'));
             self::assertSame($applications, $pending['workflow_task_turn_inputs']);
             self::assertFalse($pending['history_complete']);
-            $refusal = EmbeddedV2HistoryImport::import($pending, [
-                'dry_run' => true,
-            ]);
-            self::assertSame('rejected', $refusal['status']);
-            self::assertContains(
-                'target.open_workflow_task_turn_import_unsupported',
-                array_column($refusal['eligibility']['errors'], 'rule'),
-            );
 
             $this->runReadyTaskOfType($run->id, TaskType::Workflow);
             $applications[] = [
@@ -4169,6 +4162,62 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         self::assertTrue($workflow->refresh()->completed());
         self::assertSame(1, Artisan::call('workflow:v2:history-export', $target));
         self::assertStringContainsString('requires a history format that includes task turns', Artisan::output());
+    }
+
+    public function testTerminalTrackedImportRestoresClosedTurnsAndApplications(): void
+    {
+        $path = self::FIXTURE_DIR . '/terminal-tracked-history-import.json';
+        if (! is_file($path)) {
+            $this->markTestSkipped('Terminal tracked import evidence is absent.');
+        }
+
+        $fixture = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $projection = $fixture['embedded_tracked_import'];
+        config()
+            ->set('queue.default', 'database');
+        Queue::fake();
+
+        $workflow = WorkflowStub::make($fixture['workflow']['type'], $fixture['id']);
+        $workflow->start(...$fixture['workflow']['arguments']);
+        $run = WorkflowRun::query()->findOrFail($workflow->runId());
+        $run->forceFill([
+            WorkflowTaskTurns::TRACKING_COLUMN => true,
+        ])->save();
+        $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+
+        $export = static fn (): array => HistoryExport::forRun(
+            $run->fresh(),
+            schemaVersion: HistoryExport::TRACKED_SCHEMA_VERSION,
+        );
+        $open = EmbeddedV2HistoryImport::import($export(), [
+            'dry_run' => true,
+        ]);
+        self::assertSame('rejected', $open['status']);
+        foreach ($fixture['workflow']['arguments'] as $seconds) {
+            $this->travel($seconds + 1)
+                ->seconds();
+            $this->runReadyTaskOfType($run->id, TaskType::Timer);
+            $this->runReadyTaskOfType($run->id, TaskType::Workflow);
+        }
+
+        $applied = $export();
+        self::assertTrue($applied['history_complete']);
+        self::assertTrue(BundleIntegrityVerifier::verify($applied)['integrity']['checksum_matches']);
+        self::assertSame($projection['turns'], array_column($applied['workflow_task_turns'], 'turn_sequence'));
+        self::assertSame(
+            $projection['input_turns'],
+            array_column($applied['workflow_task_turn_inputs'], 'turn_sequence'),
+        );
+        self::assertSame(
+            array_column(
+                array_filter(
+                    $applied['history_events'],
+                    static fn (array $event): bool => $event['type'] === HistoryEventType::TimerFired->value,
+                ),
+                'sequence',
+            ),
+            array_column($applied['workflow_task_turn_inputs'], 'history_sequence'),
+        );
 
         WorkflowTaskTurns::prune($run->fresh());
         $this->clearWorkflowState();
@@ -4176,17 +4225,18 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             'dry_run' => true,
         ]);
         self::assertSame('dry_run', $dryRun['status'], json_encode($dryRun, JSON_THROW_ON_ERROR));
-        self::assertSame(3, $dryRun['rows']['workflow_task_turns']);
-        self::assertSame(2, $dryRun['rows']['workflow_task_turn_inputs']);
+        self::assertContains($projection['open_refusal'], array_column($open['eligibility']['errors'], 'rule'));
+        self::assertSame(count($projection['turns']), $dryRun['rows']['workflow_task_turns']);
+        self::assertSame(count($projection['input_turns']), $dryRun['rows']['workflow_task_turn_inputs']);
         self::assertNull(WorkflowRun::query()->find($run->id));
 
         $import = EmbeddedV2HistoryImport::import($applied);
         self::assertSame('imported', $import['status'], json_encode($import, JSON_THROW_ON_ERROR));
-        self::assertSame(3, $import['rows']['workflow_task_turns']);
-        self::assertSame(2, $import['rows']['workflow_task_turn_inputs']);
+        self::assertSame(count($projection['turns']), $import['rows']['workflow_task_turns']);
+        self::assertSame(count($projection['input_turns']), $import['rows']['workflow_task_turn_inputs']);
         $restored = WorkflowRun::query()->findOrFail($run->id);
         self::assertTrue(WorkflowTaskTurns::tracking($restored));
-        self::assertSame(3, $restored->getConnection()
+        self::assertSame(count($projection['turns']), $restored->getConnection()
             ->table(WorkflowTaskTurns::TABLE)
             ->where('workflow_run_id', $restored->id)
             ->whereNull('writing_task_id')
@@ -4202,8 +4252,8 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
             FailedRunRedriveEligibility::evaluate($failed, $failed)['reason'],
         );
         $roundTrip = $export();
-        foreach (['workflow_task_turns', 'workflow_task_turn_inputs'] as $projection) {
-            self::assertSame($applied[$projection], $roundTrip[$projection]);
+        foreach (['workflow_task_turns', 'workflow_task_turn_inputs'] as $field) {
+            self::assertSame($applied[$field], $roundTrip[$field]);
         }
         self::assertSame(
             array_column($applied['history_events'], 'sequence', 'id'),

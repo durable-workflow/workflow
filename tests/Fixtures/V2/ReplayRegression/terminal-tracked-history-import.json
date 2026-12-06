@@ -1,0 +1,42 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "terminal-tracked-history-import",
+  "protocol_version": "1.0",
+  "bindings": ["php"],
+  "consumers": ["workflow-fiber-runner", "embedded-history-import"],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestMultipleTimerWorkflow",
+    "arguments": [5, 11],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "sequence": 1,
+      "event_type": "WorkflowStarted",
+      "recorded_at": "2026-12-06T10:00:00.000000Z",
+      "payload": {}
+    },
+    {
+      "sequence": 2,
+      "event_type": "TimerScheduled",
+      "recorded_at": "2026-12-06T10:00:01.000000Z",
+      "payload": {
+        "sequence": 1,
+        "timer_id": "terminal-import-first-timer",
+        "delay_seconds": 5,
+        "fire_at": "2026-12-06T10:00:06.000000Z"
+      }
+    }
+  ],
+  "expected": {
+    "completed": false,
+    "result": null,
+    "commands": []
+  },
+  "embedded_tracked_import": {
+    "turns": [1, 2, 3],
+    "input_turns": [2, 3],
+    "open_refusal": "target.open_workflow_task_turn_import_unsupported"
+  }
+}
