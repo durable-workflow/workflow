@@ -57,6 +57,10 @@ final class QueryStateReplayer
 
     public function replayState(WorkflowRun $run): ReplayState
     {
+        if (WorkflowTaskTurns::requiresImportedReplay($run)) {
+            throw new LogicException('Replaying an imported tracked history requires a turn-aware embedded replayer.');
+        }
+
         $this->loadReplayRelations($run);
 
         $workflowClass = WorkflowDefinitionFingerprint::resolveClassForRun($run);

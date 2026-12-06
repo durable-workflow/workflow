@@ -32,6 +32,28 @@ final class WorkflowTaskTurns
             && (bool) $run->getAttribute(self::TRACKING_COLUMN);
     }
 
+    public static function requiresImportedReplay(WorkflowRun $run): bool
+    {
+        return self::tracking($run) && $run->import_source === EmbeddedV2ImportContract::IMPORT_SOURCE;
+    }
+
+    public static function canRestoreClosedTurns(WorkflowRun $run): bool
+    {
+        $schema = $run->getConnection()
+            ->getSchemaBuilder();
+        if (! $schema->hasColumn($run->getTable(), self::TRACKING_COLUMN) || ! $schema->hasTable(self::INPUTS_TABLE)) {
+            return false;
+        }
+
+        foreach ($schema->getColumns(self::TABLE) as $column) {
+            if ($column['name'] === 'writing_task_id') {
+                return $column['nullable'];
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @return array{turn_sequence: int, history_start_sequence: int, history_end_sequence: null}|null
      */
