@@ -50,14 +50,16 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
         $this->assertGreaterThanOrEqual(43, strlen($claimToken));
         $this->assertTrue(ActivityAttemptClaimToken::matches($attemptId, $claimToken));
 
-        $status = $this->getJson("/webhooks/activity-attempts/{$attemptId}", $this->headers())->assertOk();
+        $status = $this->getJson("/webhooks/activity-attempts/{$attemptId}", $this->headers())
+            ->assertOk();
         $this->assertStringNotContainsString($claimToken, (string) $status->getContent());
 
         $workflowTaskId = WorkflowTask::query()
             ->where('workflow_run_id', $workflow->runId())
             ->where('task_type', TaskType::Workflow->value)
             ->value('id');
-        $history = $this->getJson("/webhooks/workflow-tasks/{$workflowTaskId}/history", $this->headers())->assertOk();
+        $history = $this->getJson("/webhooks/workflow-tasks/{$workflowTaskId}/history", $this->headers())
+            ->assertOk();
         $this->assertStringNotContainsString($claimToken, (string) $history->getContent());
 
         foreach (WorkflowHistoryEvent::query()->where('workflow_run_id', $workflow->runId())->get() as $event) {
@@ -71,29 +73,41 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
         $workflow->start('Taylor');
         $task = $this->stageFirstActivityTask($workflow);
         $path = "/webhooks/activity-tasks/{$task->id}/claim";
-        $request = ['lease_owner' => 'remote-worker-1'];
+        $request = [
+            'lease_owner' => 'remote-worker-1',
+        ];
 
         $key = config('app.key');
-        config(['app.key' => '']);
-        $this->postJson($path, $request, $this->headers())->assertStatus(503)->assertExactJson([
-            'claimed' => false,
-            'reason' => 'claim_token_unavailable',
+        config([
+            'app.key' => '',
         ]);
-        config(['app.key' => $key]);
+        $this->postJson($path, $request, $this->headers())
+            ->assertStatus(503)
+            ->assertExactJson([
+                'claimed' => false,
+                'reason' => 'claim_token_unavailable',
+            ]);
+        config([
+            'app.key' => $key,
+        ]);
         $this->assertSame(TaskStatus::Ready, $task->refresh()->status);
         $this->assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
 
         $bridge = $this->app->make(ActivityTaskBridge::class);
         $this->mock(ActivityTaskBridge::class)->shouldNotReceive('claimStatus');
-        $this->postJson($path, $request, $this->headers())->assertStatus(501)->assertExactJson([
-            'claimed' => false,
-            'reason' => 'claim_bound_bridge_unavailable',
-        ]);
+        $this->postJson($path, $request, $this->headers())
+            ->assertStatus(501)
+            ->assertExactJson([
+                'claimed' => false,
+                'reason' => 'claim_bound_bridge_unavailable',
+            ]);
         $this->app->instance(ActivityTaskBridge::class, $bridge);
         $this->assertSame(TaskStatus::Ready, $task->refresh()->status);
         $this->assertFalse(ActivityAttempt::query()->where('workflow_task_id', $task->id)->exists());
 
-        $this->postJson($path, $request, $this->headers())->assertOk()->assertJsonPath('claimed', true);
+        $this->postJson($path, $request, $this->headers())
+            ->assertOk()
+            ->assertJsonPath('claimed', true);
     }
 
     public function testOnlyTheClaimTokenHolderCanCompleteTheAttempt(): void
@@ -102,7 +116,8 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
 
         $this->postJson("/webhooks/activity-attempts/{$attemptId}/complete", [
             'result' => 'unbound',
-        ], $this->headers())->assertStatus(422)->assertJsonValidationErrors('claim_token');
+        ], $this->headers())->assertStatus(422)
+            ->assertJsonValidationErrors('claim_token');
 
         $historyBefore = $this->historyCount($workflow);
 
@@ -123,7 +138,9 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
             'claim_token' => $claimToken,
         ], $this->headers());
 
-        $complete->assertOk()->assertJsonPath('recorded', true)->assertJsonPath('reason', null);
+        $complete->assertOk()
+            ->assertJsonPath('recorded', true)
+            ->assertJsonPath('reason', null);
 
         $this->app->call([new RunWorkflowTask($complete->json('next_task_id')), 'handle']);
         $workflow->refresh();
@@ -135,13 +152,18 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
     public function testOnlyTheClaimTokenHolderCanFailTheAttempt(): void
     {
         [$workflow, $attemptId, $claimToken] = $this->claimFirstActivity('claim-token-fail');
-        $failure = ['message' => 'remote failure', 'type' => 'RemoteFailure', 'non_retryable' => true];
+        $failure = [
+            'message' => 'remote failure',
+            'type' => 'RemoteFailure',
+            'non_retryable' => true,
+        ];
 
         $historyBefore = $this->historyCount($workflow);
 
         $this->postJson("/webhooks/activity-attempts/{$attemptId}/fail", [
             'failure' => $failure,
-        ], $this->headers())->assertStatus(422)->assertJsonValidationErrors('claim_token');
+        ], $this->headers())->assertStatus(422)
+            ->assertJsonValidationErrors('claim_token');
 
         $this->postJson("/webhooks/activity-attempts/{$attemptId}/fail", [
             'failure' => $failure,
@@ -171,15 +193,21 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
         $leaseBefore = ActivityAttempt::query()->findOrFail($attemptId)->lease_expires_at?->toJSON();
         $historyBefore = $this->historyCount($workflow);
 
-        $this->travel(5)->seconds();
+        $this->travel(5)
+            ->seconds();
 
         $this->postJson("/webhooks/activity-attempts/{$attemptId}/heartbeat", [
-            'progress' => ['message' => 'unbound'],
-        ], $this->headers())->assertStatus(422)->assertJsonValidationErrors('claim_token');
+            'progress' => [
+                'message' => 'unbound',
+            ],
+        ], $this->headers())->assertStatus(422)
+            ->assertJsonValidationErrors('claim_token');
 
         $refused = $this->postJson("/webhooks/activity-attempts/{$attemptId}/heartbeat", [
             'claim_token' => 'not-a-claim-token',
-            'progress' => ['message' => 'not the claim holder'],
+            'progress' => [
+                'message' => 'not the claim holder',
+            ],
         ], $this->headers());
 
         $refused->assertStatus(409)
@@ -198,7 +226,9 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
 
         $this->postJson("/webhooks/activity-attempts/{$attemptId}/heartbeat", [
             'claim_token' => $claimToken,
-            'progress' => ['message' => 'claim holder'],
+            'progress' => [
+                'message' => 'claim holder',
+            ],
         ], $this->headers())
             ->assertOk()
             ->assertJsonPath('can_continue', true)
@@ -222,8 +252,10 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
             'claim_token' => 'not-a-claim-token',
         ], $this->headers());
 
-        $known->assertStatus(409)->assertJsonPath('reason', 'claim_mismatch');
-        $unknown->assertStatus(409)->assertJsonPath('reason', 'claim_mismatch');
+        $known->assertStatus(409)
+            ->assertJsonPath('reason', 'claim_mismatch');
+        $unknown->assertStatus(409)
+            ->assertJsonPath('reason', 'claim_mismatch');
         $this->assertSame($known->json(), $unknown->json());
     }
 
@@ -316,6 +348,8 @@ final class V2ActivityAttemptClaimBindingTest extends TestCase
      */
     private function headers(): array
     {
-        return ['Authorization' => self::DEPLOYMENT_TOKEN];
+        return [
+            'Authorization' => self::DEPLOYMENT_TOKEN,
+        ];
     }
 }

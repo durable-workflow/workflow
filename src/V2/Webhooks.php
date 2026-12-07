@@ -1091,11 +1091,17 @@ final class Webhooks
 
         $bridge = self::claimBoundActivityTaskBridge();
         if ($bridge === null) {
-            return response()->json(['claimed' => false, 'reason' => 'claim_bound_bridge_unavailable'], 501);
+            return response()->json([
+                'claimed' => false,
+                'reason' => 'claim_bound_bridge_unavailable',
+            ], 501);
         }
 
         if (! ActivityAttemptClaimToken::canIssue()) {
-            return response()->json(['claimed' => false, 'reason' => 'claim_token_unavailable'], 503);
+            return response()->json([
+                'claimed' => false,
+                'reason' => 'claim_token_unavailable',
+            ], 503);
         }
 
         $payload = $bridge->claimStatus($taskId, $leaseOwner);
