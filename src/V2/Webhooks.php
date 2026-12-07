@@ -59,8 +59,10 @@ final class Webhooks
     public static function routes(array $workflows, ?string $basePath = null): void
     {
         $basePath = rtrim($basePath ?? config('workflows.webhooks_route', 'webhooks'), '/');
+        $workflows = self::normalizeWorkflows($workflows);
+        $controlPlaneStartTypes = self::controlPlaneStartTypes($workflows);
 
-        foreach (self::normalizeWorkflows($workflows) as $alias => $workflow) {
+        foreach ($workflows as $alias => $workflow) {
             Route::post("{$basePath}/start/{$alias}", static function (Request $request) use ($alias, $workflow) {
                 $request = self::validateAuth($request);
                 $commandContext = self::commandContext($request);
@@ -582,10 +584,12 @@ final class Webhooks
             }
         )->name('workflows.v2.archive');
 
-        Route::post("{$basePath}/control-plane/start", static function (Request $request) {
+        Route::post("{$basePath}/control-plane/start", static function (Request $request) use (
+            $controlPlaneStartTypes
+        ) {
             $request = self::validateAuth($request);
 
-            return self::controlPlaneStartResponse($request->all());
+            return self::controlPlaneStartResponse($request->all(), $controlPlaneStartTypes);
         })->name('workflows.v2.control-plane.start');
 
         Route::get("{$basePath}/instances/{workflowId}/describe", static function (
@@ -650,6 +654,36 @@ final class Webhooks
         }
 
         return $normalized;
+    }
+
+    /**
+     * Identities the generic HTTP start route may resolve from this explicit
+     * webhook registration. Every accepted identity is translated to the
+     * declared workflow's canonical durable type before adapter dispatch.
+     *
+     * @param array<string, class-string<Workflow>> $workflows
+     * @return array<string, string>
+     */
+    private static function controlPlaneStartTypes(array $workflows): array
+    {
+        $identities = [];
+
+        foreach ($workflows as $alias => $workflow) {
+            $workflowType = TypeRegistry::for($workflow);
+
+            foreach (array_unique([$alias, $workflowType, $workflow]) as $identity) {
+                if (isset($identities[$identity]) && $identities[$identity] !== $workflowType) {
+                    throw new LogicException(sprintf(
+                        'Webhook workflow identity [%s] resolves to more than one durable workflow type.',
+                        $identity,
+                    ));
+                }
+
+                $identities[$identity] = $workflowType;
+            }
+        }
+
+        return $identities;
     }
 
     /**
@@ -1944,8 +1978,9 @@ final class Webhooks
 
     /**
      * @param array<string, mixed> $payload
+     * @param array<string, string> $controlPlaneStartTypes
      */
-    private static function controlPlaneStartResponse(array $payload)
+    private static function controlPlaneStartResponse(array $payload, array $controlPlaneStartTypes)
     {
         $workflowType = $payload['workflow_type'] ?? null;
 
@@ -1953,6 +1988,21 @@ final class Webhooks
             throw ValidationException::withMessages([
                 'workflow_type' => ['The workflow_type field is required and must be a non-empty string.'],
             ]);
+        }
+
+        $workflowType = $controlPlaneStartTypes[$workflowType] ?? null;
+
+        if (! is_string($workflowType)) {
+            return response()->json([
+                'started' => false,
+                'workflow_instance_id' => null,
+                'workflow_run_id' => null,
+                'workflow_type' => null,
+                'outcome' => 'rejected',
+                'task_id' => null,
+                'reason' => 'workflow_type_not_exposed',
+                'message' => null,
+            ], 404);
         }
 
         $instanceId = $payload['instance_id'] ?? null;

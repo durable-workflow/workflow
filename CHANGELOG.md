@@ -10,6 +10,12 @@
   history state. Remote activity workers that call these webhook routes must
   send the token. Trusted in-process bridge calls retain their original
   contract. (GHSA-mp5g-vmq9-vf7h)
+- Restrict the generic embedded V2 control-plane start webhook to workflows
+  explicitly declared in `Webhooks::routes()`. The declared route alias,
+  canonical durable type, and declared class name resolve to the canonical
+  type; every other loadable class or unknown type is refused before adapter
+  dispatch or durable state allocation. In-process and service-mode
+  control-plane starts retain their existing behavior. (GHSA-23hp-6www-pgfr)
 
 ## 2.50.0
 

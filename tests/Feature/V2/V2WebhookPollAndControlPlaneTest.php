@@ -6,14 +6,18 @@ namespace Tests\Feature\V2;
 
 use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
+use Tests\Fixtures\V2\TestSignalWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Enums\ActivityStatus;
 use Workflow\V2\Enums\RunStatus;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
 use Workflow\V2\Models\ActivityExecution;
+use Workflow\V2\Models\WorkflowCommand;
+use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
@@ -36,7 +40,9 @@ final class V2WebhookPollAndControlPlaneTest extends TestCase
 
         Queue::fake();
 
-        Webhooks::routes([TestGreetingWorkflow::class]);
+        Webhooks::routes([
+            'greeting-alias' => TestGreetingWorkflow::class,
+        ]);
     }
 
     // ── Workflow task poll ────────────────────────────────────────────
@@ -204,6 +210,67 @@ final class V2WebhookPollAndControlPlaneTest extends TestCase
         $response->assertJsonPath('outcome', 'started_new');
         $this->assertNotNull($response->json('workflow_run_id'));
         $this->assertNotNull($response->json('task_id'));
+    }
+
+    public function testControlPlaneStartAcceptsOnlyDeclaredWorkflowIdentities(): void
+    {
+        foreach ([
+            'greeting-alias' => 'cp-declared-alias',
+            TestGreetingWorkflow::class => 'cp-declared-class',
+        ] as $workflowType => $instanceId) {
+            $this->postJson('/webhooks/control-plane/start', [
+                'workflow_type' => $workflowType,
+                'instance_id' => $instanceId,
+                'arguments' => Serializer::serializeWithCodec(CodecRegistry::defaultCodec(), ['Taylor']),
+            ])->assertStatus(202)
+                ->assertJsonPath('started', true)
+                ->assertJsonPath('workflow_type', 'test-greeting-workflow');
+        }
+    }
+
+    public function testControlPlaneStartRefusesEveryUndeclaredIdentityBeforeAdapterDispatch(): void
+    {
+        $this->mock(WorkflowControlPlane::class)->shouldNotReceive('start');
+
+        foreach ([TestSignalWorkflow::class, 'Totally\\Unknown\\WorkflowClass'] as $index => $workflowType) {
+            $this->postJson('/webhooks/control-plane/start', [
+                'workflow_type' => $workflowType,
+                'instance_id' => "cp-unexposed-{$index}",
+            ])->assertNotFound()
+                ->assertExactJson([
+                    'started' => false,
+                    'workflow_instance_id' => null,
+                    'workflow_run_id' => null,
+                    'workflow_type' => null,
+                    'outcome' => 'rejected',
+                    'task_id' => null,
+                    'reason' => 'workflow_type_not_exposed',
+                    'message' => null,
+                ]);
+        }
+
+        $this->assertSame(0, WorkflowInstance::query()->count());
+        $this->assertSame(0, WorkflowRun::query()->count());
+        $this->assertSame(0, WorkflowCommand::query()->count());
+        $this->assertSame(0, WorkflowHistoryEvent::query()->count());
+        $this->assertSame(0, WorkflowTask::query()->count());
+    }
+
+    public function testControlPlaneStartAuthenticatesBeforeRefusingAnUndeclaredIdentity(): void
+    {
+        config([
+            'workflows.webhook_auth.method' => 'token',
+            'workflows.webhook_auth.token.token' => 'private-deployment-token',
+        ]);
+
+        $this->postJson('/webhooks/control-plane/start', [
+            'workflow_type' => TestSignalWorkflow::class,
+            'instance_id' => 'cp-unexposed-auth',
+        ])->assertUnauthorized();
+
+        $this->assertSame(0, WorkflowInstance::query()->count());
+        $this->assertSame(0, WorkflowRun::query()->count());
+        $this->assertSame(0, WorkflowTask::query()->count());
     }
 
     public function testControlPlaneStartRejectsDuplicate(): void
