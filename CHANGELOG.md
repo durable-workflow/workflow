@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.50.0
+
+- Replay complete, unredacted revision-1 portable exports offline with
+  `WorkflowReplayer::replayPortableExport()`. The caller selects a local
+  workflow class and can require signature verification with a signing key.
+  The reader preserves ordered activity failure causes and accepts untracked
+  histories. (#1419)
+- Export tracked embedded histories with `workflow:v2:history-export` and
+  `--schema-version=3`. Terminal tracked histories can be imported for
+  inspection and re-export. Run `php artisan migrate` before importing them.
+  Runnable import and offline replay of tracked histories remain gated.
+  (#1416, #1417)
+
 ## 2.49.0
 
 - Queued embedded V2 activities can read canonical cancellation and attempt
