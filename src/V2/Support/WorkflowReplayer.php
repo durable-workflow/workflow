@@ -18,6 +18,7 @@ use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTimer;
+use Workflow\V2\Workflow;
 
 /**
  * @api Stable v2 debugging API for replaying live runs or HistoryExport bundles.
@@ -45,12 +46,55 @@ final class WorkflowReplayer
     }
 
     /**
+     * Replay a complete, untracked portable export against a locally chosen workflow class.
+     *
+     * @param class-string<Workflow> $workflowClass
+     */
+    public function replayPortableExport(string $json, string $workflowClass, ?string $signingKey = null): ReplayState
+    {
+        $body = PortableReplayHistory::read($json, $signingKey);
+        $body['workflow']['workflow_class'] = $workflowClass;
+
+        foreach ($body['history_events'] as &$event) {
+            $event['id'] ??= 'portable-event-' . $event['sequence'];
+            $event['type'] ??= $event['event_type'];
+
+            if (in_array(
+                $event['type'],
+                [HistoryEventType::ActivityFailed->value, HistoryEventType::ActivityRetryScheduled->value],
+                true
+            )) {
+                $payload = $event['payload'];
+                $exception = self::arrayValue($payload['exception'] ?? null);
+                $event['payload']['exception'] = array_intersect_key(
+                    $exception,
+                    array_fill_keys(['type', 'message', 'code', 'causes', 'details', 'details_payload_codec'], true),
+                );
+                $retryability = $exception['non_retryable'] ?? $payload['non_retryable'] ?? false;
+                $event['payload']['exception']['non_retryable'] = $retryability === true;
+                unset($event['payload']['exception_class']);
+            }
+        }
+        unset($event);
+
+        return $this->replayer->replayState($this->hydrateHistory($body), $workflowClass);
+    }
+
+    /**
      * @param array<string, mixed> $historyExport
      */
     public function runFromHistoryExport(array $historyExport): WorkflowRun
     {
         $this->assertHistoryExport($historyExport);
 
+        return $this->hydrateHistory($historyExport);
+    }
+
+    /**
+     * @param array<string, mixed> $historyExport
+     */
+    private function hydrateHistory(array $historyExport): WorkflowRun
+    {
         $workflow = self::arrayValue($historyExport['workflow'] ?? null);
         $payloads = self::arrayValue($historyExport['payloads'] ?? null);
         $arguments = self::arrayValue($payloads['arguments'] ?? null);

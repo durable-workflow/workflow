@@ -268,6 +268,10 @@ final class FailureFactory
             || is_string($normalized['details_payload_codec'] ?? null)
             || array_key_exists('non_retryable', $normalized)
         ) {
+            if (is_array($payload) && is_array($payload['causes'] ?? null)) {
+                $normalized['causes'] = $payload['causes'];
+            }
+
             return new RestoredWorkflowException($normalized);
         }
 
