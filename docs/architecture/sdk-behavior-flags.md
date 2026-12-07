@@ -45,6 +45,25 @@ activation use the legacy path. Read-only replay does not author flags.
 
 ## Compatibility during rollout
 
+### Introduce, enable, and retire a flag
+
+1. Assign a stable ID in the SDK's namespace. Select the behavior from the
+   current logical turn's effective set. An embedded engine derives that set
+   from its local history and retained turns, using the same boundaries as
+   Server. Cover legacy replay, the emitting task, and the first successor
+   with fixtures for both the live worker and offline reader.
+2. Ship and qualify readers before enabling proposals. Verify that older
+   workers can still take ordinary work on a mixed queue and that an
+   incompatible reader can release an affected claim for a compatible one.
+   In service mode, use the producer's authoring permission to decide when to
+   propose the ID. An embedded producer uses its own qualified authoring
+   mode and commits the activation with the logical turn.
+3. Retire authoring by stopping proposals for the ID. Keep both replay
+   behaviors while supported histories can select either one. Reusing the ID
+   would change the meaning of retained activations. Removing a replay branch
+   requires verifying that the supported history and rollback window no
+   longer reaches it.
+
 ### Reader negotiation
 
 The proposed `sdk_behavior_flags_reader` capability requires negotiated
