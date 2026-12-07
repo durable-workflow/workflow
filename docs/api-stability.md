@@ -481,6 +481,23 @@ own migration before invoking retention cleanup. The run and its configured
 detail models must use the same workflow storage connection for the deletion
 and marker to be atomic.
 
+### Offline replay of portable history
+
+`WorkflowReplayer::replayPortableExport($json, $workflowClass, $signingKey)`
+replays complete, unredacted revision-1 portable exports with inline Avro
+arguments. Pass the original JSON and choose the workflow class from your
+installed application. Supply the transfer's signing key for a signed
+export. When you supply a key, the export must carry a valid HMAC.
+
+An activity failure exposes its recorded cause list in
+`RestoredWorkflowException::failurePayload()['causes']` when the list is
+present. The list preserves the order and text of the portable `type` and
+`message` pairs. The top-level `non_retryable` field retains the recorded
+retry decision.
+
+This entry point is for untracked histories. It rejects tracked histories
+before running workflow code because they require turn-aware replay.
+
 ### Replay of a failed run
 
 A run that failed because workflow code threw replays to that exception.

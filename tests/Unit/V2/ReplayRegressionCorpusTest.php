@@ -19,6 +19,7 @@ use OpenTelemetry\SDK\Trace\SpanProcessor\SimpleSpanProcessor;
 use OpenTelemetry\SDK\Trace\TracerProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Fixtures\V2\TestPortableActivityCausesWorkflow;
 use Tests\Fixtures\V2\TestReplayMapOrderWorkflow;
 use Tests\Fixtures\V2\TestTracingReplayWorkflow;
 use Tests\Support\ProtectedReplayFixture;
@@ -38,6 +39,7 @@ use Workflow\V2\Support\PortableLocalActivityPreparation;
 use Workflow\V2\Support\PreparedLocalRetryPolicy;
 use Workflow\V2\Support\ServiceCallCancellationOrigin;
 use Workflow\V2\Support\WorkflowFiberRunner;
+use Workflow\V2\Support\WorkflowReplayer;
 use Workflow\V2\Support\WorkflowStep;
 use Workflow\V2\Support\WorkflowStepHistory;
 use Workflow\V2\Workflow;
@@ -83,6 +85,12 @@ final class ReplayRegressionCorpusTest extends TestCase
     #[DataProvider('replayRegressionFixtures')]
     public function testFixtureExecutesThroughColdReplayRunner(array $fixture): void
     {
+        if (isset($fixture['portable_export'])) {
+            $this->assertPortableActivityFailureReplay($fixture);
+
+            return;
+        }
+
         $this->assertHistoryPayloadContract($fixture);
         if (isset($fixture['protected_payload'])) {
             $this->assertStepMatches($fixture['expected'], ProtectedReplayFixture::step($fixture), $fixture['id']);
@@ -548,6 +556,26 @@ final class ReplayRegressionCorpusTest extends TestCase
             $scope->detach();
             $provider->shutdown();
         }
+    }
+
+    /**
+     * @param array<string, mixed> $fixture
+     */
+    private function assertPortableActivityFailureReplay(array $fixture): void
+    {
+        $state = (new WorkflowReplayer())->replayPortableExport(
+            $fixture['portable_export'],
+            TestPortableActivityCausesWorkflow::class,
+            'published-sdk-replay-fixture',
+        );
+
+        self::assertNull($state->current);
+        self::assertInstanceOf(TestPortableActivityCausesWorkflow::class, $state->workflow);
+        self::assertSame($fixture['expected']['result'], $state->workflow->result);
+        $terminal = collect($fixture['history'])->firstWhere('event_type', 'ActivityFailed');
+        $expected = $terminal['payload']['exception'];
+        $expected['non_retryable'] = $terminal['payload']['non_retryable'];
+        self::assertEquals($expected, array_intersect_key($state->workflow->failure, $expected));
     }
 
     /**
