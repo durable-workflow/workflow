@@ -122,7 +122,10 @@ activation belongs to the emitting turn. A replay of that turn uses the flag
 set inherited at its start. A successor uses additions committed by earlier
 turns whose effective positions are at or before its start. The live claim's
 `effective_sdk_behavior_flags` carries that same set. A retained or refused
-completion adds no flags.
+completion adds no flags. The proposed
+[specific reader capability](sdk-behavior-flags.md#reader-negotiation)
+is negotiated in addition to logical turns before a flag-bearing snapshot can
+be delivered to a worker.
 
 ## Negotiation and compatibility
 

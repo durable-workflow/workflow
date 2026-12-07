@@ -45,30 +45,95 @@ activation use the legacy path. Read-only replay does not author flags.
 
 ## Compatibility during rollout
 
-Expose reader and authoring support through the worker protocol. Operators
-deploy readers before enabling authors. An envelope-aware reader checks for
-unknown IDs before executing the first logical task where they are effective.
-It can still replay a history prefix through the emitting task under the
-inherited set. An incompatible reader gives up the claim with a recoverable
-unsupported-flag result scoped to that task and ID. Under the lease lock,
-the producer verifies that the flag is effective for that work and that the
-report comes from the registration incarnation that claimed it. The producer
-keeps the logical task pending for a compatible worker and excludes that
-incarnation for that work. The release preserves the run, committed history
-and application retry budget. If no compatible worker is live, report why the
-task is pending.
+### Reader negotiation
 
-The matching role protects readers that predate the activation envelope by
-filtering them before delivery of a flag-bearing task. Apply this rule to
-ordinary and carried claims and to read paths that replay run history, such
-as queries and validation. An activity continuation running from sticky state
-needs the same flag projection and eligibility check. Use ordinary claims for
-work that can observe or author flags until the activity continuation path
-implements those checks. Offline replay reports the unsupported flag and
-logical boundary before executing the first affected turn. Missing or
-inconsistent boundary evidence in flag-aware history is a history validity
-failure. A flag-aware reader keeps support for a recorded ID as long as it
-may be asked to replay histories containing it.
+The proposed `sdk_behavior_flags_reader` capability requires negotiated
+`workflow_task_turns` and worker protocol 1.24 or later. The SDK offers the
+reader capability in its registration `capability_manifest`.
+
+```json
+{
+  "capability_manifest": {
+    "sdk_behavior_flags_reader": {
+      "supported": true,
+      "minimum_protocol_version": "1.24"
+    }
+  }
+}
+```
+
+A producer advertises reader negotiation in discovery
+`worker_protocol.server_capabilities` and acknowledges an accepted offer in the
+registration response `server_capabilities`. It binds the acknowledgement to
+that live registration incarnation. Delivery of a snapshot containing an
+activation requires the acknowledged capability and a request at the
+negotiated version. A replacement registration negotiates independently, even
+when it reuses the worker ID.
+
+The acknowledgement means the SDK can parse the activation and the logical turn
+boundary, and can report an unsupported effective ID before invoking workflow
+code. Authoring retains its separate permission and qualification. The
+existing Go v0.17.0 fixture verifies the reader behavior with a timer wake and
+a recoverable task failure. Production advertisement requires separate
+qualification of registration negotiation and the proposed incompatibility
+release below.
+
+### Replay admission
+
+Check the exact history snapshot each delivery can replay. A snapshot that
+includes a flag activation requires an acknowledged reader even if the
+activation is still ineffective for the emitting turn. The reader derives
+which behavior to apply from the recorded logical turn and history start.
+For example, a snapshot through the emitter can contain the new event without
+requiring the behavior it names. A snapshot starting the successor at that
+same history cut applies the new set.
+
+The producer checks eligibility before committing an ordinary or carried
+claim, a query assignment, or a validation assignment. The check uses the
+same snapshot and registration that the response uses. A paged or recovered
+delivery keeps that snapshot and its eligibility requirements. The producer
+keeps workers without the acknowledgement eligible for histories without
+an activation on the same queue. An activity continuation uses an ordinary
+claim while the continuation path lacks this projection and eligibility check.
+
+### Unsupported effective flags
+
+An envelope-aware reader reports an unsupported effective flag before
+executing that task's workflow code. On the existing workflow task failure
+route, send `sdk_behavior_flag_incompatibility` alongside the original
+`lease_owner` and `workflow_task_attempt`. It is a separate outcome from a
+workflow task's application failure.
+
+```json
+{
+  "lease_owner": "go-worker-1",
+  "workflow_task_attempt": 2,
+  "sdk_behavior_flag_incompatibility": {
+    "flag_id": "go.timer-ceil-v1",
+    "turn_sequence": 3
+  }
+}
+```
+
+The producer validates the report against the original task attempt and the
+live claiming incarnation under the lease lock. It checks that the reported
+turn is the claim's logical turn and that the flag is effective for that task.
+A mismatched or stale report returns a conflict before changing the claim.
+
+An accepted report ends the delivery, preserves the pending logical task and
+its committed history, and leaves the application retry budget intact. The
+producer excludes the reporting incarnation for the pending work. Another
+eligible reader can resume it. If no compatible reader is live, surface the
+capability requirement with the pending work. Query and validation readers
+refuse unsupported effective flags before invoking workflow code or admitting
+an update. Their refusal leaves the workflow execution lease and retry budget
+unchanged.
+
+Offline replay reports the unsupported ID and logical boundary before
+executing the first affected turn. Missing or inconsistent boundary evidence
+in flag-aware history is a history validity failure. A flag-aware reader keeps
+support for a recorded ID as long as it may be asked to replay histories
+containing it.
 
 ## Required conformance cases
 
@@ -83,5 +148,8 @@ may be asked to replay histories containing it.
 | Replay adjacent turns with the same command cursor and an unknown flag activated between them. | The emitter-only prefix succeeds. A prefix containing the successor reports the flag before invoking workflow code. |
 | Roll back to a reader that understands the envelope but lacks the recorded flag. | The reader can replay the prefix through the emitting task. At the first effective task it releases the claim without consuming the run's retries. A compatible worker resumes the same logical work. |
 | Attempt an incompatibility release from a different incarnation of the claiming worker ID. | The producer refuses the stale release. The valid claim and its eligibility stay intact. |
-| Poll for a flagged run with a reader that predates this capability. | The flagged task remains available to compatible pollers. Ordinary legacy work can still proceed. |
+| Poll for an activated history with a worker that negotiated turns but omitted the flag reader capability. | Ordinary and carried flagged work stays available to acknowledged readers. The same worker can still take legacy work. |
+| Assign a query or validation with a prefix containing the activation, including an emitter-only prefix. | Only acknowledged readers are eligible. The emitter-only reader uses the inherited set without the new ID. |
+| Replace a worker registration with one that omits the reader offer, then poll or recover a flagged delivery. | Eligibility is evaluated against the new registration. The previous acknowledgement grants it no flagged work. |
+| Refuse a flagged task through the recoverable outcome, then poll again with the same registration. | The reporting incarnation skips that work. A compatible reader reaches the same logical turn with its original application retry budget. |
 | Continue as new after recording a flag. | The predecessor still replays its flag. The successor derives its own set from its own history. |
