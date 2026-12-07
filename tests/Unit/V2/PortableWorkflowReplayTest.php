@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Tests\Feature\V2;
+namespace Tests\Unit\V2;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -18,6 +18,7 @@ final class PortableWorkflowReplayTest extends TestCase
     public function testReplaysSignedPortableCauses(): void
     {
         TestPortableActivityCausesWorkflow::$calls = 0;
+        $this->expectsDatabaseQueryCount(0);
         $state = (new WorkflowReplayer())->replayPortableExport(
             self::fixture(),
             TestPortableActivityCausesWorkflow::class,
