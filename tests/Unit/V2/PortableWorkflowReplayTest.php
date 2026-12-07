@@ -122,10 +122,14 @@ final class PortableWorkflowReplayTest extends TestCase
 
     private static function fixture(): string
     {
-        $contents = file_get_contents(__DIR__ . '/../../Fixtures/V2/PortableReplay/signed-activity-causes.json');
+        $contents = file_get_contents(
+            __DIR__ . '/../../Fixtures/V2/ReplayRegression/portable-signed-activity-causes.json'
+        );
         self::assertIsString($contents);
+        $fixture = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsString($fixture['portable_export'] ?? null);
 
-        return $contents;
+        return $fixture['portable_export'];
     }
 
     private static function bundle(): stdClass

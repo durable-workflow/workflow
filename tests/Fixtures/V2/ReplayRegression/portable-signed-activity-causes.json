@@ -1,0 +1,154 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "portable-signed-activity-causes",
+  "protocol_version": "1.0",
+  "bindings": [
+    "php"
+  ],
+  "workflow": {
+    "type": "Tests\\Fixtures\\V2\\TestPortableActivityCausesWorkflow",
+    "arguments": [
+      {
+        "name": "Ada"
+      }
+    ],
+    "payload_codec": "avro"
+  },
+  "history": [
+    {
+      "event_type": "StartAccepted",
+      "sequence": 1,
+      "recorded_at": "2026-12-06T00:00:01Z",
+      "payload": {}
+    },
+    {
+      "event_type": "WorkflowStarted",
+      "sequence": 2,
+      "recorded_at": "2026-12-06T00:00:02Z",
+      "payload": {}
+    },
+    {
+      "event_type": "ActivityScheduled",
+      "sequence": 3,
+      "recorded_at": "2026-12-06T00:00:03Z",
+      "payload": {
+        "sequence": 1,
+        "activity_execution_id": "settle-1",
+        "activity_type": "settle",
+        "activity": {
+          "arguments": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNwwCDgIIbmFtZQoGQWRhAAA="
+          }
+        }
+      }
+    },
+    {
+      "event_type": "ActivityStarted",
+      "sequence": 4,
+      "recorded_at": "2026-12-06T00:00:04Z",
+      "payload": {
+        "sequence": 1,
+        "activity_execution_id": "settle-1",
+        "activity_type": "settle",
+        "activity_attempt_id": "attempt-1"
+      }
+    },
+    {
+      "event_type": "ActivityRetryScheduled",
+      "sequence": 5,
+      "recorded_at": "2026-12-06T00:00:05Z",
+      "payload": {
+        "sequence": 1,
+        "activity_execution_id": "settle-1",
+        "activity_type": "settle",
+        "activity_attempt_id": "attempt-1",
+        "exception": {
+          "type": "ledger.limit_exceeded",
+          "message": "The ledger limit was exceeded",
+          "causes": [
+            {
+              "type": "ledger.storage_busy",
+              "message": "Storage busy at \"café/账本\"."
+            },
+            {
+              "type": "ledger.connection_reset",
+              "message": "Connection reset at worker\\pool.\nRetry later."
+            }
+          ],
+          "details": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNwQO"
+          }
+        },
+        "non_retryable": false
+      }
+    },
+    {
+      "event_type": "ActivityStarted",
+      "sequence": 6,
+      "recorded_at": "2026-12-06T00:00:06Z",
+      "payload": {
+        "sequence": 1,
+        "activity_execution_id": "settle-1",
+        "activity_type": "settle",
+        "activity_attempt_id": "attempt-2"
+      }
+    },
+    {
+      "event_type": "ActivityFailed",
+      "sequence": 7,
+      "recorded_at": "2026-12-06T00:00:07Z",
+      "payload": {
+        "sequence": 1,
+        "activity_execution_id": "settle-1",
+        "activity_type": "settle",
+        "activity_attempt_id": "attempt-2",
+        "exception": {
+          "type": "ledger.limit_exceeded",
+          "message": "The ledger limit was exceeded",
+          "causes": [
+            {
+              "type": "ledger.storage_busy",
+              "message": "Storage busy at \"café/账本\"."
+            },
+            {
+              "type": "ledger.connection_reset",
+              "message": "Connection reset at worker\\pool.\nRetry later."
+            }
+          ],
+          "details": {
+            "codec": "avro",
+            "blob": "wwHioz3/VYAiNwQO"
+          }
+        },
+        "exception_type": "ledger.limit_exceeded",
+        "message": "The ledger limit was exceeded",
+        "non_retryable": true,
+        "failure_id": "failure-1"
+      }
+    },
+    {
+      "event_type": "WorkflowCompleted",
+      "sequence": 8,
+      "recorded_at": "2026-12-06T00:00:08Z",
+      "payload": {
+        "output": {
+          "codec": "avro",
+          "blob": "wwHioz3/VYAiNwQO"
+        }
+      }
+    }
+  ],
+  "expected": {
+    "completed": true,
+    "result": 7,
+    "commands": [
+      {
+        "type": "complete_workflow"
+      }
+    ]
+  },
+  "portable_export": "{\n  \"schema\": \"durable-workflow.portable.history-export\",\n  \"schema_version\": 1,\n  \"replay_body\": {\n    \"history_complete\": true,\n    \"redaction\": {\n      \"applied\": false\n    },\n    \"workflow\": {\n      \"workflow_type\": \"portable-activity-causes\",\n      \"instance_id\": \"invoice\",\n      \"run_id\": \"invoice-run\",\n      \"last_history_sequence\": 8,\n      \"status\": \"completed\",\n      \"started_at\": \"2026-12-06T00:00:00Z\"\n    },\n    \"payloads\": {\n      \"codec\": \"avro\",\n      \"arguments\": {\n        \"available\": true,\n        \"data\": \"wwHioz3/VYAiNwwCDgIIbmFtZQoGQWRhAAA=\"\n      },\n      \"output\": {\n        \"available\": true,\n        \"codec\": \"avro\",\n        \"data\": \"wwHioz3/VYAiNwQO\"\n      }\n    },\n    \"history_events\": [\n      {\n        \"type\": \"StartAccepted\",\n        \"sequence\": 1,\n        \"recorded_at\": \"2026-12-06T00:00:01Z\",\n        \"payload\": {}\n      },\n      {\n        \"type\": \"WorkflowStarted\",\n        \"sequence\": 2,\n        \"recorded_at\": \"2026-12-06T00:00:02Z\",\n        \"payload\": {}\n      },\n      {\n        \"type\": \"ActivityScheduled\",\n        \"sequence\": 3,\n        \"recorded_at\": \"2026-12-06T00:00:03Z\",\n        \"payload\": {\n          \"sequence\": 1,\n          \"activity_execution_id\": \"settle-1\",\n          \"activity_type\": \"settle\",\n          \"activity\": {\n            \"arguments\": {\n              \"codec\": \"avro\",\n              \"blob\": \"wwHioz3/VYAiNwwCDgIIbmFtZQoGQWRhAAA=\"\n            }\n          }\n        }\n      },\n      {\n        \"type\": \"ActivityStarted\",\n        \"sequence\": 4,\n        \"recorded_at\": \"2026-12-06T00:00:04Z\",\n        \"payload\": {\n          \"sequence\": 1,\n          \"activity_execution_id\": \"settle-1\",\n          \"activity_type\": \"settle\",\n          \"activity_attempt_id\": \"attempt-1\"\n        }\n      },\n      {\n        \"type\": \"ActivityRetryScheduled\",\n        \"sequence\": 5,\n        \"recorded_at\": \"2026-12-06T00:00:05Z\",\n        \"payload\": {\n          \"sequence\": 1,\n          \"activity_execution_id\": \"settle-1\",\n          \"activity_type\": \"settle\",\n          \"activity_attempt_id\": \"attempt-1\",\n          \"exception\": {\n            \"type\": \"ledger.limit_exceeded\",\n            \"message\": \"The ledger limit was exceeded\",\n            \"causes\": [\n              {\n                \"type\": \"ledger.storage_busy\",\n                \"message\": \"Storage busy at \\\"café/账本\\\".\"\n              },\n              {\n                \"type\": \"ledger.connection_reset\",\n                \"message\": \"Connection reset at worker\\\\pool.\\nRetry later.\"\n              }\n            ],\n            \"details\": {\n              \"codec\": \"avro\",\n              \"blob\": \"wwHioz3/VYAiNwQO\"\n            }\n          },\n          \"non_retryable\": false\n        }\n      },\n      {\n        \"type\": \"ActivityStarted\",\n        \"sequence\": 6,\n        \"recorded_at\": \"2026-12-06T00:00:06Z\",\n        \"payload\": {\n          \"sequence\": 1,\n          \"activity_execution_id\": \"settle-1\",\n          \"activity_type\": \"settle\",\n          \"activity_attempt_id\": \"attempt-2\"\n        }\n      },\n      {\n        \"type\": \"ActivityFailed\",\n        \"sequence\": 7,\n        \"recorded_at\": \"2026-12-06T00:00:07Z\",\n        \"payload\": {\n          \"sequence\": 1,\n          \"activity_execution_id\": \"settle-1\",\n          \"activity_type\": \"settle\",\n          \"activity_attempt_id\": \"attempt-2\",\n          \"exception\": {\n            \"type\": \"ledger.limit_exceeded\",\n            \"message\": \"The ledger limit was exceeded\",\n            \"causes\": [\n              {\n                \"type\": \"ledger.storage_busy\",\n                \"message\": \"Storage busy at \\\"café/账本\\\".\"\n              },\n              {\n                \"type\": \"ledger.connection_reset\",\n                \"message\": \"Connection reset at worker\\\\pool.\\nRetry later.\"\n              }\n            ],\n            \"details\": {\n              \"codec\": \"avro\",\n              \"blob\": \"wwHioz3/VYAiNwQO\"\n            }\n          },\n          \"exception_type\": \"ledger.limit_exceeded\",\n          \"message\": \"The ledger limit was exceeded\",\n          \"non_retryable\": true,\n          \"failure_id\": \"failure-1\"\n        }\n      },\n      {\n        \"type\": \"WorkflowCompleted\",\n        \"sequence\": 8,\n        \"recorded_at\": \"2026-12-06T00:00:08Z\",\n        \"payload\": {\n          \"output\": {\n            \"codec\": \"avro\",\n            \"blob\": \"wwHioz3/VYAiNwQO\"\n          }\n        }\n      }\n    ]\n  },\n  \"integrity\": {\n    \"canonicalization\": \"json-recursive-ksort-v1\",\n    \"checksum_algorithm\": \"sha256\",\n    \"checksum\": \"10850eb58114830a225bbb04b1075677d0d2a0c8d0227b03bf225e24a36bc7db\",\n    \"signature_algorithm\": \"hmac-sha256\",\n    \"signature\": \"eb0608a2651d8dc686202bcb78e9a0d80c621985c2158db6f61512f5f1871081\"\n  }\n}\n"
+}

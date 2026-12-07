@@ -12,6 +12,8 @@ final class TestPortableActivityCausesWorkflow extends Workflow
 {
     public static int $calls = 0;
 
+    public ?int $result = null;
+
     /**
      * @var array<string, mixed>
      */
@@ -27,6 +29,6 @@ final class TestPortableActivityCausesWorkflow extends Workflow
             $this->failure = $exception->failurePayload();
         }
 
-        return 7;
+        return $this->result = 7;
     }
 }

@@ -161,6 +161,7 @@ OFFICIAL_BINDING_CONSUMER_SUPPORT = {
         "tests/Feature/V2/V2EmbeddedReplayRegressionCorpusTest.php",
         "tests/Unit/V2/ReplayRegressionCorpusTest.php",
         "tests/Support/ProtectedReplayFixture.php",
+        "tests/Fixtures/V2/TestPortableActivityCausesWorkflow.php",
         "tests/Fixtures/V2/TestProtectedSignalWorkflow.php",
         "tests/Fixtures/V2/TestProtectedUpdateWorkflow.php",
         "tests/Fixtures/V2/EntityReferences/Order.php",
