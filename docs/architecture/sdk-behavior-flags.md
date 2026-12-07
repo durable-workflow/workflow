@@ -100,14 +100,15 @@ claim while the continuation path lacks this projection and eligibility check.
 
 An envelope-aware reader reports an unsupported effective flag before
 executing that task's workflow code. On the existing workflow task failure
-route, send `sdk_behavior_flag_incompatibility` alongside the original
-`lease_owner` and `workflow_task_attempt`. It is a separate outcome from a
-workflow task's application failure.
+route, send `sdk_behavior_flag_incompatibility` with the original
+`lease_owner`, `workflow_task_attempt`, and `registration_token`. Use the
+token returned by the registration that claimed the attempt.
 
 ```json
 {
   "lease_owner": "go-worker-1",
   "workflow_task_attempt": 2,
+  "registration_token": "<claiming registration token>",
   "sdk_behavior_flag_incompatibility": {
     "flag_id": "go.timer-ceil-v1",
     "turn_sequence": 3
