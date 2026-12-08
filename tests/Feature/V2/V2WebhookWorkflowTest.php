@@ -3441,7 +3441,8 @@ final class V2WebhookWorkflowTest extends TestCase
             ])
             ->assertStatus(501)
             ->assertJsonPath('task_id', 'protocol-task')
-            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('reason', 'protocol_aware_completion_unavailable');
     }
 
     public function testWorkflowTaskCompleteWebhookFailsClosedWithoutTheLeaseAwareRole(): void
@@ -3459,7 +3460,8 @@ final class V2WebhookWorkflowTest extends TestCase
             ])
             ->assertStatus(501)
             ->assertJsonPath('task_id', 'protocol-task')
-            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
+            ->assertJsonPath('completed', false)
+            ->assertJsonPath('reason', 'lease_aware_completion_unavailable');
     }
 
     public function testWorkflowTaskCompleteWebhookReturns422ForInvalidOpenWaitTimeouts(): void

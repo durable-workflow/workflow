@@ -272,8 +272,7 @@ final class Webhooks
             $request = self::validateAuth($request);
             self::guardTaskInScope($taskId);
 
-            return self::workflowTaskClaimRefusal($taskId, $request->all())
-                ?? self::workflowTaskCompleteResponse($taskId, $request);
+            return self::workflowTaskCompleteResponse($taskId, $request);
         })->name('workflows.v2.workflow-tasks.complete');
 
         Route::post("{$basePath}/workflow-tasks/{taskId}/fail", static function (
@@ -283,11 +282,11 @@ final class Webhooks
             $request = self::validateAuth($request);
             self::guardTaskInScope($taskId);
 
-            return self::workflowTaskClaimRefusal($taskId, $request->all()) ?? self::workflowTaskFailResponse(
-                $taskId,
-                self::resolveWorkflowTaskFailure($request->all()),
-                self::resolveRequiredWorkflowLeaseOwner($request->all()),
-            );
+            $failure = self::resolveWorkflowTaskFailure($request->all());
+            $leaseOwner = self::resolveRequiredWorkflowLeaseOwner($request->all());
+
+            return self::workflowTaskClaimRefusal($taskId, $request->all())
+                ?? self::workflowTaskFailResponse($taskId, $failure, $leaseOwner);
         })->name('workflows.v2.workflow-tasks.fail');
 
         Route::post("{$basePath}/workflow-tasks/{taskId}/heartbeat", static function (
@@ -297,10 +296,10 @@ final class Webhooks
             $request = self::validateAuth($request);
             self::guardTaskInScope($taskId);
 
-            return self::workflowTaskClaimRefusal($taskId, $request->all()) ?? self::workflowTaskHeartbeatResponse(
-                $taskId,
-                self::resolveRequiredWorkflowLeaseOwner($request->all()),
-            );
+            $leaseOwner = self::resolveRequiredWorkflowLeaseOwner($request->all());
+
+            return self::workflowTaskClaimRefusal($taskId, $request->all())
+                ?? self::workflowTaskHeartbeatResponse($taskId, $leaseOwner);
         })->name('workflows.v2.workflow-tasks.heartbeat');
 
         Route::post("{$basePath}/instances/{workflowId}/runs/{runId}/queries/{query}", static function (
@@ -1633,6 +1632,12 @@ final class Webhooks
         $leaseOwner = self::resolveRequiredWorkflowLeaseOwner($request->all());
         $confirmedWaitId = self::resolveConditionWaitResolutionClockWaitId($request->all());
         $commands = self::resolveWorkflowTaskCommands($request->all(), allowEmpty: $confirmedWaitId !== null);
+        // Field and protocol errors are reported first; then the request must
+        // prove the task's current claim before the bridge runs.
+        $refusal = self::workflowTaskClaimRefusal($taskId, $request->all());
+        if ($refusal !== null) {
+            return $refusal;
+        }
         if ($confirmedWaitId === null) {
             $payload = $bridge->completeForLease($taskId, $leaseOwner, $commands, $protocolVersion);
         } elseif ($bridge instanceof DefaultWorkflowTaskBridge) {
