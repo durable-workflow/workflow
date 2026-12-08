@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.50.1
+
+- Remote V2 activity-attempt completion, failure, and heartbeat requests must
+  return the `claim_token` issued by the successful activity-task claim. The
+  token is opaque, appears only in the claim response, and is verified inside
+  the locked outcome or heartbeat mutation. Requests without the claim's token
+  are refused with `claim_mismatch` and change no attempt, task, run, or
+  history state. Remote activity workers that call these webhook routes must
+  send the token. Trusted in-process bridge calls retain their original
+  contract. (GHSA-mp5g-vmq9-vf7h)
+- Restrict the generic embedded V2 control-plane start webhook to workflows
+  explicitly declared in `Webhooks::routes()`. The declared route alias,
+  canonical durable type, and declared class name resolve to the canonical
+  type; every other loadable class or unknown type is refused before adapter
+  dispatch or durable state allocation. In-process and service-mode
+  control-plane starts retain their existing behavior. (GHSA-23hp-6www-pgfr)
+
 ## 2.50.0
 
 - Replay complete, unredacted revision-1 portable exports offline with
@@ -12,7 +29,6 @@
   inspection and re-export. Run `php artisan migrate` before importing them.
   Runnable import and offline replay of tracked histories remain gated.
   (#1416, #1417)
-
 ## 2.49.0
 
 - Queued embedded V2 activities can read canonical cancellation and attempt

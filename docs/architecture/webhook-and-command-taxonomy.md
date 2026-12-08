@@ -232,6 +232,14 @@ auto-discovery** that exposes additional workflows over the webhook
 surface. This is deliberate: surface is opt-in so that adding a class
 to the codebase never silently adds an external command surface.
 
+The generic `POST {base}/control-plane/start` route follows the same
+registry. It accepts a declared route alias, that declared class's canonical
+durable type, or that declared class name and dispatches the canonical type.
+Every other loadable class or unknown type receives the same fixed 404 before
+the control-plane adapter is called or durable state is allocated. In-process
+and service-mode control-plane callers are not constrained by the HTTP
+registry.
+
 The same alias registry feeds the canonical route names; signal,
 update, query, repair, cancel, terminate, and archive routes are
 derived from stable workflow/signal aliases rather than from random

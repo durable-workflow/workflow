@@ -10,6 +10,7 @@ use Throwable;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\V2\Contracts\ActivityLeaseRenewal;
 use Workflow\V2\Contracts\ActivityTaskBridge;
+use Workflow\V2\Contracts\ClaimBoundActivityTaskBridge;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\ActivityAttemptStatus;
 use Workflow\V2\Enums\ActivityStatus;
@@ -23,7 +24,7 @@ use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 
-final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLeaseRenewal
+final class DefaultActivityTaskBridge implements ActivityTaskBridge, ClaimBoundActivityTaskBridge, ActivityLeaseRenewal
 {
     /**
      * Relations the history-projection role consumes for an activity-bridge
@@ -266,6 +267,60 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLea
         ];
     }
 
+    public function completeForClaim(string $attemptId, string $claimToken, mixed $result, ?string $codec = null): array
+    {
+        $outcome = $this->dispatchingOutcome(
+            ActivityOutcomeRecorder::recordForAttempt($attemptId, $result, null, $codec, true, $claimToken)
+        );
+
+        return [
+            'recorded' => $outcome['recorded'],
+            'task_id' => $attemptId,
+            'reason' => $outcome['reason'],
+            'next_task_id' => $outcome['next_task_id'],
+        ];
+    }
+
+    public function failForClaim(
+        string $attemptId,
+        string $claimToken,
+        Throwable|array|string $failure,
+        ?string $codec = null,
+    ): array {
+        $outcome = $this->dispatchingOutcome(
+            ActivityOutcomeRecorder::recordForAttempt(
+                $attemptId,
+                null,
+                self::throwable($failure),
+                $codec,
+                true,
+                $claimToken,
+            )
+        );
+
+        return [
+            'recorded' => $outcome['recorded'],
+            'task_id' => $attemptId,
+            'reason' => $outcome['reason'],
+            'next_task_id' => $outcome['next_task_id'],
+        ];
+    }
+
+    public function heartbeatForClaim(string $attemptId, string $claimToken, array $progress = []): array
+    {
+        if (! ActivityAttemptClaimToken::matches($attemptId, $claimToken)) {
+            return self::claimMismatchStatus($attemptId);
+        }
+
+        return $this->observeAttempt(
+            $attemptId,
+            true,
+            HeartbeatProgress::normalizeForWrite($progress),
+            null,
+            $claimToken,
+        );
+    }
+
     public function status(string $attemptId): array
     {
         return $this->observeAttempt($attemptId, false);
@@ -358,15 +413,25 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLea
         string $attemptId,
         bool $renewLease,
         ?array $progress = null,
-        ?string $leaseOwner = null
+        ?string $leaseOwner = null,
+        ?string $claimToken = null,
     ): array {
         return ConfiguredV2Models::connection()->transaction(static function () use (
             $attemptId,
             $renewLease,
             $progress,
-            $leaseOwner
+            $leaseOwner,
+            $claimToken
         ): array {
             $lockedRows = self::lockedObservationRows($attemptId);
+
+            // A claim-bound heartbeat re-proves the claim while the attempt,
+            // execution, run, and task rows are locked, before any renewal,
+            // progress write, or cancellation close.
+            if ($claimToken !== null && ! ActivityAttemptClaimToken::matches($attemptId, $claimToken)) {
+                return self::claimMismatchStatus($attemptId);
+            }
+
             $attempt = $lockedRows['attempt'];
 
             if (! $attempt instanceof ActivityAttempt) {
@@ -769,6 +834,17 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ActivityLea
      *     last_heartbeat_at: string|null,
      * }
      */
+    /**
+     * Refusal for a heartbeat without the claim's token. It carries no attempt,
+     * task, run, or owner detail, whether or not the attempt exists.
+     *
+     * @return array<string, mixed>
+     */
+    private static function claimMismatchStatus(string $attemptId): array
+    {
+        return self::attemptStatus($attemptId, null, null, null, null, false, false, 'claim_mismatch', false);
+    }
+
     private static function attemptStatus(
         string $attemptId,
         ?ActivityAttempt $attempt,

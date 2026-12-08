@@ -33,6 +33,7 @@ use Workflow\Queue\DatabaseQueueCompatibility;
 use Workflow\Queue\DatabaseTaskDelivery;
 use Workflow\Support\MigrationRollbackPreflight;
 use Workflow\V2\Contracts\ActivityTaskBridge;
+use Workflow\V2\Contracts\ClaimBoundActivityTaskBridge;
 use Workflow\V2\Contracts\CooperativeWorkflowTaskBridge;
 use Workflow\V2\Contracts\HistoryProjectionMaintenanceRole;
 use Workflow\V2\Contracts\HistoryProjectionRole;
@@ -134,6 +135,7 @@ final class WorkflowServiceProvider extends ServiceProvider
         $this->app->alias(WorkflowTaskBridge::class, LeaseAwareWorkflowTaskBridge::class);
 
         $this->app->singleton(ActivityTaskBridge::class, DefaultActivityTaskBridge::class);
+        $this->app->alias(ActivityTaskBridge::class, ClaimBoundActivityTaskBridge::class);
 
         $this->app->singleton(DefaultWorkflowControlPlane::class);
 

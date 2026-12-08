@@ -15,6 +15,8 @@ use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
 use Workflow\Serializers\PayloadProtectionException;
+use Workflow\V2\Contracts\ActivityTaskBridge as ActivityTaskBridgeContract;
+use Workflow\V2\Contracts\ClaimBoundActivityTaskBridge;
 use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowControlPlane;
@@ -27,6 +29,7 @@ use Workflow\V2\Exceptions\InvalidCommandRequestIdException;
 use Workflow\V2\Exceptions\UpdateValidationFailedException;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\Support\ActivityAttemptClaimToken;
 use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
@@ -56,8 +59,10 @@ final class Webhooks
     public static function routes(array $workflows, ?string $basePath = null): void
     {
         $basePath = rtrim($basePath ?? config('workflows.webhooks_route', 'webhooks'), '/');
+        $workflows = self::normalizeWorkflows($workflows);
+        $controlPlaneStartTypes = self::controlPlaneStartTypes($workflows);
 
-        foreach (self::normalizeWorkflows($workflows) as $alias => $workflow) {
+        foreach ($workflows as $alias => $workflow) {
             Route::post("{$basePath}/start/{$alias}", static function (Request $request) use ($alias, $workflow) {
                 $request = self::validateAuth($request);
                 $commandContext = self::commandContext($request);
@@ -158,13 +163,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $progress = self::resolveActivityHeartbeatProgress($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptStatusResponse(
-                ActivityTaskBridge::heartbeatStatus(
-                    $attemptId,
-                    self::resolveActivityHeartbeatProgress($request->all()),
-                )
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_heartbeat_unavailable');
+            }
+
+            return self::activityAttemptStatusResponse($bridge->heartbeatForClaim($attemptId, $claimToken, $progress));
         })->name('workflows.v2.activity-attempts.heartbeat');
 
         Route::post("{$basePath}/activity-attempts/{attemptId}/complete", static function (
@@ -173,10 +180,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $result = self::resolveActivityResult($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptOutcomeResponse(
-                ActivityTaskBridge::complete($attemptId, self::resolveActivityResult($request->all())),
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_completion_unavailable');
+            }
+
+            return self::activityAttemptOutcomeResponse($bridge->completeForClaim($attemptId, $claimToken, $result));
         })->name('workflows.v2.activity-attempts.complete');
 
         Route::post("{$basePath}/activity-attempts/{attemptId}/fail", static function (
@@ -185,10 +197,15 @@ final class Webhooks
         ) {
             $request = self::validateAuth($request);
             self::guardActivityAttemptInScope($attemptId);
+            $failure = self::resolveActivityFailure($request->all());
+            $claimToken = self::resolveRequiredActivityClaimToken($request->all());
 
-            return self::activityAttemptOutcomeResponse(
-                ActivityTaskBridge::fail($attemptId, self::resolveActivityFailure($request->all())),
-            );
+            $bridge = self::claimBoundActivityTaskBridge();
+            if ($bridge === null) {
+                return self::activityClaimBoundUnavailable($attemptId, 'claim_bound_failure_unavailable');
+            }
+
+            return self::activityAttemptOutcomeResponse($bridge->failForClaim($attemptId, $claimToken, $failure));
         })->name('workflows.v2.activity-attempts.fail');
 
         Route::get("{$basePath}/workflow-tasks/poll", static function (Request $request) {
@@ -567,10 +584,12 @@ final class Webhooks
             }
         )->name('workflows.v2.archive');
 
-        Route::post("{$basePath}/control-plane/start", static function (Request $request) {
+        Route::post("{$basePath}/control-plane/start", static function (Request $request) use (
+            $controlPlaneStartTypes
+        ) {
             $request = self::validateAuth($request);
 
-            return self::controlPlaneStartResponse($request->all());
+            return self::controlPlaneStartResponse($request->all(), $controlPlaneStartTypes);
         })->name('workflows.v2.control-plane.start');
 
         Route::get("{$basePath}/instances/{workflowId}/describe", static function (
@@ -635,6 +654,36 @@ final class Webhooks
         }
 
         return $normalized;
+    }
+
+    /**
+     * Identities the generic HTTP start route may resolve from this explicit
+     * webhook registration. Every accepted identity is translated to the
+     * declared workflow's canonical durable type before adapter dispatch.
+     *
+     * @param array<string, class-string<Workflow>> $workflows
+     * @return array<string, string>
+     */
+    private static function controlPlaneStartTypes(array $workflows): array
+    {
+        $identities = [];
+
+        foreach ($workflows as $alias => $workflow) {
+            $workflowType = TypeRegistry::for($workflow);
+
+            foreach (array_unique([$alias, $workflowType, $workflow]) as $identity) {
+                if (isset($identities[$identity]) && $identities[$identity] !== $workflowType) {
+                    throw new LogicException(sprintf(
+                        'Webhook workflow identity [%s] resolves to more than one durable workflow type.',
+                        $identity,
+                    ));
+                }
+
+                $identities[$identity] = $workflowType;
+            }
+        }
+
+        return $identities;
     }
 
     /**
@@ -1040,8 +1089,30 @@ final class Webhooks
     {
         self::guardTaskInScope($taskId);
 
-        $payload = ActivityTaskBridge::claimStatus($taskId, $leaseOwner);
+        $bridge = self::claimBoundActivityTaskBridge();
+        if ($bridge === null) {
+            return response()->json([
+                'claimed' => false,
+                'reason' => 'claim_bound_bridge_unavailable',
+            ], 501);
+        }
+
+        if (! ActivityAttemptClaimToken::canIssue()) {
+            return response()->json([
+                'claimed' => false,
+                'reason' => 'claim_token_unavailable',
+            ], 503);
+        }
+
+        $payload = $bridge->claimStatus($taskId, $leaseOwner);
         $payload = self::projectWorkerArgumentEnvelope($payload);
+
+        // Only the caller that wins this claim learns the attempt's settlement
+        // credential. No other projection carries it.
+        $payload['claim_token'] = ($payload['claimed'] ?? false) === true
+            && is_string($payload['activity_attempt_id'] ?? null)
+                ? ActivityAttemptClaimToken::issue($payload['activity_attempt_id'])
+                : null;
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,
@@ -1049,7 +1120,8 @@ final class Webhooks
         };
 
         $response = response()
-            ->json($payload, $status);
+            ->json($payload, $status)
+            ->header('Cache-Control', 'private, no-store');
 
         if (is_int($payload['retry_after_seconds'] ?? null)) {
             $response->header('Retry-After', (string) $payload['retry_after_seconds']);
@@ -1063,11 +1135,50 @@ final class Webhooks
      */
     private static function activityAttemptStatusResponse(array $payload)
     {
-        $status = ($payload['reason'] ?? null) === 'attempt_not_found'
-            ? 404
-            : 200;
+        if (($payload['reason'] ?? null) === 'claim_mismatch') {
+            $payload['activity_attempt_id'] = null;
+        }
+
+        $status = match ($payload['reason'] ?? null) {
+            'attempt_not_found' => 404,
+            'claim_mismatch' => 409,
+            default => 200,
+        };
 
         return response()->json($payload, $status);
+    }
+
+    private static function claimBoundActivityTaskBridge(): ?ClaimBoundActivityTaskBridge
+    {
+        $bridge = app(ActivityTaskBridgeContract::class);
+
+        return $bridge instanceof ClaimBoundActivityTaskBridge ? $bridge : null;
+    }
+
+    private static function activityClaimBoundUnavailable(string $attemptId, string $reason)
+    {
+        return response()->json([
+            'recorded' => false,
+            'task_id' => $attemptId,
+            'reason' => $reason,
+            'next_task_id' => null,
+        ], 501);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function resolveRequiredActivityClaimToken(array $payload): string
+    {
+        $token = $payload['claim_token'] ?? null;
+
+        if (! is_string($token) || $token === '' || strlen($token) > 255) {
+            throw ValidationException::withMessages([
+                'claim_token' => ['The claim_token field must be the non-empty claim_token returned by the claim.'],
+            ]);
+        }
+
+        return $token;
     }
 
     /**
@@ -1075,6 +1186,10 @@ final class Webhooks
      */
     private static function activityAttemptOutcomeResponse(array $payload)
     {
+        if (($payload['reason'] ?? null) === 'claim_mismatch') {
+            $payload['task_id'] = null;
+        }
+
         $status = match ($payload['reason'] ?? null) {
             null => 200,
             'attempt_not_found' => 404,
@@ -1869,8 +1984,9 @@ final class Webhooks
 
     /**
      * @param array<string, mixed> $payload
+     * @param array<string, string> $controlPlaneStartTypes
      */
-    private static function controlPlaneStartResponse(array $payload)
+    private static function controlPlaneStartResponse(array $payload, array $controlPlaneStartTypes)
     {
         $workflowType = $payload['workflow_type'] ?? null;
 
@@ -1878,6 +1994,21 @@ final class Webhooks
             throw ValidationException::withMessages([
                 'workflow_type' => ['The workflow_type field is required and must be a non-empty string.'],
             ]);
+        }
+
+        $workflowType = $controlPlaneStartTypes[$workflowType] ?? null;
+
+        if (! is_string($workflowType)) {
+            return response()->json([
+                'started' => false,
+                'workflow_instance_id' => null,
+                'workflow_run_id' => null,
+                'workflow_type' => null,
+                'outcome' => 'rejected',
+                'task_id' => null,
+                'reason' => 'workflow_type_not_exposed',
+                'message' => null,
+            ], 404);
         }
 
         $instanceId = $payload['instance_id'] ?? null;
