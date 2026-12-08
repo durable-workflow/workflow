@@ -14,9 +14,11 @@ use Workflow\Auth\NullAuthenticator;
 use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
+use Workflow\Auth\WebhookAuthMethod;
 use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\ActivityTaskBridge as ActivityTaskBridgeContract;
 use Workflow\V2\Contracts\ClaimBoundActivityTaskBridge;
+use Workflow\V2\Contracts\ClaimBoundWorkflowTaskBridge;
 use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowControlPlane;
@@ -34,6 +36,7 @@ use Workflow\V2\Support\CommandResponse;
 use Workflow\V2\Support\ConditionWaitResolutionClock;
 use Workflow\V2\Support\ConfiguredV2Models;
 use Workflow\V2\Support\DefaultWorkflowTaskBridge;
+use Workflow\V2\Support\EnforceWebhookRoutePolicy;
 use Workflow\V2\Support\EntryMethod;
 use Workflow\V2\Support\HeartbeatProgress;
 use Workflow\V2\Support\NamespaceScope;
@@ -46,6 +49,7 @@ use Workflow\V2\Support\TypeRegistry;
 use Workflow\V2\Support\UpdateWaitPolicy;
 use Workflow\V2\Support\WorkerProtocolVersion;
 use Workflow\V2\Support\WorkflowInstanceId;
+use Workflow\V2\Support\WorkflowTaskClaimToken;
 
 final class Webhooks
 {
@@ -62,6 +66,19 @@ final class Webhooks
         $workflows = self::normalizeWorkflows($workflows);
         $controlPlaneStartTypes = self::controlPlaneStartTypes($workflows);
 
+        // Every webhook route passes the shared policy guard, which refuses a
+        // route without a reviewed WebhookRoutePolicy row.
+        Route::middleware(EnforceWebhookRoutePolicy::class)->group(
+            static fn () => self::registerRoutes($workflows, $basePath, $controlPlaneStartTypes),
+        );
+    }
+
+    /**
+     * @param array<string, class-string<Workflow>> $workflows
+     * @param array<string, string> $controlPlaneStartTypes
+     */
+    private static function registerRoutes(array $workflows, string $basePath, array $controlPlaneStartTypes): void
+    {
         foreach ($workflows as $alias => $workflow) {
             Route::post("{$basePath}/start/{$alias}", static function (Request $request) use ($alias, $workflow) {
                 $request = self::validateAuth($request);
@@ -242,8 +259,10 @@ final class Webhooks
             string $taskId,
         ) {
             $request = self::validateAuth($request);
+            self::guardTaskInScope($taskId);
 
-            return self::workflowTaskExecuteResponse($taskId);
+            return self::workflowTaskExecuteRefusal($taskId, $request->all())
+                ?? self::workflowTaskExecuteResponse($taskId);
         })->name('workflows.v2.workflow-tasks.execute');
 
         Route::post("{$basePath}/workflow-tasks/{taskId}/complete", static function (
@@ -251,8 +270,10 @@ final class Webhooks
             string $taskId,
         ) {
             $request = self::validateAuth($request);
+            self::guardTaskInScope($taskId);
 
-            return self::workflowTaskCompleteResponse($taskId, $request);
+            return self::workflowTaskClaimRefusal($taskId, $request->all())
+                ?? self::workflowTaskCompleteResponse($taskId, $request);
         })->name('workflows.v2.workflow-tasks.complete');
 
         Route::post("{$basePath}/workflow-tasks/{taskId}/fail", static function (
@@ -260,8 +281,9 @@ final class Webhooks
             string $taskId,
         ) {
             $request = self::validateAuth($request);
+            self::guardTaskInScope($taskId);
 
-            return self::workflowTaskFailResponse(
+            return self::workflowTaskClaimRefusal($taskId, $request->all()) ?? self::workflowTaskFailResponse(
                 $taskId,
                 self::resolveWorkflowTaskFailure($request->all()),
                 self::resolveRequiredWorkflowLeaseOwner($request->all()),
@@ -273,8 +295,9 @@ final class Webhooks
             string $taskId,
         ) {
             $request = self::validateAuth($request);
+            self::guardTaskInScope($taskId);
 
-            return self::workflowTaskHeartbeatResponse(
+            return self::workflowTaskClaimRefusal($taskId, $request->all()) ?? self::workflowTaskHeartbeatResponse(
                 $taskId,
                 self::resolveRequiredWorkflowLeaseOwner($request->all()),
             );
@@ -984,7 +1007,7 @@ final class Webhooks
 
     private static function validateAuth(Request $request): Request
     {
-        $authenticatorClass = match (config('workflows.webhook_auth.method', 'none')) {
+        $authenticatorClass = match (WebhookAuthMethod::configured()) {
             'none' => NullAuthenticator::class,
             'signature' => SignatureAuthenticator::class,
             'token' => TokenAuthenticator::class,
@@ -1001,7 +1024,7 @@ final class Webhooks
 
     private static function commandContext(Request $request): CommandContext
     {
-        return CommandContext::webhook($request, (string) config('workflows.webhook_auth.method', 'none'));
+        return CommandContext::webhook($request, WebhookAuthMethod::configured());
     }
 
     private static function selectionStub(string $workflowId, ?string $runId = null): WorkflowStub
@@ -1334,14 +1357,201 @@ final class Webhooks
     {
         self::guardTaskInScope($taskId);
 
+        $unavailable = self::claimBoundWorkflowTaskBridgeUnavailable($taskId);
+
+        if ($unavailable !== null) {
+            return $unavailable;
+        }
+
+        if (! WorkflowTaskClaimToken::canIssue()) {
+            return response()->json([
+                'claimed' => false,
+                'task_id' => $taskId,
+                'reason' => 'claim_token_unavailable',
+            ], 503);
+        }
+
         $payload = self::workflowTaskBridge()->claimStatus($taskId, $leaseOwner);
+
+        // Only the caller that wins this claim learns the task's settlement
+        // credential. The lease owner is visible in run views and history
+        // exports, so it is not one.
+        $bridge = self::workflowTaskBridge();
+        if (($payload['claimed'] ?? false) !== true) {
+            $payload['claim_token'] = null;
+        } elseif (! $bridge instanceof DefaultWorkflowTaskBridge && $bridge instanceof ClaimBoundWorkflowTaskBridge) {
+            $payload['claim_token'] = $bridge->issueClaimToken($taskId);
+        } else {
+            $attempt = self::workflowTaskAttempt($taskId);
+            $payload['claim_token'] = $attempt === null ? null : WorkflowTaskClaimToken::issue($taskId, $attempt);
+        }
+
+        if (($payload['claimed'] ?? false) === true && $payload['claim_token'] === null) {
+            // A claim the caller could never settle must not be reported as won.
+            return response()->json([
+                'claimed' => false,
+                'task_id' => $taskId,
+                'reason' => 'claim_token_unavailable',
+            ], 503);
+        }
         $status = match ($payload['reason']) {
             null => 200,
             'task_not_found' => 404,
             default => 409,
         };
 
-        return response()->json($payload, $status);
+        return response()->json($payload, $status)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * The task row as the default bridge stores it, or null when it does not exist.
+     */
+    private static function storedWorkflowTask(string $taskId): ?WorkflowTask
+    {
+        /** @var WorkflowTask|null $task */
+        $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)->find($taskId);
+
+        return $task;
+    }
+
+    private static function workflowTaskAttempt(string $taskId): ?int
+    {
+        $task = self::storedWorkflowTask($taskId);
+
+        return $task === null || $task->status !== TaskStatus::Leased ? null : (int) $task->attempt_count;
+    }
+
+    /**
+     * Remote workflow-task settlement is claim-bound only through the default
+     * bridge, which owns the task rows the token is checked against. Another
+     * bridge cannot prove a claim, so its remote claim and settlement fail closed.
+     */
+    private static function claimBoundWorkflowTaskBridgeUnavailable(string $taskId)
+    {
+        $bridge = self::workflowTaskBridge();
+
+        if ($bridge instanceof DefaultWorkflowTaskBridge || $bridge instanceof ClaimBoundWorkflowTaskBridge) {
+            return null;
+        }
+
+        return response()->json([
+            'task_id' => $taskId,
+            'claimed' => false,
+            'recorded' => false,
+            'reason' => 'claim_bound_workflow_bridge_unavailable',
+        ], 501);
+    }
+
+    /**
+     * A remote workflow-task completion, failure or heartbeat must present the
+     * claim_token its claim returned for the task's current attempt. A task
+     * that is not leased is refused here without reaching the bridge, so a
+     * request cannot race a claim. A missing task keeps the bridge's answer.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function workflowTaskClaimRefusal(string $taskId, array $payload)
+    {
+        $unavailable = self::claimBoundWorkflowTaskBridgeUnavailable($taskId);
+
+        if ($unavailable !== null) {
+            return $unavailable;
+        }
+
+        $bridge = self::workflowTaskBridge();
+
+        if (! $bridge instanceof DefaultWorkflowTaskBridge && $bridge instanceof ClaimBoundWorkflowTaskBridge) {
+            // A custom claim-bound bridge owns its tasks and their tokens.
+            $token = self::requiredWorkflowTaskClaimToken($payload);
+
+            return $bridge->verifiesClaim($taskId, $token) ? null : self::workflowTaskClaimMismatch($taskId);
+        }
+
+        $task = self::storedWorkflowTask($taskId);
+
+        if ($task === null) {
+            return null;
+        }
+
+        if ($task->status !== TaskStatus::Leased) {
+            return response()->json([
+                'task_id' => $taskId,
+                'completed' => false,
+                'recorded' => false,
+                'renewed' => false,
+                'reason' => 'task_not_leased',
+                'message' => 'The workflow task is not leased; claim it first.',
+            ], 409);
+        }
+
+        $token = self::requiredWorkflowTaskClaimToken($payload);
+
+        return WorkflowTaskClaimToken::matches($taskId, (int) $task->attempt_count, $token)
+            ? null
+            : self::workflowTaskClaimMismatch($taskId);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function requiredWorkflowTaskClaimToken(array $payload): string
+    {
+        $token = $payload['claim_token'] ?? null;
+
+        if (! is_string($token) || $token === '' || strlen($token) > 255) {
+            throw ValidationException::withMessages([
+                'claim_token' => ['The claim_token field must be the non-empty claim_token returned by the claim.'],
+            ]);
+        }
+
+        return $token;
+    }
+
+    private static function workflowTaskClaimMismatch(string $taskId)
+    {
+        return response()->json([
+            'task_id' => $taskId,
+            'completed' => false,
+            'recorded' => false,
+            'renewed' => false,
+            'reason' => 'claim_token_mismatch',
+            'message' => 'The claim_token does not prove the current claim of this workflow task.',
+        ], 409);
+    }
+
+    /**
+     * Executing a ready task claims it in this process. A task another caller
+     * already leased runs here only for the caller that proves that claim.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private static function workflowTaskExecuteRefusal(string $taskId, array $payload)
+    {
+        $task = self::storedWorkflowTask($taskId);
+
+        if ($task === null || $task->status !== TaskStatus::Leased) {
+            return null;
+        }
+
+        $unavailable = self::claimBoundWorkflowTaskBridgeUnavailable($taskId);
+
+        if ($unavailable !== null) {
+            return $unavailable;
+        }
+
+        $token = $payload['claim_token'] ?? null;
+
+        if (is_string($token) && WorkflowTaskClaimToken::matches($taskId, (int) $task->attempt_count, $token)) {
+            return null;
+        }
+
+        return response()->json([
+            'task_id' => $taskId,
+            'executed' => false,
+            'reason' => 'claim_token_mismatch',
+            'message' => 'The workflow task is leased; only its claim can execute it.',
+        ], 409);
     }
 
     private static function workflowTaskHistoryResponse(string $taskId)

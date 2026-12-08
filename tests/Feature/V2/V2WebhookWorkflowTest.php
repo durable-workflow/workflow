@@ -20,7 +20,7 @@ use Tests\Fixtures\V2\TestUpdateWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\CodecRegistry;
 use Workflow\Serializers\Serializer;
-use Workflow\V2\Contracts\LeaseAwareWorkflowTaskBridge;
+use Workflow\V2\Contracts\ClaimBoundWorkflowTaskBridge;
 use Workflow\V2\Contracts\ProtocolAwareWorkflowTaskBridge;
 use Workflow\V2\Contracts\WorkflowTaskBridge as WorkflowTaskBridgeContract;
 use Workflow\V2\Enums\RunStatus;
@@ -3005,14 +3005,20 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $task->forceFill([
-            'status' => TaskStatus::Leased,
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'other-worker',
-            'lease_expires_at' => now()
-                ->addMinutes(5),
-        ])->save();
+        ])->assertOk()
+            ->json('claim_token');
 
-        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/execute");
+        // A leased task runs here only for the caller that proves its claim.
+        $this->postJson("/webhooks/workflow-tasks/{$task->id}/execute")
+            ->assertStatus(409)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('reason', 'claim_token_mismatch');
+
+        $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/execute", [
+            'claim_token' => $claimToken,
+        ]);
 
         $response
             ->assertOk()
@@ -3068,15 +3074,17 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-complete-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->withHeader(
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
             'lease_owner' => 'server-complete-worker',
+            'claim_token' => $claimToken,
             'commands' => [
                 [
                     'type' => 'schedule_activity',
@@ -3124,15 +3132,17 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-metadata-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->withHeader(
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
             'lease_owner' => 'server-metadata-worker',
+            'claim_token' => $claimToken,
             'commands' => [
                 [
                     'type' => 'record_side_effect',
@@ -3210,15 +3220,17 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-terminal-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->withHeader(
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
             'lease_owner' => 'server-terminal-worker',
+            'claim_token' => $claimToken,
             'commands' => [
                 [
                     'type' => 'complete_workflow',
@@ -3276,15 +3288,17 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'webhook-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $complete = fn (mixed $waitId) => $this->withHeader(
             'X-Durable-Workflow-Protocol-Version',
             WorkerProtocolVersion::VERSION,
         )->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
             'lease_owner' => 'webhook-worker',
+            'claim_token' => $claimToken,
             'commands' => [],
             'condition_wait_resolution_clock_wait_id' => $waitId,
         ]);
@@ -3306,12 +3320,16 @@ final class V2WebhookWorkflowTest extends TestCase
 
     public function testWorkflowTaskCompleteWebhookRefusesAConfirmationACustomBridgeCannotRecord(): void
     {
-        $bridge = Mockery::mock(LeaseAwareWorkflowTaskBridge::class);
+        $bridge = Mockery::mock(ClaimBoundWorkflowTaskBridge::class);
+        $bridge->shouldReceive('verifiesClaim')
+            ->with('protocol-task', 'custom-claim-token')
+            ->andReturn(true);
         $bridge->shouldNotReceive('completeForLease');
         $this->app->instance(WorkflowTaskBridgeContract::class, $bridge);
 
         $this->withHeader('X-Durable-Workflow-Protocol-Version', WorkerProtocolVersion::VERSION)
             ->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+                'claim_token' => 'custom-claim-token',
                 'lease_owner' => 'server-worker',
                 'commands' => [],
                 'condition_wait_resolution_clock_wait_id' => 'condition-wait-1',
@@ -3327,7 +3345,10 @@ final class V2WebhookWorkflowTest extends TestCase
         $commands = [[
             'type' => 'complete_workflow',
         ]];
-        $bridge = Mockery::mock(LeaseAwareWorkflowTaskBridge::class);
+        $bridge = Mockery::mock(ClaimBoundWorkflowTaskBridge::class);
+        $bridge->shouldReceive('verifiesClaim')
+            ->with('protocol-task', 'custom-claim-token')
+            ->andReturn(true);
         $bridge->shouldReceive('completeForLease')
             ->once()
             ->with('protocol-task', 'server-worker', $commands, $protocolVersion)
@@ -3343,6 +3364,7 @@ final class V2WebhookWorkflowTest extends TestCase
 
         $this->withHeader('X-Durable-Workflow-Protocol-Version', $protocolVersion)
             ->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+                'claim_token' => 'custom-claim-token',
                 'lease_owner' => 'server-worker',
                 'commands' => $commands,
             ])
@@ -3364,7 +3386,10 @@ final class V2WebhookWorkflowTest extends TestCase
         ?string $protocolVersion,
         string $reason,
     ): void {
-        $bridge = Mockery::mock(ProtocolAwareWorkflowTaskBridge::class);
+        $bridge = Mockery::mock(ClaimBoundWorkflowTaskBridge::class);
+        $bridge->shouldReceive('verifiesClaim')
+            ->with('protocol-task', 'custom-claim-token')
+            ->andReturn(true);
         $bridge->shouldNotReceive('completeForProtocol');
         $this->app->instance(WorkflowTaskBridgeContract::class, $bridge);
         if ($protocolVersion !== null) {
@@ -3378,6 +3403,7 @@ final class V2WebhookWorkflowTest extends TestCase
         });
 
         $this->postJson('/webhooks/workflow-tasks/protocol-task/complete', [
+            'claim_token' => 'custom-claim-token',
             // Protocol refusal must precede command parsing as well as writes.
             'commands' => 'invalid-command-document',
         ])
@@ -3414,9 +3440,8 @@ final class V2WebhookWorkflowTest extends TestCase
                 ]],
             ])
             ->assertStatus(501)
-            ->assertJsonPath('completed', false)
             ->assertJsonPath('task_id', 'protocol-task')
-            ->assertJsonPath('reason', 'protocol_aware_completion_unavailable');
+            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
     }
 
     public function testWorkflowTaskCompleteWebhookFailsClosedWithoutTheLeaseAwareRole(): void
@@ -3433,9 +3458,8 @@ final class V2WebhookWorkflowTest extends TestCase
                 ]],
             ])
             ->assertStatus(501)
-            ->assertJsonPath('completed', false)
             ->assertJsonPath('task_id', 'protocol-task')
-            ->assertJsonPath('reason', 'lease_aware_completion_unavailable');
+            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
     }
 
     public function testWorkflowTaskCompleteWebhookReturns422ForInvalidOpenWaitTimeouts(): void
@@ -3498,12 +3522,14 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-failure-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
             'lease_owner' => 'server-failure-worker',
+            'claim_token' => $claimToken,
             'failure' => 'Worker crashed during replay',
         ]);
 
@@ -3537,12 +3563,14 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-structured-failure-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
             'lease_owner' => 'server-structured-failure-worker',
+            'claim_token' => $claimToken,
             'failure' => [
                 'message' => 'History too large',
                 'class' => 'RuntimeException',
@@ -3633,9 +3661,10 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'owning-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $taskBefore = $task->fresh()
             ->getRawOriginal();
@@ -3646,6 +3675,7 @@ final class V2WebhookWorkflowTest extends TestCase
 
         $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat", [
             'lease_owner' => 'different-worker',
+            'claim_token' => $claimToken,
         ])
             ->assertStatus(409)
             ->assertJsonPath('renewed', false)
@@ -3653,6 +3683,7 @@ final class V2WebhookWorkflowTest extends TestCase
 
         $this->postJson("/webhooks/workflow-tasks/{$task->id}/fail", [
             'lease_owner' => 'different-worker',
+            'claim_token' => $claimToken,
             'failure' => 'forged failure',
         ])
             ->assertStatus(409)
@@ -3662,6 +3693,7 @@ final class V2WebhookWorkflowTest extends TestCase
         $this->withHeader('X-Durable-Workflow-Protocol-Version', WorkerProtocolVersion::VERSION)
             ->postJson("/webhooks/workflow-tasks/{$task->id}/complete", [
                 'lease_owner' => 'different-worker',
+                'claim_token' => $claimToken,
                 'commands' => [[
                     'type' => 'complete_workflow',
                 ]],
@@ -3688,14 +3720,13 @@ final class V2WebhookWorkflowTest extends TestCase
         ])
             ->assertStatus(501)
             ->assertJsonPath('recorded', false)
-            ->assertJsonPath('reason', 'lease_aware_failure_unavailable');
+            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
 
         $this->postJson('/webhooks/workflow-tasks/missing-task/heartbeat', [
             'lease_owner' => 'server-worker',
         ])
             ->assertStatus(501)
-            ->assertJsonPath('renewed', false)
-            ->assertJsonPath('reason', 'lease_aware_heartbeat_unavailable');
+            ->assertJsonPath('reason', 'claim_bound_workflow_bridge_unavailable');
     }
 
     public function testWorkflowTaskHeartbeatWebhookExtendsLease(): void
@@ -3715,12 +3746,14 @@ final class V2WebhookWorkflowTest extends TestCase
             ->where('status', TaskStatus::Ready->value)
             ->firstOrFail();
 
-        $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
+        $claimToken = $this->postJson("/webhooks/workflow-tasks/{$task->id}/claim", [
             'lease_owner' => 'server-heartbeat-worker',
-        ])->assertOk();
+        ])->assertOk()
+            ->json('claim_token');
 
         $response = $this->postJson("/webhooks/workflow-tasks/{$task->id}/heartbeat", [
             'lease_owner' => 'server-heartbeat-worker',
+            'claim_token' => $claimToken,
         ]);
 
         $response

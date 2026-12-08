@@ -740,6 +740,52 @@ return 503. Both configuration failures leave the activity available for claim.
 Trusted in-process `ActivityTaskBridge` calls keep their original
 contract. The lease owner is a worker label, not a settlement credential.
 
+## Remote workflow-task settlement
+
+A successful `POST {webhooks}/workflow-tasks/{taskId}/claim` also returns an
+opaque `claim_token` with a `private, no-store` cache policy. Only the
+successful claim response carries it, and it is not stored. It is derived from
+the task ID and the claimed attempt number with a key derived from the
+application key, so each claim of a task gets a distinct token. Rotating
+`APP_KEY` invalidates the tokens of in-flight remote workflow tasks.
+
+`POST {webhooks}/workflow-tasks/{taskId}/complete`, `/fail` and `/heartbeat`
+require that `claim_token` in the request body. A task that is not leased is
+refused with 409 and reason `task_not_leased` before the bridge runs. For a
+leased task, a missing or malformed token is a 422 validation error, and a
+token for another task or an earlier attempt returns 409 with reason
+`claim_token_mismatch`. Neither refusal changes anything. The token is checked
+against the task's current attempt, then the bridge applies its own
+lease-owner and expiry checks. `POST {webhooks}/workflow-tasks/{taskId}/execute`
+runs a ready task in this process. It runs a leased task only for a request
+that carries that claim's token. The lease owner appears in run views and
+history exports, so it is a worker label, not a settlement credential.
+
+Remote claim and settlement are claim-bound through the default workflow-task
+bridge. With another bound `WorkflowTaskBridge`, the claim and settlement
+routes answer 501 with reason `claim_bound_workflow_bridge_unavailable`.
+Trusted in-process `WorkflowTaskBridge` calls keep their original contract.
+
+Claim tokens are credentials. Exclude `claim_token` from request and response
+logging, for example with Telescope's hidden request and response parameters.
+Worker routes and client command routes share the webhook authentication
+method. Any caller that passes it can claim a ready task. Give webhook
+credentials only to trusted callers.
+
+## Webhook authentication and route policy
+
+Webhook routes fail closed. Until `workflows.webhook_auth.method`
+(`DW_WEBHOOKS_AUTH_METHOD`) names `token`, `signature`, `custom` or `none`, every
+webhook request is refused with 503 and an error is logged. `none` accepts
+unauthenticated requests and must be chosen explicitly.
+
+Every route that `V2\Webhooks::routes()` registers passes a shared guard. The
+guard refuses a route that has no row in the reviewed
+`Workflow\V2\Support\WebhookRoutePolicy` inventory. The inventory records which
+routes require a workflow-task or activity-attempt claim token. A test
+enumerates the registered routes, requires each handler to authenticate, and
+fails when a route and the inventory disagree.
+
 An adapter holding the original worker-registration incarnation fence may call
 `ActivityTimeoutEnforcer::revokeWorkerLease(taskId, namespace, leaseOwner)` at
 deregistration. The runtime rechecks the original task, attempt generation,
