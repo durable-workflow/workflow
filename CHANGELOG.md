@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.51.0
+
+Security release. Webhook authentication now fails closed, and remote
+workflow-task settlement requires the claim's token.
+
+- Webhook routes refuse every request with `503` until an authentication
+  method is configured. The shipped configuration no longer defaults
+  `workflows.webhook_auth.method` to `none`. Set `DW_WEBHOOKS_AUTH_METHOD` to
+  `token`, `signature` or `custom`. Set it to `none` only to accept
+  unauthenticated webhook requests on purpose. An application that published
+  `config/workflows.php` keeps the default written in its copy; check it.
+- Remote V2 workflow-task completion, failure and heartbeat requests must send
+  the `claim_token` returned by the successful workflow-task claim. The lease
+  owner appears in run views and history exports, so it no longer settles a
+  task on its own. A missing token is refused with `422`. A token from another
+  claim or attempt is refused with `409 claim_token_mismatch` and changes
+  nothing. In-process bridge calls keep their contract.
+- Every route `V2\Webhooks::routes()` registers passes a shared guard that
+  refuses a route without a reviewed authorization policy. A test enumerates
+  the registered routes against that inventory.
+
 ## 2.50.1
 
 - Remote V2 activity-attempt completion, failure, and heartbeat requests must

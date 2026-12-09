@@ -13,6 +13,7 @@ use Workflow\Auth\NullAuthenticator;
 use Workflow\Auth\SignatureAuthenticator;
 use Workflow\Auth\TokenAuthenticator;
 use Workflow\Auth\WebhookAuthenticator;
+use Workflow\Auth\WebhookAuthMethod;
 
 class Webhooks
 {
@@ -155,7 +156,7 @@ class Webhooks
 
     private static function validateAuth(Request $request): Request
     {
-        $authenticatorClass = match (config('workflows.webhook_auth.method', 'none')) {
+        $authenticatorClass = match (WebhookAuthMethod::configured()) {
             'none' => NullAuthenticator::class,
             'signature' => SignatureAuthenticator::class,
             'token' => TokenAuthenticator::class,

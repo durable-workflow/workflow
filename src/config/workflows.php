@@ -644,7 +644,9 @@ return [
     'webhooks_route' => Env::dw('DW_WEBHOOKS_ROUTE', 'WORKFLOW_WEBHOOKS_ROUTE', 'webhooks'),
 
     'webhook_auth' => [
-        'method' => Env::dw('DW_WEBHOOKS_AUTH_METHOD', 'WORKFLOW_WEBHOOKS_AUTH_METHOD', 'none'),
+        // No default: webhook routes refuse requests until an application
+        // chooses token, signature, custom, or explicitly none.
+        'method' => Env::dw('DW_WEBHOOKS_AUTH_METHOD', 'WORKFLOW_WEBHOOKS_AUTH_METHOD', null),
 
         'signature' => [
             'header' => Env::dw('DW_WEBHOOKS_SIGNATURE_HEADER', 'WORKFLOW_WEBHOOKS_SIGNATURE_HEADER', 'X-Signature'),
