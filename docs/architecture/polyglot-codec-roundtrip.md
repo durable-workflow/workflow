@@ -39,16 +39,16 @@ explicit adapter the workflow author writes before encode.
 These values have direct branches in the fixed Avro Value schema and
 round-trip with identical observable behaviour:
 
-| Wire shape | PHP type | Python type | Go type |
+| Wire shape | Go type | PHP type | Python type |
 | --- | --- | --- | --- |
-| `null` | `null` | `None` | `nil`, including nil pointers, interfaces, supported slices, and supported string-keyed maps. Typed decoding into `[]byte` yields a nil slice. |
+| `null` | `nil`, including nil pointers, interfaces, supported slices, and supported string-keyed maps. Typed decoding into `[]byte` yields a nil slice. | `null` | `None` |
 | `boolean` | `bool` | `bool` | `bool` |
-| `integer` | `int` | `int` | Signed integer types and unsigned integer types through `math.MaxInt64`. `uintptr` and `time.Duration` require explicit conversion. Decoding into `any` yields `int64`. |
-| `double` | `float` | `float` | Finite `float32` and `float64`, including negative zero |
-| `string` | `string` | `str` | UTF-8 `string` |
-| `bytes` | `AvroBinaryValue` | `bytes` | Non-nil `[]byte`. Typed decoding of zero-length bytes yields a non-nil empty slice. |
-| `ArrayValue` | indexed `array<int, mixed>` | `list[Any]` | Go arrays and non-nil slices other than byte slices |
-| `MapValue` | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` | String-keyed maps and structs using `json` field names |
+| `integer` | Signed integer types and unsigned integer types through `math.MaxInt64`. `uintptr` and `time.Duration` require explicit conversion. Decoding into `any` yields `int64`. | `int` | `int` |
+| `double` | Finite `float32` and `float64`, including negative zero | `float` | `float` |
+| `string` | UTF-8 `string` | `string` | `str` |
+| `bytes` | Non-nil `[]byte`. Typed decoding of zero-length bytes yields a non-nil empty slice. | `AvroBinaryValue` | `bytes` |
+| `ArrayValue` | Go arrays and non-nil slices other than byte slices | indexed `array<int, mixed>` | `list[Any]` |
+| `MapValue` | String-keyed maps and structs using `json` field names | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` |
 
 The Avro codec selects a named branch for every value, so booleans cannot be
 inferred as numbers and bytes cannot be inferred as text. New PHP-authored v2

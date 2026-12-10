@@ -133,7 +133,7 @@ Suite version 37 begins strict artifact versioning. A new exact product-train
 pin requires a newer suite version and an appended binding in
 `artifact_version_history.rust_signal_query.bindings`; prior bindings are
 immutable. The replay cell must prove running, cold-restarted, restored, and
-completed state through Rust, PHP, and Python callers without query-side
+completed state through PHP, Python, and Rust callers without query-side
 mutation.
 Skew refusal matrix coverage is stable in suite version 15 and later and
 is required for every target that claims the server, SDK, CLI, worker,
@@ -185,7 +185,7 @@ smoke scenarios pass.
 Required scenarios:
 
 - `published_artifact_install_only` — server image, CLI installer,
-  Python package, PHP package, Rust crate, and Waterline package are
+  PHP package, Python package, Rust crate, and Waterline package are
   resolved from published channels; no local source checkout is used as
   the artifact under test. In suite version 37, Rust cells use crates.io package
   `durable-workflow` with the exact Cargo requirement `=2.0.0-rc.5`.
@@ -199,7 +199,7 @@ Required scenarios:
 - `php_worker_python_and_cli_clients` — a PHP-authored workflow accepts
   the Python SDK client path and CLI path.
 - `rust_worker_rust_php_python_clients` — a Rust worker exposes signal
-  and query handlers through Rust, PHP, and Python SDK callers with
+  and query handlers through PHP, Python, and Rust SDK callers with
   equivalent payloads and results using its snapshot-derived
   transport-state query surface.
 - `python_worker_rust_client` — the Rust SDK client sends signals to and
@@ -229,8 +229,8 @@ Required scenarios:
   `durable-workflow =2.0.0-rc.5` crate to start and query a running Rust
   workflow, stop the worker, start a fresh Rust worker process, restore the
   workflow instance from durable history, complete the restored workflow,
-  and query the terminal state. Rust,
-  PHP, and Python SDK callers must observe equivalent state at each
+  and query the terminal state. PHP,
+  Python, and Rust SDK callers must observe equivalent state at each
   checkpoint. Successful and failed replayed queries must each emit no
   workflow commands and append no history, and a failed replayed query
   must not change the state returned by a later query. This is distinct
