@@ -5,7 +5,7 @@ tasks, activities, queries and update validations it executes in your
 application's processes.
 Use them for audit logging, metric tags, tenant context or tracing that you want
 to write once instead of in every workflow and activity. The hook shape matches
-the Python, PHP and Rust SDK interceptors.
+the PHP, Python and Rust SDK interceptors.
 
 ## Configure interceptors
 
