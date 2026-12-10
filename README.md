@@ -213,7 +213,7 @@ Server or Cloud does not reinterpret existing embedded history.
 - [Configuration reference](https://durable-workflow.com/docs/2.0/configuration/options/)
 - [Deployment modes](https://durable-workflow.com/docs/2.0/polyglot/deployment-modes/)
 - [Monitoring with Waterline](https://durable-workflow.com/docs/2.0/monitoring/)
-- [Runnable Sample App](https://github.com/durable-workflow/sample-app)
+- [Runnable embedded Sample App](https://github.com/durable-workflow/sample-app/tree/181454c522448ea756ef1dc4e40137585f296ce2)
 
 Questions and design discussions are welcome in
 [GitHub Discussions](https://github.com/durable-workflow/workflow/discussions)
