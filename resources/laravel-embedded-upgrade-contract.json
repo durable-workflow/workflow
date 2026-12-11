@@ -27,7 +27,7 @@
       },
       "embedded_v2": {
         "php": "^8.2",
-        "laravel": "^12.74.0|^13.44.1"
+        "laravel": "^12.77.0|^13.46.0"
       },
       "qualified_php_minors": ["8.2", "8.3", "8.4"],
       "laravel_minimum_php": {
