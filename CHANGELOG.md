@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.51.1
+
+Security maintenance release. No code changes.
+
+- Require Laravel 12.77.0 or newer on the 12.x line, or Laravel 13.46.0 or
+  newer on the 13.x line, for the framework fixes for GHSA-c7rh-m4h3-jw44,
+  GHSA-jrc9-gpx2-4p3r, GHSA-w89r-9vfr-qfrm, GHSA-hr84-34m6-4g4j,
+  GHSA-mgcq-m6gm-6rf9, GHSA-95r9-r7qm-3h5q, GHSA-584h-q53v-xhgf,
+  GHSA-ghf7-h74p-xxrm, GHSA-fm9p-5jp3-v552 and GHSA-4829-mfp9-g3rr. The
+  embedded upgrade contract and the dependency security policy publish the
+  same floors. Upgrade Laravel before updating Workflow.
+  (durable-workflow/sdk-php#658)
+
 ## 2.51.0
 
 Security release. Webhook authentication now fails closed, and remote
