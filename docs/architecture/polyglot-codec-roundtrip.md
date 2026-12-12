@@ -2,9 +2,9 @@
 
 This document is the language-neutral contract for which payload values
 round-trip cleanly across SDKs and which require an explicit codec adapter
-at the call site. The Go mappings below define the prototype contract.
-Live interoperability remains part of the
-[Go qualification plan](https://github.com/durable-workflow/sdk-go/issues/1).
+at the call site. The Go mappings below are part of the first-party Go SDK
+contract. The [Go v1.0.0 qualification](https://github.com/durable-workflow/sdk-go/issues/245)
+records live interoperability with the other SDKs.
 This contract sits downstream of the SDK
 neutrality contract (`docs/architecture/sdk-neutrality.md`) and the
 codec-name advertisement rule (`codec_neutrality`), and is enforced by

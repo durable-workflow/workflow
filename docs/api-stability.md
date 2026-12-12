@@ -4,8 +4,8 @@ This document describes the v2 public API stability contract of the
 `durable-workflow/workflow` package.
 
 The SDK neutrality manifest describes SDK ownership and conformance posture.
-Go is recorded as an approved prototype with conformance pending. The
-manifest lists the embedded Laravel engine in its own entry.
+Go, PHP, Python, and Rust are first-party SDKs with published conformance
+scenarios. The manifest lists the embedded Laravel engine in its own entry.
 [SDK Neutrality Contract](architecture/sdk-neutrality.md)
 
 The [domain entity reference API](entity-references.md) is experimental. Its
