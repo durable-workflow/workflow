@@ -17,7 +17,7 @@ database as the runtime.
 This package also provides the orchestration engine hosted by
 [Durable Workflow Server](https://github.com/durable-workflow/server). Use the
 [PHP SDK](https://github.com/durable-workflow/sdk-php) with Server when workers need
-to run outside the Laravel application or across PHP, Python, and Rust.
+to run outside the Laravel application or across Go, PHP, Python, and Rust.
 
 Current Workflow requires **PHP 8.2 or newer** and **Laravel 12.77.0 or newer
 on the 12.x line, or Laravel 13.46.0 or newer on the 13.x line**. Laravel 13
