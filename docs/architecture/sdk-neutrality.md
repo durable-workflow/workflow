@@ -17,7 +17,7 @@ disagree, the machine-readable authority wins and this guide is the bug.
 ## Why this exists
 
 Durable ships four first-party SDKs: the Go `go.durable-workflow.com/sdk`
-module (preview), the framework-neutral PHP `durable-workflow/sdk` package,
+module, the framework-neutral PHP `durable-workflow/sdk` package,
 Python `durable_workflow` package, and Rust `durable-workflow` crate. The
 `durable-workflow/workflow` package owns embedded Laravel execution and replay.
 TypeScript, Java, and .NET remain demand-driven.
