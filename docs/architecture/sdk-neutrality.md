@@ -28,17 +28,16 @@ against the same replay and interoperability requirements.
 
 ## Scope
 
-- **Goal**. Public Durable contracts support the Go prototype and future
-  TypeScript, Java, and .NET SDKs without a wire protocol redesign or a break
-  in replay fixtures.
+- **Goal**. Public Durable contracts support future TypeScript, Java, and
+  .NET SDKs without a wire protocol redesign or a break in replay fixtures.
 - **Non-goal**: shipping additional first-party SDKs. Breadth is
   demand-driven. New first-party SDKs are added only when adoption
   signal justifies the maintenance commitment.
 - **Present priority**: Python is the highest-value non-PHP SDK. It
   exists today and is treated as a parity-coverage priority surface.
-- **Future posture**. Go has an owned prototype. TypeScript, Java, .NET, and
-  other languages are demand-driven. The published spec catalog and standard
-  HTTP and JSON tooling must be enough to implement a client in each language.
+- **Future posture**. TypeScript, Java, .NET, and other languages are
+  demand-driven. The published spec catalog and standard HTTP and JSON tooling
+  must be enough to implement a client in each language.
 
 The machine-readable contract enumerates these as `posture` values on each
 language entry and on the `expansion_criteria` map.
@@ -91,6 +90,15 @@ neutrality gap is recorded as a known limitation before promotion.
 The `sdk_breadth_policy` map on the manifest is the source of truth for
 the official-SDK roster:
 
+- `first_party.go_sdk`: posture `priority`. First-party client, worker, and
+  deterministic workflow SDK, published as the `go.durable-workflow.com/sdk`
+  module from `github.com/durable-workflow/sdk-go`. Its coverage is enumerated
+  by scenario ID in the public
+  [`go_sdk_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/go-sdk-runtime-scenarios.json):
+  child workflows, timers, updates, sagas and activity recovery across SDKs,
+  pairwise failure envelopes, failure cause chains, payload decode recovery,
+  the worker lifecycle matrix, and cross-release replay. The entry links the
+  [Go v1.0.0 qualification](https://github.com/durable-workflow/sdk-go/issues/245).
 - `first_party.php_sdk`: posture `priority`. Framework-neutral standalone PHP
   client and remote-worker SDK. Its live client/worker coverage is enumerated
   by scenario ID in the public
@@ -105,20 +113,16 @@ the official-SDK roster:
   and Python. Its worker, client, failure, and cold-restart replay coverage is
   enumerated by scenario ID in the public
   [`signal_query_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json).
-- `approved_prototypes.go_sdk` has posture `approved_prototype` and records
-  `github.com/durable-workflow/sdk-go` as the repository and module path. The
-  Laravel Go release that includes durable workflows demonstrated demand.
-  The `sdk-go` maintainer owns qualification and keeps the SDK represented
-  in the conformance harness, protocol-spec catalog, and release authority
-  manifest. Published conformance scenarios are pending in the
-  [Go qualification plan](https://github.com/durable-workflow/sdk-go/issues/1).
+- `approved_prototypes` is empty. A prototype SDK that has an owner but no
+  published conformance scenarios yet is recorded there with posture
+  `approved_prototype`.
 - `demand_driven.typescript_sdk`, `java_sdk`, `dotnet_sdk`:
   posture `demand_driven`. No first-party SDK exists. Public contracts
   must remain implementable in those languages without protocol
   redesign.
 
-Go uses the existing wire protocol. The qualification plan tracks four
-additions to the shared contract.
+Go uses the existing wire protocol. Its entry records four additions to the
+shared contract in `protocol_contract_additions`.
 
 - [Payload mappings and map-key order](https://github.com/durable-workflow/workflow/issues/1380).
 - [SDK behaviour flags in history](https://github.com/durable-workflow/workflow/issues/1378).
@@ -146,7 +150,7 @@ A new first-party SDK is added only when:
 
 The contract identifies the surfaces a future SDK must be able to read
 without inspecting any first-party SDK source. These are the
-load-bearing inputs for any SDK outside the current PHP, Python, and
+load-bearing inputs for any SDK outside the current Go, PHP, Python, and
 Rust roster:
 
 - **Protocol**: the `durable-workflow.v2.control-plane-api`,

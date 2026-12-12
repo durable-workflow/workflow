@@ -42,7 +42,7 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.sdk-neutrality.contract', $manifest['schema']);
-        $this->assertSame(5, $manifest['version']);
+        $this->assertSame(6, $manifest['version']);
         $this->assertSame(
             'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md',
             $manifest['authority_doc'],
@@ -255,13 +255,14 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $policy = $manifest['sdk_breadth_policy'];
-        $this->assertSame(['php_sdk', 'python_sdk', 'rust_sdk'], array_keys($policy['first_party']));
+        $this->assertSame(['go_sdk', 'php_sdk', 'python_sdk', 'rust_sdk'], array_keys($policy['first_party']));
         $this->assertSame(['php_workflow_engine'], array_keys($policy['embedded_engines']));
         $this->assertArrayHasKey('php_sdk', $policy['first_party']);
         $this->assertArrayNotHasKey('php_workflow_package', $policy['first_party']);
         $this->assertArrayHasKey('python_sdk', $policy['first_party']);
         $this->assertArrayHasKey('rust_sdk', $policy['first_party']);
 
+        $this->assertSame(SdkNeutralityContract::POSTURE_PRIORITY, $policy['first_party']['go_sdk']['posture']);
         $this->assertSame(SdkNeutralityContract::POSTURE_PRIORITY, $policy['first_party']['php_sdk']['posture']);
         $this->assertSame(
             SdkNeutralityContract::POSTURE_PRIORITY,
@@ -334,23 +335,39 @@ final class SdkNeutralityContractTest extends TestCase
         $this->assertArrayHasKey('no_protocol_redesign', $criteria);
     }
 
-    public function testApprovedGoPrototypeRecordsOwnershipAndPendingConformance(): void
+    public function testGoSdkIsFirstPartyWithPublishedConformance(): void
     {
         $policy = SdkNeutralityContract::manifest()['sdk_breadth_policy'];
-        $this->assertSame(['go_sdk'], array_keys($policy['approved_prototypes']));
-        $go = $policy['approved_prototypes']['go_sdk'];
+        $this->assertSame([], $policy['approved_prototypes']);
+        $go = $policy['first_party']['go_sdk'];
 
         $this->assertSame('go', $go['language']);
-        $this->assertSame(SdkNeutralityContract::POSTURE_APPROVED_PROTOTYPE, $go['posture']);
+        $this->assertSame('go.durable-workflow.com/sdk', $go['package']);
+        $this->assertSame('https://pkg.go.dev/go.durable-workflow.com/sdk', $go['package_url']);
         $this->assertSame('https://github.com/durable-workflow/sdk-go', $go['repository_url']);
-        $this->assertSame('github.com/durable-workflow/sdk-go', $go['module_path']);
-        $this->assertSame('sdk-go', $go['owner']);
-        $this->assertNotEmpty($go['adoption_signal']);
-        $this->assertNotEmpty($go['maintenance_commitment']);
-        $this->assertSame([
-            'status' => 'pending',
-            'qualification_plan_url' => 'https://github.com/durable-workflow/sdk-go/issues/1',
-        ], $go['conformance']);
+        $this->assertNotEmpty($go['role']);
+
+        $conformance = $go['conformance'];
+        $this->assertSame('go_sdk_runtime_contract', $conformance['category']);
+        $this->assertSame(SdkNeutralityContract::GO_SDK_SCENARIOS_URL, $conformance['scenario_catalog_url']);
+        $this->assertSame(['go_sdk_runtime', 'go_worker', 'go_sdk_client'], $conformance['actor_ids']);
+        $this->assertSame(
+            'https://github.com/durable-workflow/sdk-go/issues/245',
+            $conformance['qualification_url'],
+        );
+        foreach ([
+            'go_child_workflow_directions',
+            'go_timer_originals',
+            'go_workflow_update_directions',
+            'go_saga_compensation_directions',
+            'go_activity_failure_envelope_pairwise',
+            'go_activity_failure_cause_chain',
+            'go_payload_decode_recovery',
+            'go_worker_lifecycle',
+            'go_cross_release_replay',
+        ] as $scenario) {
+            $this->assertContains($scenario, $conformance['scenario_ids']);
+        }
         $this->assertSame([
             'payload_mapping_and_map_key_order' => 'https://github.com/durable-workflow/workflow/issues/1380',
             'sdk_behaviour_flags' => 'https://github.com/durable-workflow/workflow/issues/1378',

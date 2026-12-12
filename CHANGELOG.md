@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- SDK-neutrality manifest v6 lists Go as a first-party SDK next to PHP,
+  Python, and Rust. Its `first_party.go_sdk` entry names the
+  `go.durable-workflow.com/sdk` module and the scenario IDs in the published
+  [`go_sdk_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/go-sdk-runtime-scenarios.json).
+  `approved_prototypes` is now empty. (#1438)
+
 ## 2.51.1
 
 Security maintenance release. No code changes.

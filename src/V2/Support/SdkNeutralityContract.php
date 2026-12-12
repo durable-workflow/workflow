@@ -11,12 +11,12 @@ use RuntimeException;
  * Loader for the packaged, machine-readable SDK neutrality contract.
  *
  * The platform ships a deliberately narrow set of first-party SDKs
- * (PHP `durable-workflow/sdk`, Python `durable_workflow`, and Rust
- * `durable-workflow`). The `durable-workflow/workflow` package remains the
+ * (Go `go.durable-workflow.com/sdk`, PHP `durable-workflow/sdk`, Python
+ * `durable_workflow`, and Rust `durable-workflow`). The
+ * `durable-workflow/workflow` package remains the
  * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
- * Go is an approved prototype with conformance pending. Public contracts must
- * support Go and future TypeScript, Java, and .NET SDKs without protocol
- * redesign.
+ * Public contracts must support future TypeScript, Java, and .NET SDKs
+ * without protocol redesign.
  *
  * The exact field-shape authority ships at
  * `resources/sdk-neutrality-contract.json`. This class re-exports that
@@ -39,11 +39,11 @@ final class SdkNeutralityContract
 {
     public const SCHEMA = 'durable-workflow.v2.sdk-neutrality.contract';
 
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = 'd4304e5d280604ba53c83d2109241a42d20d68bb383b45a76195eab2b93051dd';
+    public const MIRROR_SHA256 = '97f8e9b46375f529b20f1cd2f9a6982b058ccb36c0d13ae5d98e756154dd535b';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 
@@ -56,6 +56,8 @@ final class SdkNeutralityContract
     public const REPLAY_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/replay-runtime-scenarios.json';
 
     public const SIGNAL_QUERY_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json';
+
+    public const GO_SDK_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/go-sdk-runtime-scenarios.json';
 
     public const POSTURE_PRIORITY = 'priority';
 
