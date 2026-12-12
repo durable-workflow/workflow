@@ -468,7 +468,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      WORKFLOW_CORPUS_REVISION: d9cc943502534a44bd17a661a465f56eca54f4a0
+      WORKFLOW_CORPUS_REVISION: 8c53d8d8a2010454e63ac3929b50c95106e549f7
 
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
