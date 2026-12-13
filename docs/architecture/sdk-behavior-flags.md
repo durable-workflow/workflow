@@ -58,6 +58,19 @@ activation use the legacy path. Read-only replay does not author flags.
    In service mode, use the producer's authoring permission to decide when to
    propose the ID. An embedded producer uses its own qualified authoring
    mode and commits the activation with the logical turn.
+
+   **When Native accepts proposals.** Native release builds through 3.56.0
+   persist, replay, export and import flags but refuse every proposal. Later
+   releases advertise `sdk_behavior_flags_authoring` in discovery
+   `worker_protocol.server_capabilities`, separately from the reader, and
+   repeat it in a registration response only next to the
+   `sdk_behavior_flags_reader` acknowledgement. Propose an ID only while that
+   registration's response carries it. Native records a proposal only on an
+   advancing completion of a logical turn claimed by the live registration
+   that acknowledged the reader. Any other claim gets `409`
+   `sdk_behavior_flags_reader_required` and nothing is written.
+   Upgrade every worker on the queue to a reader release first: Go SDK
+   v0.18.0, PHP SDK 3.54.0, Python SDK 2.46.0, Rust SDK 5.14.0 or later.
 3. Retire authoring by stopping proposals for the ID. Keep both replay
    behaviors while supported histories can select either one. Reusing the ID
    would change the meaning of retained activations. Removing a replay branch
