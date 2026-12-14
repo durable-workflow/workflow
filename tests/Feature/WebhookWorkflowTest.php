@@ -103,6 +103,37 @@ final class WebhookWorkflowTest extends TestCase
         $response->assertStatus(404);
     }
 
+    public function testDefaultConfigRejectsUnauthenticatedRequests(): void
+    {
+        config([
+            'workflows.webhook_auth.method' => null,
+        ]);
+
+        $this->postJson('/webhooks/start/test-webhook-workflow')
+            ->assertStatus(503);
+        $this->postJson('/webhooks/signal/test-webhook-workflow/1/cancel')
+            ->assertStatus(503);
+
+        $this->assertSame(0, StoredWorkflow::count());
+    }
+
+    public function testTokenAuthWithoutConfiguredTokenRejectsRequests(): void
+    {
+        config([
+            'workflows.webhook_auth.method' => 'token',
+            'workflows.webhook_auth.token.token' => '',
+            'workflows.webhook_auth.token.header' => 'Authorization',
+        ]);
+
+        $this->postJson('/webhooks/start/test-webhook-workflow')
+            ->assertStatus(503);
+        $this->postJson('/webhooks/start/test-webhook-workflow', [], [
+            'Authorization' => '',
+        ])->assertStatus(503);
+
+        $this->assertSame(0, StoredWorkflow::count());
+    }
+
     public function testSignatureAuth()
     {
         $secret = 'test-secret';
