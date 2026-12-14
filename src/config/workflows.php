@@ -28,7 +28,9 @@ return [
     'webhooks_route' => env('WORKFLOW_WEBHOOKS_ROUTE', 'webhooks'),
 
     'webhook_auth' => [
-        'method' => env('WORKFLOW_WEBHOOKS_AUTH_METHOD', 'none'),
+        // No default: webhook routes refuse requests until an application
+        // chooses token, signature, custom, or explicitly none.
+        'method' => env('WORKFLOW_WEBHOOKS_AUTH_METHOD', null),
 
         'signature' => [
             'header' => env('WORKFLOW_WEBHOOKS_SIGNATURE_HEADER', 'X-Signature'),
