@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.sdk-neutrality.contract",
-  "version": 6,
+  "version": 7,
   "authority_doc": "https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md",
   "authority_url": "https://durable-workflow.github.io/sdk-neutrality-contract.json",
   "surface_stability_authority": "durable-workflow.v2.surface-stability.contract",
@@ -331,7 +331,7 @@
     }
   },
   "audit_checklist": {
-    "description": "Every new server, workflow, CLI, Waterline, or MCP surface must clear this checklist before promotion to `stable`. The checklist is a standing review item on the release PR.",
+    "description": "Every new server, workflow, CLI, or Waterline surface must clear this checklist before promotion to `stable`. The checklist is a standing review item on the release PR.",
     "steps": {
       "protocol_review": {
         "rule": "protocol_neutrality",
@@ -372,7 +372,6 @@
     "worker_protocol",
     "cli_json",
     "waterline_api",
-    "mcp_discovery_results",
     "cluster_info_manifests"
   ],
   "release_gates": {

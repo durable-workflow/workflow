@@ -160,7 +160,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $authority = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 
         $this->assertSame($authority, PlatformConformanceSuite::manifest());
-        $this->assertSame(47, $authority['version']);
+        $this->assertSame(48, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::VERSION, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::SCHEMA, $authority['schema']);
         $this->assertSame(SurfaceStabilityContract::SCHEMA, $authority['surface_stability_authority']);
@@ -389,14 +389,14 @@ final class PlatformConformanceSuiteTest extends TestCase
             $currentApi['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v47/platform-protocol-specs/worker-protocol-api.openapi.yaml',
+                $root . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml',
             ),
         );
         $this->assertSame(
             $currentStream['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v47/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
+                $root . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
             ),
         );
     }
@@ -600,7 +600,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $identity = PlatformArtifactSourceIdentity::fromManifest(PlatformConformanceSuite::manifest());
 
         $this->assertSame(
-            'resources/conformance/suite-v47/platform-protocol-specs/history-export-bundle.schema.json',
+            'resources/conformance/suite-v48/platform-protocol-specs/history-export-bundle.schema.json',
             $identity['carrier_path'],
         );
         $this->assertSame(
@@ -700,8 +700,8 @@ final class PlatformConformanceSuiteTest extends TestCase
             'packaged carrier path drift' => static function (array &$manifest): void {
                 $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'] =
                     str_replace(
+                        'suite-v48',
                         'suite-v47',
-                        'suite-v46',
                         $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'],
                     );
             },

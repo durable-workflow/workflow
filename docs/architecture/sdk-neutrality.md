@@ -65,7 +65,7 @@ absolute public URL.
 
 ## Standing audit checklist
 
-Every new server, workflow, CLI, Waterline, or MCP surface must clear
+Every new server, workflow, CLI, or Waterline surface must clear
 the `audit_checklist` before promotion to `stable`. The checklist is a
 standing review item on every release PR that touches an audit-scoped
 surface family. The audit-scoped families today are:
@@ -74,7 +74,6 @@ surface family. The audit-scoped families today are:
 - `worker_protocol`
 - `cli_json`
 - `waterline_api`
-- `mcp_discovery_results`
 - `cluster_info_manifests`
 
 The checklist has eight steps. Seven correspond to the neutrality rules

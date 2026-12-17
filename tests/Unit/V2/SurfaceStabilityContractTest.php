@@ -29,7 +29,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(5, $manifest['version']);
+        $this->assertSame(6, $manifest['version']);
         $this->assertSame('https://durable-workflow.github.io/docs/2.0/compatibility', $manifest['authority_url']);
     }
 
@@ -102,7 +102,6 @@ final class SurfaceStabilityContractTest extends TestCase
             'worker_protocol',
             'cli_json',
             'waterline_api',
-            'mcp_discovery_results',
             'official_sdks',
             'history_event_wire_formats',
             'cluster_info_manifests',

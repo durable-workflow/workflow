@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 16,
+  "version": 17,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
@@ -351,18 +351,6 @@
         {
           "name": "actionability",
           "owner_repo": "durable-workflow/waterline"
-        },
-        {
-          "name": "agent_root_cause",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "agent_remediation",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "safe_mutation",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
         }
       ],
       "evolution_rule": "additive_minor_breaking_major",
@@ -391,58 +379,6 @@
       "breaking_change_release": "major",
       "status": "published",
       "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/cli-json-envelopes.schema.json"
-    },
-    "mcp_discovery": {
-      "description": "JSON Schema for the Model Context Protocol discovery surface at `/mcp/*` and the `llms.txt` / `llms-2.0.txt` discovery files: tool list shape, parameter schema shape, and discovery hints.",
-      "format": "json_schema",
-      "spec_id": "durable-workflow.v2.mcp-discovery",
-      "surface_family": "mcp_discovery_results",
-      "authority_manifest": "mcp_workflows",
-      "owner_repo": "durable-workflow/durable-workflow.github.io",
-      "object_families": [
-        {
-          "name": "mcp_tool_discovery",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "llms_txt_discovery",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        }
-      ],
-      "evolution_rule": "additive_minor_breaking_major",
-      "breaking_change_release": "major",
-      "status": "published",
-      "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/mcp-discovery.schema.json"
-    },
-    "mcp_tool_results": {
-      "description": "JSON Schema for MCP tool-result envelopes: result object shape, payload-preview limits, error envelope, and the `payload_preview_limit_bytes` semantics. Tool descriptions and discovery hints are diagnostic, not contract.",
-      "format": "json_schema",
-      "spec_id": "durable-workflow.v2.mcp-tool-results",
-      "surface_family": "mcp_discovery_results",
-      "authority_manifest": "mcp_workflows",
-      "owner_repo": "durable-workflow/durable-workflow.github.io",
-      "object_families": [
-        {
-          "name": "mcp_tool_result_envelope",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "agent_root_cause",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "agent_remediation",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        },
-        {
-          "name": "safe_mutation",
-          "owner_repo": "durable-workflow/durable-workflow.github.io"
-        }
-      ],
-      "evolution_rule": "additive_minor_breaking_major",
-      "breaking_change_release": "major",
-      "status": "published",
-      "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/mcp-tool-results.schema.json"
     },
     "cluster_info_envelope": {
       "description": "JSON Schema for the `GET /api/cluster/info` envelope: identity, capability, topology, coordination-health, and the nested protocol manifests (`client_compatibility`, `control_plane`, `worker_protocol`, `surface_stability_contract`, `platform_protocol_specs`, `platform_conformance_suite`, `sdk_neutrality_contract`, `auth_composition_contract`, `bridge_adapter_outcome_contract`, `replay_verification_contract`). The envelope is the discovery surface that every other catalog entry can be reached from.",

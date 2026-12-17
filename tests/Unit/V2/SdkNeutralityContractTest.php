@@ -42,7 +42,7 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.sdk-neutrality.contract', $manifest['schema']);
-        $this->assertSame(6, $manifest['version']);
+        $this->assertSame(7, $manifest['version']);
         $this->assertSame(
             'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md',
             $manifest['authority_doc'],
@@ -247,7 +247,6 @@ final class SdkNeutralityContractTest extends TestCase
         $this->assertContains('server_api', $manifest['audit_scope_surface_families']);
         $this->assertContains('cli_json', $manifest['audit_scope_surface_families']);
         $this->assertContains('waterline_api', $manifest['audit_scope_surface_families']);
-        $this->assertContains('mcp_discovery_results', $manifest['audit_scope_surface_families']);
     }
 
     public function testSdkBreadthPolicySeparatesThePhpSdkFromTheEmbeddedWorkflowEngine(): void

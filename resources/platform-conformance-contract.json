@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-conformance.suite",
-  "version": 47,
+  "version": 48,
   "authority_doc": "docs/platform-conformance.md",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-conformance",
   "surface_stability_authority": "durable-workflow.v2.surface-stability.contract",
@@ -10,26 +10,26 @@
     "cluster-info-envelope.schema.json": {
       "artifact_id": "durable-workflow.v2.cluster-info-envelope@catalog-16",
       "resolver_url": "https://raw.githubusercontent.com/durable-workflow/durable-workflow.github.io/f781ced1ae33c8697835bd527a125bdf3eaf4321/static/platform-protocol-specs/cluster-info-envelope.schema.json",
-      "source_path": "resources/conformance/suite-v47/platform-protocol-specs/cluster-info-envelope.schema.json",
+      "source_path": "resources/conformance/suite-v48/platform-protocol-specs/cluster-info-envelope.schema.json",
       "sha256": "sha256:7f761da2eda221a6240d1250b6dd774a36c2077642405f0f036e8124121ea4bc"
     },
     "history-export-bundle.schema.json": {
       "artifact_id": "durable-workflow.v2.history-export-bundle@workflow-2.0.0-rc.42-schema-2",
       "resolver_url": "https://raw.githubusercontent.com/durable-workflow/workflow/2.0.0-rc.42/resources/conformance/suite-v43/platform-protocol-specs/history-export-bundle.schema.json",
       "source_release": "2.0.0-rc.42",
-      "source_path": "resources/conformance/suite-v47/platform-protocol-specs/history-export-bundle.schema.json",
+      "source_path": "resources/conformance/suite-v48/platform-protocol-specs/history-export-bundle.schema.json",
       "sha256": "sha256:29f9842ca426f231e79a454e95e23520e5b51b5d8f8453fb0c27f278d68bb21b"
     },
     "local-activity-runtime.schema.json": {
       "artifact_id": "durable-workflow.v2.local-activity-runtime@catalog-16",
       "resolver_url": "https://raw.githubusercontent.com/durable-workflow/durable-workflow.github.io/f781ced1ae33c8697835bd527a125bdf3eaf4321/static/platform-protocol-specs/local-activity-runtime.schema.json",
-      "source_path": "resources/conformance/suite-v47/platform-protocol-specs/local-activity-runtime.schema.json",
+      "source_path": "resources/conformance/suite-v48/platform-protocol-specs/local-activity-runtime.schema.json",
       "sha256": "sha256:de74d7175cda4f761a57263aae2b32046e617783acf0677d4c5aa6c5358619ef"
     },
     "worker-sessions-runtime.schema.json": {
       "artifact_id": "durable-workflow.v2.worker-sessions-runtime@catalog-16",
       "resolver_url": "https://raw.githubusercontent.com/durable-workflow/durable-workflow.github.io/f781ced1ae33c8697835bd527a125bdf3eaf4321/static/platform-protocol-specs/worker-sessions-runtime.schema.json",
-      "source_path": "resources/conformance/suite-v47/platform-protocol-specs/worker-sessions-runtime.schema.json",
+      "source_path": "resources/conformance/suite-v48/platform-protocol-specs/worker-sessions-runtime.schema.json",
       "sha256": "sha256:36b16340fe9524653baef7de0a32b2f744562bfc57e91853579a2c94dd512581"
     }
   },
@@ -337,7 +337,7 @@
           "sha256": "sha256:d704de374bf097bae08421ff293638af6e036f97184ac8f5b732f31dabf6c920"
         },
         {
-          "suite_version": 47,
+          "suite_version": 48,
           "status": "current",
           "lifecycle": "lifecycle_neutral",
           "artifact_id": "durable-workflow.v2.worker-protocol-api@catalog-16",
@@ -390,7 +390,7 @@
           "sha256": "sha256:4842cf99b4e7a036cdc0d96600a6b34ed79a626e6ac422ed9d26afe5ad10b02a"
         },
         {
-          "suite_version": 47,
+          "suite_version": 48,
           "status": "current",
           "lifecycle": "lifecycle_neutral",
           "artifact_id": "durable-workflow.v2.worker-protocol-stream@catalog-16",
@@ -541,15 +541,6 @@
       ],
       "required_fixture_categories": [
         "failure_repair_actionability"
-      ]
-    },
-    "mcp_discovery_surface": {
-      "description": "Implementation of the Model Context Protocol surfaces (`/mcp/*`) and the `llms.txt` / `llms-2.0.txt` discovery files used by AI clients.",
-      "required_surface_families": [
-        "mcp_discovery_results"
-      ],
-      "required_fixture_categories": [
-        "mcp_discovery_envelopes"
       ]
     },
     "prerelease_release_candidate": {
@@ -1404,21 +1395,6 @@
       ],
       "authority_doc": "waterline/CONFORMANCE.md"
     },
-    "mcp_discovery_envelopes": {
-      "status": "provisional",
-      "description": "MCP `tools/list`, `tools/call`, and `llms-2.0.txt` discovery envelopes. Promoted to required when the MCP tool surface stabilizes its public fixture set.",
-      "sources": [
-        {
-          "repository": "workflow",
-          "path": "tests/Fixtures/Mcp/ (planned)"
-        },
-        {
-          "repository": "server",
-          "path": "tests/Fixtures/Mcp/ (planned)"
-        }
-      ],
-      "authority_doc": "durable-workflow.github.io/docs/polyglot/ (mcp surface, planned)"
-    },
     "principal_attribution_contract": {
       "status": "stable",
       "description": "Published-artifact scenarios proving server-derived, non-spoofable principal attribution across raw HTTP, CLI, Python SDK, PHP workflow client, and Waterline operator surfaces.",
@@ -1492,7 +1468,7 @@
     "requirements": {
       "load_manifest": "Loads the suite manifest from the implementation's `surface_stability_contract` and `platform_conformance_suite` cluster_info entries, or from a vendored copy of the static mirror.",
       "load_fixtures": "Loads each declared fixture from its source-of-truth path declared in the fixture catalog. Does not fork or vendor fixtures.",
-      "drive_implementation": "Drives the implementation through the fixture's documented operation (HTTP request, worker poll, replay invocation, CLI invocation, MCP discovery call).",
+      "drive_implementation": "Drives the implementation through the fixture's documented operation (HTTP request, worker poll, replay invocation, CLI invocation).",
       "compare_under_rules": "Compares the response against the fixture under the pass / fail rules above.",
       "emit_result_document": "Emits one harness result document per run, schema `durable-workflow.v2.platform-conformance.result` version 1. The document carries the suite version, the implementation identity, the per-fixture pass / fail / diagnostic diff, and the overall conformance level.",
       "exit_code": "Exits non-zero if and only if the conformance level is `nonconforming`."
