@@ -33,15 +33,15 @@ surface has *which* machine-readable spec, *what format* the spec uses,
 - <https://durable-workflow.github.io/docs/2.0/platform-protocol-specs>
 - machine-readable mirror: `platform_protocol_specs` in
   `GET /api/cluster/info`, schema
-  `durable-workflow.v2.platform-protocol-specs.catalog`, version `16`.
+  `durable-workflow.v2.platform-protocol-specs.catalog`, version `17`.
 - in-process source: `Workflow\V2\Support\PlatformProtocolSpecs`, which
   the standalone server re-exports verbatim.
 
 The platform authority defines stability levels (`frozen`, `stable`,
 `prerelease`, `experimental`), the patch/minor/major change rules, the
 diagnostic-vs-guaranteed-field rule, and the surface family table that
-covers the server API, worker protocol, CLI JSON, Waterline API, MCP
-discovery/results, official SDKs, and history-event wire formats. This
+covers the server API, worker protocol, CLI JSON, Waterline API, official
+SDKs, and history-event wire formats. This
 document adds workflow-package-specific detail under those rules; it must
 not contradict the platform authority. When this document and the
 platform authority disagree, the platform authority wins, and the

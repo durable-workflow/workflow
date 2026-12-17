@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Retire the MCP and agent-tooling protocol surfaces. Nothing produces them
+  since the embedded Sample App and its MCP server were retired. Protocol-spec
+  catalog 17 drops `mcp_discovery` and `mcp_tool_results` and the
+  `agent_root_cause`, `agent_remediation` and `safe_mutation` object families.
+  Surface stability contract 6 drops `mcp_discovery_results`, SDK-neutrality
+  manifest 7 drops it from the audit scope, and conformance suite 48 drops the
+  `mcp_discovery_surface` target and the `mcp_discovery_envelopes` fixture
+  category. Pinned conformance artifacts are unchanged.
 - SDK-neutrality manifest v6 lists Go as a first-party SDK next to PHP,
   Python, and Rust. Its `first_party.go_sdk` entry names the
   `go.durable-workflow.com/sdk` module and the scenario IDs in the published

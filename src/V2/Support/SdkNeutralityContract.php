@@ -39,11 +39,11 @@ final class SdkNeutralityContract
 {
     public const SCHEMA = 'durable-workflow.v2.sdk-neutrality.contract';
 
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = '97f8e9b46375f529b20f1cd2f9a6982b058ccb36c0d13ae5d98e756154dd535b';
+    public const MIRROR_SHA256 = '324ec54e3626c1bfe33d60b553c3b01b390f84022064f74d823900d35ead574b';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 

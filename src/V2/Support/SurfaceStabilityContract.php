@@ -28,7 +28,7 @@ final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     public const AUTHORITY_URL = 'https://durable-workflow.github.io/docs/2.0/compatibility';
 
@@ -198,13 +198,6 @@ final class SurfaceStabilityContract
                 'authority_manifest' => 'waterline_operator_api',
                 'breaking_change_release' => 'major',
                 'notes' => 'Waterline must match the workflow package major version. See the Waterline ↔ Workflow compatibility matrix.',
-            ],
-            'mcp_discovery_results' => [
-                'description' => 'The Model Context Protocol surfaces under `/mcp/*` and the `llms.txt` / `llms-2.0.txt` discovery files used by AI clients to find Durable surfaces.',
-                'stability_level' => self::STABILITY_STABLE,
-                'authority_manifest' => 'mcp_workflows',
-                'breaking_change_release' => 'major',
-                'notes' => 'MCP tool names, parameter schemas, and `payload_preview_limit_bytes` semantics are part of the contract. Tool descriptions and discovery hints are diagnostic.',
             ],
             'official_sdks' => [
                 'description' => 'The first-party framework-neutral SDKs distributed by the project: PHP `durable-workflow/sdk`, the `durable_workflow` Python SDK, and the `durable-workflow` Rust SDK.',

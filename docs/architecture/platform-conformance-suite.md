@@ -60,7 +60,6 @@ target (the standalone `server` claims `standalone_server` *and*
 | `cli_json_client` | `cli_json` | `control_plane_request_response` (request side), `signal_query_runtime_contract`, `workflow_update_runtime_contract`, `search_attribute_runtime_contract`, `schedules_runtime_contract`, `namespace_runtime_contract`, `child_workflow_runtime_contract`, `saga_runtime_contract`, `worker_versioning_runtime_contract`, `migration_runtime_contract`, `skew_refusal_matrix_contract`, `principal_attribution_contract`, `cli_json_envelopes` |
 | `waterline_contract_surface` | `waterline_api` | `signal_query_runtime_contract`, `workflow_update_runtime_contract`, `search_attribute_runtime_contract`, `namespace_runtime_contract`, `saga_runtime_contract`, `worker_versioning_runtime_contract`, `migration_runtime_contract`, `skew_refusal_matrix_contract`, `principal_attribution_contract`, `waterline_observer_envelopes` |
 | `repair_actionability_surface` | `worker_protocol` (failure subset), `server_api` (repair routes) | `failure_repair_actionability` |
-| `mcp_discovery_surface` | `mcp_discovery_results` | `mcp_discovery_envelopes` |
 | `prerelease_release_candidate` | `server_api`, `official_sdks`, `cli_json`, `waterline_api`, `cluster_info_manifests` | `skew_refusal_matrix_contract`, `workflow_update_runtime_contract`, `principal_attribution_contract`, `prerelease_readiness_contract` |
 
 Targets are stable. Adding a new target, adding a required surface to an
@@ -94,7 +93,6 @@ them from the declared locations.
 | `failure_repair_actionability` | `server`, `workflow` | `docs/contracts/external-task-result.md`, `docs/contracts/replay-verification.md`, fixture pointers therein | Failure objects and repair / actionability shapes for stuck tasks, deterministic failure, and replay-mismatch surfaces. |
 | `cli_json_envelopes` | `cli` | `tests/fixtures/control-plane/`, `schemas/` | The `--output=json` and `--output=jsonl` envelopes that automation depends on. Diagnostic-only fields are listed and excluded from the contract diff. |
 | `waterline_observer_envelopes` | `waterline` | (TBD: `tests/fixtures/observer/`) | The `/waterline/api/v2/*` shapes and operator dashboard JSON envelopes. Status: provisional — fixtures land alongside the next Waterline contract slice. |
-| `mcp_discovery_envelopes` | `durable-workflow.github.io`, `sample-app` | `docs/mcp-workflows.md`, `static/platform-protocol-specs/mcp-tool-results.schema.json`, `tests/Feature/McpWorkflowServerTest.php` | MCP `tools/list`, `tools/call`, tool-result, and `llms-2.0.txt` discovery envelopes. Status: provisional — fixtures land alongside MCP tool stabilization. |
 
 A fixture category is **required** for a target only if both the target
 column lists it *and* the category status is not `provisional`.
@@ -511,8 +509,8 @@ A conforming harness:
 - Loads each declared fixture from its source-of-truth path and,
   where the fixture declares a separate response payload, that as well.
 - Drives the implementation through the fixture's documented operation
-  (an HTTP request, a worker poll, a replay invocation, a CLI
-  invocation, an MCP discovery call).
+  (an HTTP request, a worker poll, a replay invocation, or a CLI
+  invocation).
 - Compares the response against the fixture under the rules in
   "Pass / fail rules" above.
 - Emits one **harness result document** per run, schema

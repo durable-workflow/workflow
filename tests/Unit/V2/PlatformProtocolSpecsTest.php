@@ -33,7 +33,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $manifest = PlatformProtocolSpecs::manifest();
 
         $this->assertSame(PlatformProtocolSpecs::SCHEMA, $manifest['schema']);
-        $this->assertSame(16, $manifest['version']);
+        $this->assertSame(17, $manifest['version']);
         $this->assertSame(PlatformProtocolSpecs::CATALOG_URL, $manifest['catalog_url']);
         $this->assertSame(PlatformProtocolSpecs::AUTHORITY_URL, $manifest['authority_url']);
     }
@@ -109,8 +109,6 @@ final class PlatformProtocolSpecsTest extends TestCase
                 'waterline_diagnostic_objects',
                 'repair_actionability_objects',
                 'cli_json_envelopes',
-                'mcp_discovery',
-                'mcp_tool_results',
                 'cluster_info_envelope',
                 'invocable_carrier_execution',
             ],
@@ -208,7 +206,7 @@ final class PlatformProtocolSpecsTest extends TestCase
     {
         $root = dirname(__DIR__, 3);
         $workerSpecPath = $root
-            . '/resources/conformance/suite-v47/platform-protocol-specs/worker-protocol-api.openapi.yaml';
+            . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml';
         $workerSpec = Yaml::parseFile($workerSpecPath);
 
         $this->assertIsArray($workerSpec);
@@ -318,7 +316,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $protocol118 = Yaml::parseFile(
             $root . '/suite-v46/platform-protocol-specs/worker-protocol-api.openapi.yaml',
         );
-        $current = Yaml::parseFile($root . '/suite-v47/platform-protocol-specs/worker-protocol-api.openapi.yaml');
+        $current = Yaml::parseFile($root . '/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml');
 
         $this->assertIsArray($beta);
         $this->assertIsArray($protocol113);
@@ -438,7 +436,7 @@ final class PlatformProtocolSpecsTest extends TestCase
 
     public function testRuntimePreservesTheFrozenProtocol119MessageStreamContract(): void
     {
-        $root = dirname(__DIR__, 3) . '/resources/conformance/suite-v47/platform-protocol-specs';
+        $root = dirname(__DIR__, 3) . '/resources/conformance/suite-v48/platform-protocol-specs';
         $openApi = Yaml::parseFile($root . '/worker-protocol-api.openapi.yaml');
         $asyncApi = Yaml::parseFile($root . '/worker-protocol-stream.asyncapi.yaml');
 
