@@ -33,7 +33,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $manifest = PlatformProtocolSpecs::manifest();
 
         $this->assertSame(PlatformProtocolSpecs::SCHEMA, $manifest['schema']);
-        $this->assertSame(17, $manifest['version']);
+        $this->assertSame(18, $manifest['version']);
         $this->assertSame(PlatformProtocolSpecs::CATALOG_URL, $manifest['catalog_url']);
         $this->assertSame(PlatformProtocolSpecs::AUTHORITY_URL, $manifest['authority_url']);
     }
@@ -110,7 +110,6 @@ final class PlatformProtocolSpecsTest extends TestCase
                 'repair_actionability_objects',
                 'cli_json_envelopes',
                 'cluster_info_envelope',
-                'invocable_carrier_execution',
             ],
             PlatformProtocolSpecs::specNames(),
         );
