@@ -83,6 +83,19 @@ final class PolyglotCodecRoundtripDocumentationTest extends TestCase
         }
     }
 
+    public function testFrameBoundariesRefuseLeftoverBytes(): void
+    {
+        $document = $this->document();
+
+        $this->assertStringContainsString('## Frame boundaries', $document);
+        $this->assertStringContainsString('A binary payload holds exactly one Value.', $document);
+        $this->assertStringContainsString('A decoder never returns the part of a frame it could read.', $document);
+        $this->assertStringContainsString(
+            'https://github.com/durable-workflow/.github/blob/main/conformance/payloads/avro-value-framing-v1.json',
+            $document,
+        );
+    }
+
     private function document(): string
     {
         $contents = file_get_contents(dirname(__DIR__, 3) . '/' . self::DOCUMENT);
