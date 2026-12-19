@@ -164,6 +164,33 @@ final class AvroValueProtocolTest extends TestCase
         }
     }
 
+    public function testSharedFramingVectorsAcceptOnlyOneDatumInCanonicalBase64(): void
+    {
+        // A byte-identical copy of
+        // https://github.com/durable-workflow/.github/blob/main/conformance/payloads/avro-value-framing-v1.json
+        $fixture = json_decode(
+            (string) file_get_contents(__DIR__ . '/../../Fixtures/V2/AvroFraming/avro-value-framing-v1.json'),
+            true,
+            flags: JSON_THROW_ON_ERROR,
+        );
+        self::assertSame('durable-workflow.avro-value-framing/v1', $fixture['fixture_schema']);
+
+        foreach ($fixture['valid'] as $case) {
+            self::assertSame($case['wire_base64'], Avro::serialize(Avro::unserialize($case['wire_base64'])), $case['id']);
+        }
+        $causes = [];
+        foreach ($fixture['invalid'] as $case) {
+            $causes[$case['cause']] = true;
+            try {
+                Avro::unserialize($case['wire_base64']);
+                self::fail("Expected {$case['id']} to fail.");
+            } catch (CodecDecodeException $exception) {
+                self::assertStringStartsWith($case['error'] . ':', $exception->detail, $case['id']);
+            }
+        }
+        self::assertSame(['trailing_bytes', 'truncated', 'base64_text'], array_keys($causes));
+    }
+
     public function testSharedAlternateMapOrdersDecodeToTheSameNestedValue(): void
     {
         $fixture = json_decode(
