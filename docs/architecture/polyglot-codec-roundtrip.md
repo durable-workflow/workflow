@@ -5,10 +5,10 @@ round-trip cleanly across SDKs and which require an explicit codec adapter
 at the call site. The Go mappings below are part of the first-party Go SDK
 contract. The [Go v1.0.0 qualification](https://github.com/durable-workflow/sdk-go/issues/245)
 records live interoperability with the other SDKs. The TypeScript column is the
-mapping the approved TypeScript prototype (`@durable-workflow/sdk`,
-[tracking issue](https://github.com/durable-workflow/.github/issues/763)) must
-implement. No TypeScript package is published yet, so the column is a contract
-for that SDK, not a record of shipped behaviour.
+mapping the first-party TypeScript SDK
+([`@durable-workflow/sdk`](https://www.npmjs.com/package/@durable-workflow/sdk),
+[qualification](https://github.com/durable-workflow/.github/issues/763))
+implements.
 This contract sits downstream of the SDK
 neutrality contract (`docs/architecture/sdk-neutrality.md`) and the
 codec-name advertisement rule (`codec_neutrality`), and is enforced by
