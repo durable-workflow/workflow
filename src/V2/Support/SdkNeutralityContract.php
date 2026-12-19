@@ -15,8 +15,9 @@ use RuntimeException;
  * `durable_workflow`, and Rust `durable-workflow`). The
  * `durable-workflow/workflow` package remains the
  * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
- * Public contracts must support future TypeScript, Java, and .NET SDKs
- * without protocol redesign.
+ * TypeScript is an approved prototype (`@durable-workflow/sdk`). Public
+ * contracts must support it and future Java and .NET SDKs without protocol
+ * redesign.
  *
  * The exact field-shape authority ships at
  * `resources/sdk-neutrality-contract.json`. This class re-exports that
@@ -39,11 +40,11 @@ final class SdkNeutralityContract
 {
     public const SCHEMA = 'durable-workflow.v2.sdk-neutrality.contract';
 
-    public const VERSION = 7;
+    public const VERSION = 8;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = '324ec54e3626c1bfe33d60b553c3b01b390f84022064f74d823900d35ead574b';
+    public const MIRROR_SHA256 = '6f44e6a9da1531c55003e94fa6ad6c786db8d76d0cf11f750cddbc085c2cd585';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 
