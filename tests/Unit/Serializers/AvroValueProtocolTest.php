@@ -176,7 +176,11 @@ final class AvroValueProtocolTest extends TestCase
         self::assertSame('durable-workflow.avro-value-framing/v1', $fixture['fixture_schema']);
 
         foreach ($fixture['valid'] as $case) {
-            self::assertSame($case['wire_base64'], Avro::serialize(Avro::unserialize($case['wire_base64'])), $case['id']);
+            self::assertSame(
+                $case['wire_base64'],
+                Avro::serialize(Avro::unserialize($case['wire_base64'])),
+                $case['id']
+            );
         }
         $causes = [];
         foreach ($fixture['invalid'] as $case) {
