@@ -13,10 +13,10 @@ use RuntimeException;
  * The platform ships a deliberately narrow set of first-party SDKs
  * (Go `go.durable-workflow.com/sdk`, PHP `durable-workflow/sdk`, Python
  * `durable_workflow`, Rust `durable-workflow`, and TypeScript
- * `@durable-workflow/sdk`). The `durable-workflow/workflow` package remains
- * the embedded Laravel engine and replay owner; it is not the standalone PHP
- * SDK. Public contracts must support future Java and .NET SDKs without
- * protocol redesign.
+ * `@durable-workflow/sdk`). The `durable-workflow/workflow` package remains the
+ * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
+ * Public contracts must support future Java and .NET SDKs without protocol
+ * redesign.
  *
  * The exact field-shape authority ships at
  * `resources/sdk-neutrality-contract.json`. This class re-exports that
