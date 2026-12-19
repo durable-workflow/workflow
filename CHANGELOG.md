@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `Avro::unserialize()` refuses a payload blob that is not the canonical
+  base64 text of its frame, such as one with a trailing line feed, without
+  `=` padding, or with padding bits set, with `invalid_payload_framing`. PHP's
+  strict `base64_decode()` accepts all three, while the Go, Python, Rust and
+  TypeScript SDKs refuse them once their fixes ship
+  ([codec differential findings](https://github.com/durable-workflow/.github/issues/824)).
+  The tests decode the shared
+  [framing vectors](https://github.com/durable-workflow/.github/blob/main/conformance/payloads/avro-value-framing-v1.json),
+  vendored in `tests/Fixtures/V2/AvroFraming/`.
 - SDK neutrality contract 9 lists the TypeScript SDK as first-party.
   `first_party.typescript_sdk` names the `@durable-workflow/sdk` npm package
   and the public
