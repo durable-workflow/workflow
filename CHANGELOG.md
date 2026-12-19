@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.52.0
+
+`Avro::unserialize()` refuses payload blobs that are not canonical base64.
+The published SDK neutrality, surface stability, protocol-spec and
+conformance contracts list the Go and TypeScript SDKs as first-party and
+describe the native Server. The contract classes gain public constants, so
+this release is a minor one. Histories that 2.51.1 wrote replay unchanged.
 
 - `Avro::unserialize()` refuses a payload blob that is not the canonical
   base64 text of its frame, such as one with a trailing line feed, without
