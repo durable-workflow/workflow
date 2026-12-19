@@ -1060,7 +1060,10 @@ final class PlatformConformanceSuiteTest extends TestCase
     {
         $loadManifest = PlatformConformanceSuite::manifest()['harness_contract']['requirements']['load_manifest'];
 
-        $this->assertStringContainsString('https://durable-workflow.com/platform-conformance-contract.json', $loadManifest);
+        $this->assertStringContainsString(
+            'https://durable-workflow.com/platform-conformance-contract.json',
+            $loadManifest
+        );
         $this->assertStringContainsString('https://durable-workflow.com/compatibility-contract.json', $loadManifest);
         $this->assertStringContainsString('vendored copy of either document', $loadManifest);
         $this->assertStringContainsString('do not serve either document from `GET /api/cluster/info`', $loadManifest);

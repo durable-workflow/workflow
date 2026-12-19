@@ -289,7 +289,12 @@ final class SurfaceStabilityContractTest extends TestCase
         $this->assertStringContainsString('This contract does not pin SDK versions.', $rule);
 
         foreach ($officialSdks['package_compatibility'] as $sdk => $entry) {
-            foreach (['release_line', 'product_train', 'supported_server_versions', 'worker_protocol_version'] as $retired) {
+            foreach ([
+                'release_line',
+                'product_train',
+                'supported_server_versions',
+                'worker_protocol_version',
+            ] as $retired) {
                 $this->assertArrayNotHasKey($retired, $entry, "{$sdk} must not pin a shared product-train tuple");
             }
         }
