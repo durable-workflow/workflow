@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The surface stability contract's `install_docs_aligned` release gate names
+  the docs-site quickstart and the SDK guides' install sections instead of
+  `docs/installation.md`, which the docs site no longer has. The gate text is
+  the only change, so the contract stays at version 9; `MIRROR_SHA256` follows
+  the new packaged document.
+
 ## 2.52.0
 
 `Avro::unserialize()` refuses payload blobs that are not canonical base64.

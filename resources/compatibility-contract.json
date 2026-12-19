@@ -201,7 +201,7 @@
       "protocol_spec_surface_families_declared": "Docs CI verifies that every entry in the platform protocol spec catalog names a surface family declared in this manifest.",
       "worker_protocol_negotiation_aligned": "Docs CI verifies that the published worker-protocol OpenAPI document advertises the default version, accepted request versions, and fail-closed conditions in `surface_families.worker_protocol.negotiation`.",
       "docs_authority_aligned": "Release reviewers confirm docs/compatibility.md lists every surface family in this manifest with the same stability level.",
-      "install_docs_aligned": "Release reviewers confirm docs/installation.md and package install snippets do not claim a stability level different from the one this manifest assigns to the relevant SDK.",
+      "install_docs_aligned": "Release reviewers confirm the docs-site quickstart (docs/quickstart.md), the install sections of the SDK guides under docs/polyglot/, and package install snippets do not claim a stability level different from the one this manifest assigns to the relevant SDK.",
       "package_metadata_aligned": "Release reviewers confirm package prerelease tags match the `stability_level` for the SDK family they belong to.",
       "release_notes_aligned": "Release reviewers confirm release notes do not introduce stability claims that contradict this manifest."
     },
