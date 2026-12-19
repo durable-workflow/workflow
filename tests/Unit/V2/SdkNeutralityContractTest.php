@@ -42,7 +42,7 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.sdk-neutrality.contract', $manifest['schema']);
-        $this->assertSame(8, $manifest['version']);
+        $this->assertSame(9, $manifest['version']);
         $this->assertSame(
             'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md',
             $manifest['authority_doc'],
@@ -254,7 +254,10 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $policy = $manifest['sdk_breadth_policy'];
-        $this->assertSame(['go_sdk', 'php_sdk', 'python_sdk', 'rust_sdk'], array_keys($policy['first_party']));
+        $this->assertSame(
+            ['go_sdk', 'php_sdk', 'python_sdk', 'rust_sdk', 'typescript_sdk'],
+            array_keys($policy['first_party']),
+        );
         $this->assertSame(['php_workflow_engine'], array_keys($policy['embedded_engines']));
         $this->assertArrayHasKey('php_sdk', $policy['first_party']);
         $this->assertArrayNotHasKey('php_workflow_package', $policy['first_party']);
@@ -268,6 +271,10 @@ final class SdkNeutralityContractTest extends TestCase
             $policy['first_party']['python_sdk']['posture'],
         );
         $this->assertSame(SdkNeutralityContract::POSTURE_PRIORITY, $policy['first_party']['rust_sdk']['posture']);
+        $this->assertSame(
+            SdkNeutralityContract::POSTURE_PRIORITY,
+            $policy['first_party']['typescript_sdk']['posture'],
+        );
 
         foreach ($policy['first_party'] as $sdk) {
             $this->assertStringStartsWith('https://', $sdk['package_url']);
@@ -375,28 +382,41 @@ final class SdkNeutralityContractTest extends TestCase
         ], $go['protocol_contract_additions']);
     }
 
-    public function testApprovedTypeScriptPrototypeRecordsOwnershipAndPendingConformance(): void
+    public function testTypeScriptSdkIsFirstPartyWithPublishedConformance(): void
     {
         $policy = SdkNeutralityContract::manifest()['sdk_breadth_policy'];
-        $this->assertSame(['typescript_sdk'], array_keys($policy['approved_prototypes']));
+        $this->assertSame([], $policy['approved_prototypes']);
         $this->assertArrayNotHasKey('typescript_sdk', $policy['demand_driven']);
-        $this->assertArrayNotHasKey('typescript_sdk', $policy['first_party']);
-        $typescript = $policy['approved_prototypes']['typescript_sdk'];
+        $typescript = $policy['first_party']['typescript_sdk'];
 
         $this->assertSame('typescript', $typescript['language']);
-        $this->assertSame(SdkNeutralityContract::POSTURE_APPROVED_PROTOTYPE, $typescript['posture']);
-        $this->assertSame('https://github.com/durable-workflow/sdk-typescript', $typescript['repository_url']);
         $this->assertSame('@durable-workflow/sdk', $typescript['package']);
-        $this->assertSame('sdk-typescript', $typescript['owner']);
-        $this->assertStringContainsString(
-            'https://github.com/durable-workflow/.github/issues/763',
-            $typescript['adoption_signal']
+        $this->assertSame('https://www.npmjs.com/package/@durable-workflow/sdk', $typescript['package_url']);
+        $this->assertSame('https://github.com/durable-workflow/sdk-typescript', $typescript['repository_url']);
+        $this->assertNotEmpty($typescript['role']);
+
+        $conformance = $typescript['conformance'];
+        $this->assertSame('typescript_sdk_runtime_contract', $conformance['category']);
+        $this->assertSame(
+            SdkNeutralityContract::TYPESCRIPT_SDK_SCENARIOS_URL,
+            $conformance['scenario_catalog_url'],
         );
-        $this->assertNotEmpty($typescript['maintenance_commitment']);
+        $this->assertSame(
+            ['typescript_sdk_runtime', 'typescript_worker', 'typescript_sdk_client'],
+            $conformance['actor_ids'],
+        );
+        $this->assertSame(
+            'https://github.com/durable-workflow/.github/issues/763',
+            $conformance['qualification_url'],
+        );
         $this->assertSame([
-            'status' => 'pending',
-            'qualification_plan_url' => 'https://github.com/durable-workflow/.github/issues/763',
-        ], $typescript['conformance']);
+            'published_artifact_install_only',
+            'typescript_polyglot_directions',
+            'typescript_activity_failure_envelope_pairwise',
+            'typescript_payload_decode_recovery',
+            'typescript_worker_lifecycle',
+            'typescript_cross_release_replay',
+        ], $conformance['scenario_ids']);
     }
 
     public function testPostureVocabularyIsClosed(): void

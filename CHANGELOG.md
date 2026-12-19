@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- SDK neutrality contract 9 lists the TypeScript SDK as first-party.
+  `first_party.typescript_sdk` names the `@durable-workflow/sdk` npm package
+  and the public
+  [`typescript_sdk_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/typescript-sdk-runtime-scenarios.json),
+  which 0.1.1 passed on the native Server 3.68.0. `approved_prototypes` is
+  empty again. Surface stability contract 9 adds the Go and TypeScript SDKs to
+  `official_sdks`, with their per-package documents and
+  `package_compatibility` entries (`go-module-proxy` and `sdk-go`, `npm` and
+  `sdk-typescript`).
+  ([TypeScript SDK qualification](https://github.com/durable-workflow/.github/issues/763))
 - Surface stability contract 8 removes the drift between the PHP manifest and
   the docs-site JSON mirror. `SurfaceStabilityContract` now loads
   `resources/compatibility-contract.json`, pinned by `MIRROR_SHA256` and
