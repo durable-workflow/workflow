@@ -308,6 +308,53 @@ decode every history the other SDKs write. An application can lower the binary
 limits to 64 and 16,384, or further. No SDK decodes binary Avro deeper than
 1,024 levels.
 
+## Frame boundaries
+
+A binary payload holds exactly one Value. The `blob` is canonical standard
+base64 (RFC 4648 section 4): padded, with no whitespace or line breaks, and with
+zero padding bits. The bytes are the single-object magic `c301`, the 8-byte
+CRC-64-AVRO fingerprint, and one datum, and the frame ends where the datum
+ends. Every SDK refuses anything else with `invalid_payload_framing`:
+
+- bytes left over after the datum, whether a stray byte, a second datum or a
+  second whole frame;
+- a datum that needs more bytes than the frame has;
+- any other base64 spelling of the same bytes.
+
+A decoder never returns the part of a frame it could read. A protected Value
+frame follows the same rule; a malformed one is refused with
+`payload_envelope_unsupported`. Avro JSON follows it too: text after the JSON
+datum is refused (the `trailing-value` vector).
+
+Refusal is the rule, rather than reading the first datum and ignoring the
+rest, for four reasons:
+
+- **A short length prefix leaves the rest of the value behind.** The string
+  `late-child` written with a length of 8 has two bytes left over. A reader
+  that ignores them returns `late-chi` and no error. A frame like that sat in
+  the shared parallel-group fixtures until
+  [.github PR 818](https://github.com/durable-workflow/.github/pull/818) removed it, as recorded in
+  [.github issue 822](https://github.com/durable-workflow/.github/issues/822).
+- **The SDKs must agree on the same bytes.** If one SDK truncates and another
+  refuses, a history that replays under one fails under the other, and a
+  payload that one worker accepts stops a worker in another language.
+- **A frame is one datum.** Single-object encoding has no record separator
+  and the payload envelope has no field for a second value, so leftover bytes
+  are never a valid second value. They are always damage.
+- **Damage surfaces where it happens.** A refused decode is a typed,
+  recoverable workflow-task failure. A truncated value flows into workflow
+  code and shows up later, if at all, as a wrong result.
+
+The shared vectors pin the rule. Every SDK decodes the `trailing_bytes` case
+of `resources/protocol/avro-value-v1-golden.json` in its own tests. The
+[framing vectors](https://github.com/durable-workflow/.github/blob/main/conformance/payloads/avro-value-framing-v1.json)
+add short length prefixes, a second datum, a second frame, and leftover
+bytes after each container kind. The
+[codec differential check](https://github.com/durable-workflow/.github/blob/main/conformance/codec-differential/README.md)
+decodes every shared fixture blob, with leftover-byte, truncation and base64
+probes derived from each, through the Go, PHP, Python, Rust and TypeScript SDKs,
+and fails when they disagree.
+
 ## Test surfaces
 
 The round-trip contract is exercised in CI from three places. A change
