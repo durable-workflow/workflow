@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Retire the `invocable_carrier_execution` protocol spec. It described the
+  PHP Server 2.x activity carrier, discovered at
+  `worker_protocol.invocable_carrier_contract`. PHP Server 2.x is retired, and
+  the native Server publishes no such manifest and refuses activity handler
+  mappings, so nothing produces the surface. Protocol-spec catalog 18 drops the
+  entry. The native Server's service-call invocable carriers are a separate,
+  operator-configured feature with no catalog entry.
 - Retire the MCP and agent-tooling protocol surfaces. Nothing produces them
   since the embedded Sample App and its MCP server were retired. Protocol-spec
   catalog 17 drops `mcp_discovery` and `mcp_tool_results` and the

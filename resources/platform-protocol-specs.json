@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 17,
+  "version": 18,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
@@ -418,33 +418,6 @@
       "discovery_endpoint": "GET /api/cluster/info",
       "status": "published",
       "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/cluster-info-envelope.schema.json"
-    },
-    "invocable_carrier_execution": {
-      "description": "JSON Schema for the invocable HTTP carrier execution surface: the activity-only HTTP carrier contract, external task input and result envelopes, the external execution surface boundary, and the handler-mapping config contract that routes activity tasks to carrier endpoints. These wire-protocol terms define what an external activity handler must implement to receive and complete tasks through the invocable carrier.",
-      "format": "json_schema",
-      "spec_id": "durable-workflow.v2.invocable-carrier-execution",
-      "surface_family": "worker_protocol",
-      "authority_manifest": "worker_protocol",
-      "owner_repo": "durable-workflow/server",
-      "object_families": [
-        {
-          "name": "invocable_carrier_contract",
-          "owner_repo": "durable-workflow/server"
-        },
-        {
-          "name": "external_execution_surface_contract",
-          "owner_repo": "durable-workflow/server"
-        },
-        {
-          "name": "external_executor_config_contract",
-          "owner_repo": "durable-workflow/server"
-        }
-      ],
-      "evolution_rule": "additive_minor_breaking_major",
-      "breaking_change_release": "major",
-      "discovery_endpoint": "GET /api/cluster/info -> worker_protocol.invocable_carrier_contract",
-      "status": "in_progress",
-      "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/invocable-carrier-execution.schema.json"
     }
   },
   "release_check": {
