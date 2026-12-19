@@ -388,7 +388,7 @@ final class SdkNeutralityContractTest extends TestCase
         $this->assertSame('https://github.com/durable-workflow/sdk-typescript', $typescript['repository_url']);
         $this->assertSame('@durable-workflow/sdk', $typescript['package']);
         $this->assertSame('sdk-typescript', $typescript['owner']);
-        $this->assertStringContainsString('durable-workflow/.github#763', $typescript['adoption_signal']);
+        $this->assertStringContainsString('https://github.com/durable-workflow/.github/issues/763', $typescript['adoption_signal']);
         $this->assertNotEmpty($typescript['maintenance_commitment']);
         $this->assertSame([
             'status' => 'pending',

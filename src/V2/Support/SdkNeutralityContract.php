@@ -44,7 +44,7 @@ final class SdkNeutralityContract
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = '6f44e6a9da1531c55003e94fa6ad6c786db8d76d0cf11f750cddbc085c2cd585';
+    public const MIRROR_SHA256 = 'e990afa241e60b7c5b562f17c401522731400cbc6f495990b41c28053bf83682';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 

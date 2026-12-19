@@ -117,8 +117,8 @@ the official-SDK roster:
 - `approved_prototypes.typescript_sdk` has posture `approved_prototype`. A
   prototype SDK that has an owner but no published conformance scenarios yet
   is recorded there. The operator approved a first-party TypeScript SDK on
-  2026-12-19 in
-  [durable-workflow/.github#763](https://github.com/durable-workflow/.github/issues/763),
+  2026-12-19 in the
+  [TypeScript SDK tracking issue](https://github.com/durable-workflow/.github/issues/763),
   to start once the Server correctness, payload hardening and four-SDK parity
   gates closed. The entry records `github.com/durable-workflow/sdk-typescript`
   as the repository and `@durable-workflow/sdk` as the npm package. The

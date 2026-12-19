@@ -147,7 +147,7 @@
         "repository_url": "https://github.com/durable-workflow/sdk-typescript",
         "package": "@durable-workflow/sdk",
         "owner": "sdk-typescript",
-        "adoption_signal": "The operator approved a first-party TypeScript SDK on 2026-12-19 (durable-workflow/.github#763), to start once the Server correctness, payload hardening and four-SDK parity gates closed.",
+        "adoption_signal": "The operator approved a first-party TypeScript SDK on 2026-12-19, to start once the Server correctness, payload hardening and four-SDK parity gates closed. See https://github.com/durable-workflow/.github/issues/763.",
         "maintenance_commitment": "The sdk-typescript maintainer owns qualification and keeping the SDK represented in the conformance harness, protocol-spec catalog, and release authority manifest.",
         "conformance": {
           "status": "pending",
