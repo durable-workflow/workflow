@@ -11,9 +11,9 @@ use Workflow\V2\Support\SurfaceStabilityContract;
  * Pins the platform-wide compatibility and release-authority contract
  * mirrored by `Workflow\V2\Support\SurfaceStabilityContract`. The
  * authority is published at
- * https://durable-workflow.github.io/docs/2.0/compatibility and the
- * standalone `workflow-server` re-exports the same manifest from
- * `GET /api/cluster/info` under `surface_stability_contract`.
+ * https://durable-workflow.github.io/docs/2.0/compatibility, with the
+ * same manifest published as the docs-site JSON mirror. The server does
+ * not re-export it from `GET /api/cluster/info`.
  *
  * Adding a surface family, changing a stability level, or changing the
  * patch/minor/major release rules is a contract change. Update the
@@ -29,7 +29,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(6, $manifest['version']);
+        $this->assertSame(7, $manifest['version']);
         $this->assertSame('https://durable-workflow.github.io/docs/2.0/compatibility', $manifest['authority_url']);
     }
 
@@ -135,6 +135,56 @@ final class SurfaceStabilityContractTest extends TestCase
             'parallel_primitive_only',
             $manifest['surface_families']['history_event_wire_formats']['breaking_change_release'],
             'frozen wire formats may only break by introducing a parallel primitive with a new type name',
+        );
+    }
+
+    public function testClusterInfoManifestsNameOnlyTheManifestsTheNativeServerPublishes(): void
+    {
+        $family = SurfaceStabilityContract::manifest()['surface_families']['cluster_info_manifests'];
+
+        $this->assertSame('cluster_info', $family['authority_manifest']);
+        $this->assertSame('major', $family['breaking_change_release']);
+
+        foreach ([
+            'client_compatibility',
+            'control_plane',
+            'worker_protocol',
+            'auth_composition_contract',
+            'principal_attribution_contract',
+            'service_catalog_read_contract',
+            'nexus_contract',
+            'message_streams_contract',
+        ] as $manifest) {
+            $this->assertStringContainsString("`{$manifest}`", $family['description']);
+        }
+
+        foreach ([
+            'coordination_health',
+            'surface_stability_contract',
+            'platform_protocol_specs',
+            'platform_conformance_suite',
+        ] as $retired) {
+            $this->assertStringNotContainsString(
+                "`{$retired}`",
+                $family['description'] . ' ' . $family['notes'],
+                "the native Server does not publish {$retired} in cluster info",
+            );
+        }
+
+        $this->assertStringContainsString(
+            'removing or renaming a published key is a major change',
+            $family['notes'],
+        );
+        $this->assertStringContainsString('may be added additively', $family['notes']);
+    }
+
+    public function testWorkerProtocolNotesNameOnlyTheNativeServerCapabilityContracts(): void
+    {
+        $family = SurfaceStabilityContract::manifest()['surface_families']['worker_protocol'];
+
+        $this->assertStringContainsString(
+            'The native Server\'s `worker_protocol` holds only `version`, `server_capabilities`, and `negotiation`.',
+            $family['notes'],
         );
     }
 
