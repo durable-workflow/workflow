@@ -160,8 +160,8 @@ A new first-party SDK is added only when:
 
 The contract identifies the surfaces a future SDK must be able to read
 without inspecting any first-party SDK source. These are the
-load-bearing inputs for any SDK outside the current Go, PHP, Python, and
-Rust roster:
+load-bearing inputs for any SDK outside the current Go, PHP, Python, Rust,
+and TypeScript roster:
 
 - **Protocol**: the `durable-workflow.v2.control-plane-api`,
   `durable-workflow.v2.worker-protocol-api`, and
