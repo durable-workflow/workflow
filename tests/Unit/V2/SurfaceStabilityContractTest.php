@@ -30,7 +30,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(8, $manifest['version']);
+        $this->assertSame(9, $manifest['version']);
         $this->assertSame('https://durable-workflow.com/docs/compatibility/', $manifest['authority_url']);
     }
 
@@ -259,7 +259,16 @@ final class SurfaceStabilityContractTest extends TestCase
             $officialSdks['per_package_contracts']['rust_sdk'],
         );
         $this->assertSame(
+            ['go_sdk', 'php_sdk', 'python_sdk', 'rust_sdk', 'typescript_sdk'],
+            array_keys($officialSdks['per_package_contracts']),
+        );
+        $this->assertSame(
             [
+                'go_sdk' => [
+                    'package' => 'go.durable-workflow.com/sdk',
+                    'registry' => 'go-module-proxy',
+                    'client_compatibility_key' => 'sdk-go',
+                ],
                 'php_sdk' => [
                     'package' => 'durable-workflow/sdk',
                     'registry' => 'packagist',
@@ -274,6 +283,11 @@ final class SurfaceStabilityContractTest extends TestCase
                     'package' => 'durable-workflow',
                     'registry' => 'crates.io',
                     'client_compatibility_key' => 'sdk-rust',
+                ],
+                'typescript_sdk' => [
+                    'package' => '@durable-workflow/sdk',
+                    'registry' => 'npm',
+                    'client_compatibility_key' => 'sdk-typescript',
                 ],
             ],
             $officialSdks['package_compatibility'],

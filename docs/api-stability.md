@@ -4,9 +4,9 @@ This document describes the v2 public API stability contract of the
 `durable-workflow/workflow` package.
 
 The SDK neutrality manifest describes SDK ownership and conformance posture.
-Go, PHP, Python, and Rust are first-party SDKs with published conformance
-scenarios. TypeScript is an approved prototype with conformance pending. The
-manifest lists the embedded Laravel engine in its own entry.
+Go, PHP, Python, Rust, and TypeScript are first-party SDKs with published
+conformance scenarios. The manifest lists the embedded Laravel engine in its
+own entry.
 [SDK Neutrality Contract](architecture/sdk-neutrality.md)
 
 The [domain entity reference API](entity-references.md) is experimental. Its
@@ -25,7 +25,7 @@ and release-authority page:
 - <https://durable-workflow.com/docs/compatibility/>
 - machine-readable mirror:
   <https://durable-workflow.com/compatibility-contract.json>, schema
-  `durable-workflow.v2.surface-stability.contract`, version `8`.
+  `durable-workflow.v2.surface-stability.contract`, version `9`.
 - in-process source: `Workflow\V2\Support\SurfaceStabilityContract`, which
   loads the same bytes from `resources/compatibility-contract.json`. The
   native Server does not re-export the contract from `GET /api/cluster/info`.

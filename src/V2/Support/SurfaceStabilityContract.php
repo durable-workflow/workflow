@@ -40,11 +40,11 @@ final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 8;
+    public const VERSION = 9;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/compatibility-contract.json';
 
-    public const MIRROR_SHA256 = 'cdfc385cbfe314d44de81e0bdbee3b147aae7dd22cf0275ae2e46406cea47463';
+    public const MIRROR_SHA256 = '62cef6e67f52cb793b290aaac23bcb5bb9897d702c334fb63fd52cef26b40900';
 
     public const AUTHORITY_URL = 'https://durable-workflow.com/docs/compatibility/';
 
@@ -222,17 +222,24 @@ final class SurfaceStabilityContract
                 'notes' => 'Waterline must match the workflow package major version. See the Waterline ↔ Workflow compatibility matrix.',
             ],
             'official_sdks' => [
-                'description' => 'The first-party framework-neutral SDKs distributed by the project: PHP `durable-workflow/sdk`, the `durable_workflow` Python SDK, and the `durable-workflow` Rust SDK.',
+                'description' => 'The first-party framework-neutral SDKs distributed by the project: the Go `go.durable-workflow.com/sdk` module, PHP `durable-workflow/sdk`, the `durable_workflow` Python SDK, the `durable-workflow` Rust SDK, and the TypeScript `@durable-workflow/sdk` npm package.',
                 'stability_level' => self::STABILITY_STABLE,
                 'authority_manifest' => 'client_compatibility',
                 'breaking_change_release' => 'major',
                 'notes' => 'Each SDK\'s public surface is governed by its own per-package stability document. Per-package documents must defer to this contract; disagreements are bugs in the per-package document.',
                 'per_package_contracts' => [
+                    'go_sdk' => 'README.md in `durable-workflow/sdk-go`',
                     'php_sdk' => 'README.md and composer metadata in `durable-workflow/sdk-php`',
                     'python_sdk' => 'README.md in `durable-workflow/sdk-python`',
                     'rust_sdk' => 'README.md and `[package.metadata.durable-workflow]` in `durable-workflow/sdk-rust`',
+                    'typescript_sdk' => 'README.md and `package.json` in `durable-workflow/sdk-typescript`',
                 ],
                 'package_compatibility' => [
+                    'go_sdk' => [
+                        'package' => 'go.durable-workflow.com/sdk',
+                        'registry' => 'go-module-proxy',
+                        'client_compatibility_key' => 'sdk-go',
+                    ],
                     'php_sdk' => [
                         'package' => 'durable-workflow/sdk',
                         'registry' => 'packagist',
@@ -247,6 +254,11 @@ final class SurfaceStabilityContract
                         'package' => 'durable-workflow',
                         'registry' => 'crates.io',
                         'client_compatibility_key' => 'sdk-rust',
+                    ],
+                    'typescript_sdk' => [
+                        'package' => '@durable-workflow/sdk',
+                        'registry' => 'npm',
+                        'client_compatibility_key' => 'sdk-typescript',
                     ],
                 ],
                 'package_compatibility_rule' => 'Each official SDK ships on its own semver line; there is no shared product-train version. A Server publishes the SDK versions it supports in `client_compatibility.clients.<client_compatibility_key>.supported_versions` from `GET /api/cluster/info`, and the newest release of each SDK is listed in https://durable-workflow.com/stable-releases.json. This contract does not pin SDK versions.',

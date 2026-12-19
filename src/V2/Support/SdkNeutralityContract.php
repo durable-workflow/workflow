@@ -12,11 +12,10 @@ use RuntimeException;
  *
  * The platform ships a deliberately narrow set of first-party SDKs
  * (Go `go.durable-workflow.com/sdk`, PHP `durable-workflow/sdk`, Python
- * `durable_workflow`, and Rust `durable-workflow`). The
- * `durable-workflow/workflow` package remains the
+ * `durable_workflow`, Rust `durable-workflow`, and TypeScript
+ * `@durable-workflow/sdk`). The `durable-workflow/workflow` package remains the
  * embedded Laravel engine and replay owner; it is not the standalone PHP SDK.
- * TypeScript is an approved prototype (`@durable-workflow/sdk`). Public
- * contracts must support it and future Java and .NET SDKs without protocol
+ * Public contracts must support future Java and .NET SDKs without protocol
  * redesign.
  *
  * The exact field-shape authority ships at
@@ -41,11 +40,11 @@ final class SdkNeutralityContract
 {
     public const SCHEMA = 'durable-workflow.v2.sdk-neutrality.contract';
 
-    public const VERSION = 8;
+    public const VERSION = 9;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/sdk-neutrality-contract.json';
 
-    public const MIRROR_SHA256 = 'e990afa241e60b7c5b562f17c401522731400cbc6f495990b41c28053bf83682';
+    public const MIRROR_SHA256 = '63fe5152155a5331970975b8c1ba180fe72b52a7bff36688befb91b0c5344c49';
 
     public const AUTHORITY_DOC = 'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md';
 
@@ -60,6 +59,8 @@ final class SdkNeutralityContract
     public const SIGNAL_QUERY_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json';
 
     public const GO_SDK_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/go-sdk-runtime-scenarios.json';
+
+    public const TYPESCRIPT_SDK_SCENARIOS_URL = 'https://durable-workflow.github.io/platform-conformance/typescript-sdk-runtime-scenarios.json';
 
     public const POSTURE_PRIORITY = 'priority';
 
