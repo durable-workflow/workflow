@@ -1,16 +1,16 @@
 {
   "schema": "durable-workflow.v2.sdk-neutrality.contract",
-  "version": 8,
+  "version": 9,
   "authority_doc": "https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md",
   "authority_url": "https://durable-workflow.github.io/sdk-neutrality-contract.json",
   "surface_stability_authority": "durable-workflow.v2.surface-stability.contract",
   "protocol_specs_authority": "durable-workflow.v2.platform-protocol-specs.catalog",
   "conformance_suite_authority": "durable-workflow.v2.platform-conformance.suite",
   "scope": {
-    "goal": "Preserve protocol and contract neutrality so the TypeScript prototype and future Java and .NET SDKs can use the published protocol without a redesign.",
+    "goal": "Preserve protocol and contract neutrality so future Java and .NET SDKs can use the published protocol without a redesign.",
     "non_goal": "Ship a broad official SDK portfolio. First-party SDK breadth is intentionally narrow and grows only when adoption demand justifies it.",
     "present_priority": "Python is the current highest-value non-PHP path for existing users and is treated as a priority surface for parity coverage.",
-    "future_posture": "Java, .NET, and other languages are demand-driven, and TypeScript is an approved prototype. Public contracts must support these SDKs without breaking the wire protocol."
+    "future_posture": "Java, .NET, and other languages are demand-driven. Public contracts must support these SDKs without breaking the wire protocol."
   },
   "sdk_breadth_policy": {
     "description": "The first-party roster records SDKs with published conformance scenarios. Approved prototypes, demand-driven languages, and embedded engines have separate entries.",
@@ -138,23 +138,36 @@
             "rust_replayed_instance_state_query_after_cold_restart"
           ]
         }
-      }
-    },
-    "approved_prototypes": {
+      },
       "typescript_sdk": {
-        "language": "typescript",
-        "posture": "approved_prototype",
-        "repository_url": "https://github.com/durable-workflow/sdk-typescript",
         "package": "@durable-workflow/sdk",
-        "owner": "sdk-typescript",
-        "adoption_signal": "The operator approved a first-party TypeScript SDK on 2026-12-19, to start once the Server correctness, payload hardening and four-SDK parity gates closed. See https://github.com/durable-workflow/.github/issues/763.",
-        "maintenance_commitment": "The sdk-typescript maintainer owns qualification and keeping the SDK represented in the conformance harness, protocol-spec catalog, and release authority manifest.",
+        "package_url": "https://www.npmjs.com/package/@durable-workflow/sdk",
+        "language": "typescript",
+        "posture": "priority",
+        "role": "First-party client, worker, and deterministic workflow SDK for TypeScript and JavaScript. Used to validate the worker protocol, payload codecs, failure envelopes, and replay outside Go, PHP, Python, and Rust.",
         "conformance": {
-          "status": "pending",
-          "qualification_plan_url": "https://github.com/durable-workflow/.github/issues/763"
-        }
+          "scenario_catalog_schema": "durable-workflow.v2.platform-conformance.runtime-scenarios",
+          "scenario_catalog_url": "https://durable-workflow.github.io/platform-conformance/typescript-sdk-runtime-scenarios.json",
+          "category": "typescript_sdk_runtime_contract",
+          "actor_ids": [
+            "typescript_sdk_runtime",
+            "typescript_worker",
+            "typescript_sdk_client"
+          ],
+          "scenario_ids": [
+            "published_artifact_install_only",
+            "typescript_polyglot_directions",
+            "typescript_activity_failure_envelope_pairwise",
+            "typescript_payload_decode_recovery",
+            "typescript_worker_lifecycle",
+            "typescript_cross_release_replay"
+          ],
+          "qualification_url": "https://github.com/durable-workflow/.github/issues/763"
+        },
+        "repository_url": "https://github.com/durable-workflow/sdk-typescript"
       }
     },
+    "approved_prototypes": {},
     "embedded_engines": {
       "php_workflow_engine": {
         "package": "durable-workflow/workflow",
