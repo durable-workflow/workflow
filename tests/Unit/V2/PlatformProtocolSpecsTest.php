@@ -13,8 +13,7 @@ use Workflow\V2\Support\WorkerProtocolVersion;
 
 /**
  * Pins the packaged consumer-facing protocol catalog. The same JSON document
- * is published at https://durable-workflow.github.io/platform-protocol-specs.json
- * and re-exported by the standalone server under `platform_protocol_specs`.
+ * is published at https://durable-workflow.github.io/platform-protocol-specs.json.
  */
 final class PlatformProtocolSpecsTest extends TestCase
 {
@@ -33,7 +32,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $manifest = PlatformProtocolSpecs::manifest();
 
         $this->assertSame(PlatformProtocolSpecs::SCHEMA, $manifest['schema']);
-        $this->assertSame(18, $manifest['version']);
+        $this->assertSame(19, $manifest['version']);
         $this->assertSame(PlatformProtocolSpecs::CATALOG_URL, $manifest['catalog_url']);
         $this->assertSame(PlatformProtocolSpecs::AUTHORITY_URL, $manifest['authority_url']);
     }
@@ -112,6 +111,25 @@ final class PlatformProtocolSpecsTest extends TestCase
                 'cluster_info_envelope',
             ],
             PlatformProtocolSpecs::specNames(),
+        );
+    }
+
+    public function testClusterInfoEnvelopeClaimsOnlyTheFamiliesItDescribes(): void
+    {
+        // Catalog 19: the envelope describes the native Server's response,
+        // which nests no workflow-owned manifest.
+        $this->assertSame(
+            [
+                [
+                    'name' => 'cluster_info_envelope',
+                    'owner_repo' => 'durable-workflow/server',
+                ],
+                [
+                    'name' => 'client_compatibility_manifest',
+                    'owner_repo' => 'durable-workflow/server',
+                ],
+            ],
+            PlatformProtocolSpecs::manifest()['specs']['cluster_info_envelope']['object_families'],
         );
     }
 

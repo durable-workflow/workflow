@@ -32,11 +32,11 @@ surface has *which* machine-readable spec, *what format* the spec uses,
 *who owns* it, and *where consumers resolve it* — is published at:
 
 - <https://durable-workflow.github.io/docs/2.0/platform-protocol-specs>
-- machine-readable mirror: `platform_protocol_specs` in
-  `GET /api/cluster/info`, schema
-  `durable-workflow.v2.platform-protocol-specs.catalog`, version `18`.
-- in-process source: `Workflow\V2\Support\PlatformProtocolSpecs`, which
-  the standalone server re-exports verbatim.
+- machine-readable catalog:
+  <https://durable-workflow.github.io/platform-protocol-specs.json>, schema
+  `durable-workflow.v2.platform-protocol-specs.catalog`, version `19`.
+- in-process source: `Workflow\V2\Support\PlatformProtocolSpecs`. The
+  native Server does not re-export the catalog from `GET /api/cluster/info`.
 
 The platform authority defines stability levels (`frozen`, `stable`,
 `prerelease`, `experimental`), the patch/minor/major change rules, the

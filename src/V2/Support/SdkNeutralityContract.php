@@ -24,8 +24,9 @@ use RuntimeException;
  * document for PHP consumers and the standalone workflow-server; it does not
  * maintain a second semantic model.
  *
- * The standalone `workflow-server` re-exports this manifest from
- * `GET /api/cluster/info` under `sdk_neutrality_contract`.
+ * The public JSON mirror is
+ * https://durable-workflow.github.io/sdk-neutrality-contract.json. The
+ * native Server does not re-export it from `GET /api/cluster/info`.
  *
  * Adding a neutrality rule, tightening an existing rule, adding a required
  * audit step, adding a surface family to the audit scope, or changing the

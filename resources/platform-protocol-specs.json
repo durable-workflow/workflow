@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 18,
+  "version": 19,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
@@ -381,7 +381,7 @@
       "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/cli-json-envelopes.schema.json"
     },
     "cluster_info_envelope": {
-      "description": "JSON Schema for the `GET /api/cluster/info` envelope: identity, capability, topology, coordination-health, and the nested protocol manifests (`client_compatibility`, `control_plane`, `worker_protocol`, `surface_stability_contract`, `platform_protocol_specs`, `platform_conformance_suite`, `sdk_neutrality_contract`, `auth_composition_contract`, `bridge_adapter_outcome_contract`, `replay_verification_contract`). The envelope is the discovery surface that every other catalog entry can be reached from.",
+      "description": "JSON Schema for the `GET /api/cluster/info` envelope the native Server serves: identity and build, capability flags, request and structural limits, the request namespace's storage policy, discovery paths, the members it deliberately leaves out (`native_unqualified`), and the nested protocol manifests (`client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `principal_attribution_contract`, `service_catalog_read_contract`, `nexus_contract`, `message_streams_contract`). Catalog 19 replaced the retired PHP Server 2.x envelope, a breaking change.",
       "format": "json_schema",
       "spec_id": "durable-workflow.v2.cluster-info-envelope",
       "surface_family": "cluster_info_manifests",
@@ -395,22 +395,6 @@
         {
           "name": "client_compatibility_manifest",
           "owner_repo": "durable-workflow/server"
-        },
-        {
-          "name": "surface_stability_contract",
-          "owner_repo": "durable-workflow/workflow"
-        },
-        {
-          "name": "platform_protocol_specs_catalog",
-          "owner_repo": "durable-workflow/workflow"
-        },
-        {
-          "name": "platform_conformance_suite_manifest",
-          "owner_repo": "durable-workflow/workflow"
-        },
-        {
-          "name": "sdk_neutrality_contract",
-          "owner_repo": "durable-workflow/workflow"
         }
       ],
       "evolution_rule": "additive_minor_breaking_major",
