@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Protocol-spec catalog 19 makes the `cluster_info_envelope` schema
+  describe the native Server's `GET /api/cluster/info` response, a breaking
+  change to that artifact. The schema now requires the members the native
+  Server sends, including `implementation`, `native_unqualified`,
+  `discovery`, `namespace` and `worker_protocol.negotiation`. It types the
+  control-plane and worker protocol versions as strings and drops the PHP
+  Server 2.x members. `worker_fleet`, `topology` and `coordination_health`
+  stay optional because the CLI still renders them. The entry's description
+  is updated, and its object families drop `surface_stability_contract`,
+  `platform_protocol_specs_catalog`, `platform_conformance_suite_manifest`
+  and `sdk_neutrality_contract`, which the envelope no longer nests. Pinned
+  conformance artifacts are unchanged.
+  ([server issue 1942](https://github.com/durable-workflow/server/issues/1942))
 - Retire the `invocable_carrier_execution` protocol spec. It described the
   PHP Server 2.x activity carrier, discovered at
   `worker_protocol.invocable_carrier_contract`. PHP Server 2.x is retired, and

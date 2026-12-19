@@ -17,8 +17,8 @@ use RuntimeException;
  * symbols and test provenance are deliberately not part of this runtime
  * manifest.
  *
- * The standalone workflow server re-exports the manifest from
- * `GET /api/cluster/info` under the `platform_protocol_specs` key.
+ * The native Server does not re-export the manifest from
+ * `GET /api/cluster/info`; consumers read the public JSON document.
  *
  * Adding, removing, or changing a spec entry is a contract change. Bump
  * VERSION and MIRROR_SHA256, then align the packaged JSON document, the public
@@ -30,11 +30,11 @@ final class PlatformProtocolSpecs
 {
     public const SCHEMA = 'durable-workflow.v2.platform-protocol-specs.catalog';
 
-    public const VERSION = 18;
+    public const VERSION = 19;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/platform-protocol-specs.json';
 
-    public const MIRROR_SHA256 = '6abeeceb9a10d32cfbaa94a2974f51f4515bd49323064a66acba788960d04453';
+    public const MIRROR_SHA256 = '1d30b59f6cb1e3ef406f72ae84fa6ab0e2519eeed7a4db7ef31d054c8198b2d0';
 
     public const CATALOG_URL = 'https://durable-workflow.github.io/platform-protocol-specs.json';
 

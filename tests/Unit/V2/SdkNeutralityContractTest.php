@@ -431,30 +431,4 @@ final class SdkNeutralityContractTest extends TestCase
             'human enforcement carries the future-SDK thought experiment',
         );
     }
-
-    public function testClusterInfoEnvelopeAdvertisesTheNeutralityContract(): void
-    {
-        $envelope = PlatformProtocolSpecs::manifest()['specs']['cluster_info_envelope'];
-
-        $found = false;
-        foreach ($envelope['object_families'] as $family) {
-            if ($family['name'] === 'sdk_neutrality_contract') {
-                $found = true;
-                $this->assertSame(
-                    'durable-workflow/workflow',
-                    $family['owner_repo'],
-                    'sdk_neutrality_contract is owned by the workflow repo',
-                );
-                $this->assertSame(
-                    ['name', 'owner_repo'],
-                    array_keys($family),
-                    'consumer object-family metadata must not expose implementation symbols',
-                );
-            }
-        }
-        $this->assertTrue(
-            $found,
-            'cluster_info_envelope must advertise the sdk_neutrality_contract object family so the contract is discoverable',
-        );
-    }
 }
