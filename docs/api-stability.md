@@ -22,11 +22,12 @@ This document is the per-package stability contract for the PHP workflow
 package. It is **downstream** of the platform-wide canonical compatibility
 and release-authority page:
 
-- <https://durable-workflow.github.io/docs/2.0/compatibility>
+- <https://durable-workflow.com/docs/compatibility/>
 - machine-readable mirror:
-  <https://durable-workflow.github.io/compatibility-contract.json>, schema
-  `durable-workflow.v2.surface-stability.contract`, version `7`.
-- in-process source: `Workflow\V2\Support\SurfaceStabilityContract`. The
+  <https://durable-workflow.com/compatibility-contract.json>, schema
+  `durable-workflow.v2.surface-stability.contract`, version `8`.
+- in-process source: `Workflow\V2\Support\SurfaceStabilityContract`, which
+  loads the same bytes from `resources/compatibility-contract.json`. The
   native Server does not re-export the contract from `GET /api/cluster/info`.
 
 The companion platform-wide normative protocol-spec catalog — *which*

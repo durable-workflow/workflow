@@ -8,7 +8,7 @@ harness contract, pass / fail rules, and release gates that make a
 "compatibility" claim executable rather than prose.
 
 It is downstream of the platform-wide compatibility authority published
-at <https://durable-workflow.github.io/docs/2.0/compatibility> and
+at <https://durable-workflow.com/docs/compatibility/> and
 mirrored in `Workflow\V2\Support\SurfaceStabilityContract`. Where the
 conformance suite enumerates a surface family or stability rule, it must
 match the authority manifest. The authority defines *what* the contract
@@ -16,7 +16,7 @@ is; this document defines *how* an implementation proves it follows it.
 
 The machine-readable mirror of the public authority is
 `Workflow\V2\Support\PlatformConformanceSuite`. Schema:
-`durable-workflow.v2.platform-conformance.suite`, version `48`. The docs site
+`durable-workflow.v2.platform-conformance.suite`, version `49`. The docs site
 publishes it at
 <https://durable-workflow.github.io/platform-conformance-contract.json>; the
 native Server does not re-export it, or the surface stability contract, from
@@ -504,10 +504,12 @@ host it.
 
 A conforming harness:
 
-- Loads the suite manifest from the implementation's
-  `surface_stability_contract` and `platform_conformance_suite`
-  manifests, or, for offline runs, from a vendored copy of the
-  `platform-conformance-contract.json` static mirror.
+- Loads the suite manifest from the published
+  <https://durable-workflow.com/platform-conformance-contract.json>
+  document and the surface stability contract from
+  <https://durable-workflow.com/compatibility-contract.json>, or, for
+  offline runs, from a vendored copy of either document. Implementations
+  do not serve either document from `GET /api/cluster/info`.
 - Loads each declared fixture from its source-of-truth path and,
   where the fixture declares a separate response payload, that as well.
 - Drives the implementation through the fixture's documented operation
@@ -546,19 +548,19 @@ artifact) before tag.
 | `waterline` | `waterline_contract_surface` | Release CI workflow attaches the result document to the GitHub release. |
 | `durable-workflow/2.0-release-candidate` | `prerelease_release_candidate` | The conformance record stores the published-artifact prerelease readiness result. |
 
-CI alignment is enforced by the existing
-`scripts/check-compatibility-authority.js` (extended to walk the
-`platform_conformance_suite` manifest in addition to the surface
-stability contract) and a new per-repo CI job named
-`platform-conformance` that runs the harness against the local build.
+Workflow CI pins the packaged suite and surface stability documents to
+their `MIRROR_SHA256` digests, and docs-site CI
+(`scripts/check-workflow-contract-mirrors.js`) checks that each published
+JSON mirror is byte-identical to the packaged document on the workflow
+main branch.
 
 A release reviewer must confirm:
 
 - the harness result is attached to the release artifacts;
 - the conformance level is `full` (or `provisional`, with the
   provisional categories enumerated in the release notes);
-- the suite version recorded in the result matches the version exposed
-  by the build under test (no stale-suite skew).
+- the suite version recorded in the result matches the suite version the
+  build under test names (no stale-suite skew).
 
 A `nonconforming` result blocks the release.
 

@@ -160,7 +160,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $authority = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 
         $this->assertSame($authority, PlatformConformanceSuite::manifest());
-        $this->assertSame(48, $authority['version']);
+        $this->assertSame(49, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::VERSION, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::SCHEMA, $authority['schema']);
         $this->assertSame(SurfaceStabilityContract::SCHEMA, $authority['surface_stability_authority']);
@@ -389,14 +389,14 @@ final class PlatformConformanceSuiteTest extends TestCase
             $currentApi['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml',
+                $root . '/resources/conformance/suite-v49/platform-protocol-specs/worker-protocol-api.openapi.yaml',
             ),
         );
         $this->assertSame(
             $currentStream['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
+                $root . '/resources/conformance/suite-v49/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
             ),
         );
     }
@@ -600,7 +600,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $identity = PlatformArtifactSourceIdentity::fromManifest(PlatformConformanceSuite::manifest());
 
         $this->assertSame(
-            'resources/conformance/suite-v48/platform-protocol-specs/history-export-bundle.schema.json',
+            'resources/conformance/suite-v49/platform-protocol-specs/history-export-bundle.schema.json',
             $identity['carrier_path'],
         );
         $this->assertSame(
@@ -700,8 +700,8 @@ final class PlatformConformanceSuiteTest extends TestCase
             'packaged carrier path drift' => static function (array &$manifest): void {
                 $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'] =
                     str_replace(
+                        'suite-v49',
                         'suite-v48',
-                        'suite-v47',
                         $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'],
                     );
             },
@@ -1037,14 +1037,13 @@ final class PlatformConformanceSuiteTest extends TestCase
         );
         $this->assertSame($workflowSourceRelease, PlatformConformanceSuite::workflowSourceRelease());
 
+        // The surface stability contract pins no SDK versions: each SDK ships
+        // on its own line and a Server publishes the ranges it supports.
         foreach ($sdkCompatibility as $sdk) {
-            $this->assertSame('2.0.0-rc.5', $sdk['release_line']);
-            $this->assertSame('2.0.0-rc.5', $sdk['product_train']);
-            $this->assertSame('2.0.0-rc.5', $sdk['supported_server_versions']);
-            $this->assertNotSame($workflowSourceRelease, $sdk['release_line']);
+            $this->assertArrayNotHasKey('release_line', $sdk);
+            $this->assertArrayNotHasKey('product_train', $sdk);
+            $this->assertArrayHasKey('client_compatibility_key', $sdk);
         }
-
-        $this->assertSame('2.0.0rc5', $sdkCompatibility['python_sdk']['registry_version']);
 
         foreach ($contracts as $contract) {
             $artifact = $contract['artifact'];
@@ -1054,6 +1053,20 @@ final class PlatformConformanceSuiteTest extends TestCase
             $this->assertSame('2.0.0-rc.5', $artifact['version']);
             $this->assertSame('=' . $artifact['version'], $artifact['cargo_requirement']);
             $this->assertNotSame($workflowSourceRelease, $artifact['version']);
+        }
+    }
+
+    public function testHarnessLoadsThePublishedDocumentsNotClusterInfoEntries(): void
+    {
+        $loadManifest = PlatformConformanceSuite::manifest()['harness_contract']['requirements']['load_manifest'];
+
+        $this->assertStringContainsString('https://durable-workflow.com/platform-conformance-contract.json', $loadManifest);
+        $this->assertStringContainsString('https://durable-workflow.com/compatibility-contract.json', $loadManifest);
+        $this->assertStringContainsString('vendored copy of either document', $loadManifest);
+        $this->assertStringContainsString('do not serve either document from `GET /api/cluster/info`', $loadManifest);
+
+        foreach (['surface_stability_contract', 'platform_conformance_suite', 'cluster_info entries'] as $retired) {
+            $this->assertStringNotContainsString($retired, $loadManifest);
         }
     }
 
