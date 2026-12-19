@@ -15,10 +15,12 @@ match the authority manifest. The authority defines *what* the contract
 is; this document defines *how* an implementation proves it follows it.
 
 The machine-readable mirror of the public authority is
-`Workflow\V2\Support\PlatformConformanceSuite`, exported by the
-standalone `workflow-server` from `GET /api/cluster/info` under
-`platform_conformance_suite`. Schema:
-`durable-workflow.v2.platform-conformance.suite`, version `37`. The complete
+`Workflow\V2\Support\PlatformConformanceSuite`. Schema:
+`durable-workflow.v2.platform-conformance.suite`, version `48`. The docs site
+publishes it at
+<https://durable-workflow.github.io/platform-conformance-contract.json>; the
+native Server does not re-export it, or the surface stability contract, from
+`GET /api/cluster/info`. The complete
 machine-readable authority is packaged at
 `resources/platform-conformance-contract.json`; the PHP class re-exports that
 document without maintaining a second semantic model.

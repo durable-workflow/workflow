@@ -338,11 +338,15 @@ first-party SDK workers, and future non-PHP workers is:
 
 - **Worker bridge.** `Workflow\V2\Contracts\WorkflowTaskBridge` and
   `Workflow\V2\Contracts\ActivityTaskBridge` define the PHP package
-  bridge shape. The standalone server publishes the language-neutral
-  mirrors under `worker_protocol.external_task_input_contract`,
+  bridge shape. PHP Server 2.x published language-neutral mirrors under
+  `worker_protocol.external_task_input_contract`,
   `worker_protocol.external_task_result_contract`, and
   `worker_protocol.external_execution_surface_contract` from
-  `GET /api/cluster/info`. A conforming worker understands the stable
+  `GET /api/cluster/info`; the native Server's `worker_protocol` holds only
+  `version`, `server_capabilities`, and `negotiation`, and the
+  `cluster_info_manifests` family of
+  `Workflow\V2\Support\SurfaceStabilityContract` lists the manifests it
+  publishes. A conforming worker understands the stable
   poll, claim, heartbeat, complete, and fail lifecycle and preserves
   the guaranteed keys `task_id`, `workflow_run_id`,
   `workflow_instance_id`, `workflow_type`, `activity_type`,

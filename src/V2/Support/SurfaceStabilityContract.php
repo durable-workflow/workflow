@@ -15,20 +15,24 @@ namespace Workflow\V2\Support;
  * source of truth instead of inferring stability from scattered prose
  * or package metadata.
  *
+ * The contract is published on the docs site, as that doc page and as
+ * the JSON mirror at
+ * https://durable-workflow.github.io/compatibility-contract.json. The
+ * server does not re-export it from `GET /api/cluster/info`.
+ *
  * Adding a surface family, changing its stability level, changing the
  * patch/minor/major rules, or changing the diagnostic-vs-guaranteed
  * field rule is a contract change. Bump VERSION and align the doc page
- * in the same change. Removing a surface family is a major change.
+ * and the JSON mirror in the same change. Removing a surface family is
+ * a major change.
  *
- * @api Stable class surface consumed by the standalone workflow-server,
- * which re-exports the manifest from `GET /api/cluster/info` under the
- * `surface_stability_contract` key.
+ * @api Stable class surface.
  */
 final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     public const AUTHORITY_URL = 'https://durable-workflow.github.io/docs/2.0/compatibility';
 
@@ -177,12 +181,12 @@ final class SurfaceStabilityContract
                 'notes' => 'Per-route version is governed by the `control_plane.request_contract` and `control_plane.response.contract` schema/version pairs published from `/api/cluster/info`. The top-level server `version` is build identity, not the client compatibility authority.',
             ],
             'worker_protocol' => [
-                'description' => 'Worker-plane HTTP API used by external SDK workers to register, poll, heartbeat, complete, and fail workflow, activity, and query tasks.',
+                'description' => 'Worker-plane HTTP API used by external SDK workers to register, poll, heartbeat, manage worker-session leases, complete, and fail workflow, activity, and query tasks.',
                 'stability_level' => self::STABILITY_STABLE,
                 'authority_manifest' => 'worker_protocol',
                 'requires_protocol_header' => 'X-Durable-Workflow-Protocol-Version',
                 'breaking_change_release' => 'major',
-                'notes' => 'Includes the `external_execution_surface_contract`, `external_executor_config_contract`, `invocable_carrier_contract`, `external_task_input_contract`, and `external_task_result_contract` published from `/api/cluster/info`. Each nested contract carries its own schema/version and may evolve independently per its own contract rules.',
+                'notes' => 'Includes the `worker_sessions` and `local_activities` runtime contracts published under `worker_protocol.server_capabilities` from `/api/cluster/info`. The native Server\'s `worker_protocol` holds only `version`, `server_capabilities`, and `negotiation`. PHP Server 2.x also published `external_execution_surface_contract`, `external_executor_config_contract`, `invocable_carrier_contract`, `external_task_input_contract`, and `external_task_result_contract`; the native Server publishes none of them. Each nested contract carries its own schema/version and may evolve independently per its own contract rules.',
                 'negotiation' => self::workerProtocolNegotiation(),
             ],
             'cli_json' => [
@@ -246,11 +250,11 @@ final class SurfaceStabilityContract
                 'notes' => 'Renaming, removing, or repurposing a field on any published event is a protocol break regardless of whether the producing PHP class is `@internal`. Treat any new shape as a parallel primitive with a new event type name. The frozen field tables in workflow `docs/api-stability.md` are the per-event source of truth.',
             ],
             'cluster_info_manifests' => [
-                'description' => 'The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `coordination_health`, `surface_stability_contract`, `platform_protocol_specs`, and `platform_conformance_suite`.',
+                'description' => 'The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `principal_attribution_contract`, `service_catalog_read_contract`, `nexus_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.',
                 'stability_level' => self::STABILITY_STABLE,
                 'authority_manifest' => 'cluster_info',
                 'breaking_change_release' => 'major',
-                'notes' => 'Each nested manifest carries its own `schema` and `version` and evolves under its own contract rules. The envelope keys themselves are stable; renaming `client_compatibility`, `control_plane`, `worker_protocol`, `surface_stability_contract`, `platform_protocol_specs`, or `platform_conformance_suite` is a major change. New manifest keys may be added additively without bumping `cluster_info_manifests`; removing or renaming any published key is a major change.',
+                'notes' => 'Each nested manifest carries its own `version` and evolves under its own contract rules; every manifest except `control_plane` and `worker_protocol` also carries its own `schema`. The manifest keys themselves are stable: removing or renaming a published key is a major change. New manifest keys may be added additively in a minor release without bumping `cluster_info_manifests`. This contract, the platform protocol spec catalog, and the platform conformance suite are not cluster info members; each is published on the docs site.',
             ],
         ];
     }

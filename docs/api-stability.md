@@ -23,9 +23,11 @@ package. It is **downstream** of the platform-wide canonical compatibility
 and release-authority page:
 
 - <https://durable-workflow.github.io/docs/2.0/compatibility>
-- machine-readable mirror: `surface_stability_contract` in
-  `GET /api/cluster/info`, schema
-  `durable-workflow.v2.surface-stability.contract`, version `4`.
+- machine-readable mirror:
+  <https://durable-workflow.github.io/compatibility-contract.json>, schema
+  `durable-workflow.v2.surface-stability.contract`, version `7`.
+- in-process source: `Workflow\V2\Support\SurfaceStabilityContract`. The
+  native Server does not re-export the contract from `GET /api/cluster/info`.
 
 The companion platform-wide normative protocol-spec catalog — *which*
 surface has *which* machine-readable spec, *what format* the spec uses,

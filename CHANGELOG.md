@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Surface stability contract 7: the `cluster_info_manifests` family now lists
+  the manifests the native Server publishes from `GET /api/cluster/info`
+  (`client_compatibility`, `control_plane`, `worker_protocol`,
+  `auth_composition_contract`, `principal_attribution_contract`,
+  `service_catalog_read_contract`, `nexus_contract` and
+  `message_streams_contract`) instead of PHP Server 2.x's
+  `coordination_health`, `surface_stability_contract`,
+  `platform_protocol_specs` and `platform_conformance_suite`. Removing or
+  renaming a published key stays a major change; keys may be added
+  additively. The `worker_protocol` notes name the native Server's
+  `server_capabilities` contracts. The contract is published as the
+  docs-site page and JSON mirror; the server does not re-export it.
+  ([server issue 1942](https://github.com/durable-workflow/server/issues/1942))
 - Protocol-spec catalog 19 makes the `cluster_info_envelope` schema
   describe the native Server's `GET /api/cluster/info` response, a breaking
   change to that artifact. The schema now requires the members the native
