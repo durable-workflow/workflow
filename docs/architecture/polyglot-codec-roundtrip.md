@@ -4,7 +4,11 @@ This document is the language-neutral contract for which payload values
 round-trip cleanly across SDKs and which require an explicit codec adapter
 at the call site. The Go mappings below are part of the first-party Go SDK
 contract. The [Go v1.0.0 qualification](https://github.com/durable-workflow/sdk-go/issues/245)
-records live interoperability with the other SDKs.
+records live interoperability with the other SDKs. The TypeScript column is the
+mapping the approved TypeScript prototype (`@durable-workflow/sdk`,
+[tracking issue](https://github.com/durable-workflow/.github/issues/763)) must
+implement. No TypeScript package is published yet, so the column is a contract
+for that SDK, not a record of shipped behaviour.
 This contract sits downstream of the SDK
 neutrality contract (`docs/architecture/sdk-neutrality.md`) and the
 codec-name advertisement rule (`codec_neutrality`), and is enforced by
@@ -39,16 +43,16 @@ explicit adapter the workflow author writes before encode.
 These values have direct branches in the fixed Avro Value schema and
 round-trip with identical observable behaviour:
 
-| Wire shape | Go type | PHP type | Python type |
-| --- | --- | --- | --- |
-| `null` | `nil`, including nil pointers, interfaces, supported slices, and supported string-keyed maps. Typed decoding into `[]byte` yields a nil slice. | `null` | `None` |
-| `boolean` | `bool` | `bool` | `bool` |
-| `integer` | Signed integer types and unsigned integer types through `math.MaxInt64`. `uintptr` and `time.Duration` require explicit conversion. Decoding into `any` yields `int64`. | `int` | `int` |
-| `double` | Finite `float32` and `float64`, including negative zero | `float` | `float` |
-| `string` | UTF-8 `string` | `string` | `str` |
-| `bytes` | Non-nil `[]byte`. Typed decoding of zero-length bytes yields a non-nil empty slice. | `AvroBinaryValue` | `bytes` |
-| `ArrayValue` | Go arrays and non-nil slices other than byte slices | indexed `array<int, mixed>` | `list[Any]` |
-| `MapValue` | String-keyed maps and structs using `json` field names | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` |
+| Wire shape | Go type | PHP type | Python type | Rust type | TypeScript type |
+| --- | --- | --- | --- | --- | --- |
+| `null` | `nil`, including nil pointers, interfaces, supported slices, and supported string-keyed maps. Typed decoding into `[]byte` yields a nil slice. | `null` | `None` | `AvroValue::Null` | `null`. A top-level `undefined` (a function that returns nothing) encodes as `null`. Decoding always yields `null`, never `undefined`. |
+| `boolean` | `bool` | `bool` | `bool` | `AvroValue::Boolean(bool)` | primitive `boolean` |
+| `integer` | Signed integer types and unsigned integer types through `math.MaxInt64`. `uintptr` and `time.Duration` require explicit conversion. Decoding into `any` yields `int64`. | `int` | `int` | `AvroValue::Long(i64)` | A `number` accepted by `Number.isSafeInteger()`, other than `-0`, or a `bigint` in the signed 64-bit range. Decoding yields `number` by default; see [TypeScript `LongValue` decoding](#typescript-longvalue-decoding). |
+| `double` | Finite `float32` and `float64`, including negative zero | `float` | `float` | `AvroValue::Double(f64)` | Every other finite `number`, including `-0` and integral values outside the safe-integer range |
+| `string` | UTF-8 `string` | `string` | `str` | `AvroValue::String(String)` | A well-formed `string` (`String.prototype.isWellFormed()`) |
+| `bytes` | Non-nil `[]byte`. Typed decoding of zero-length bytes yields a non-nil empty slice. | `AvroBinaryValue` | `bytes` | `AvroValue::Bytes(Vec<u8>)` | `Uint8Array`, including a Node.js `Buffer`. Decoding yields a plain `Uint8Array`. |
+| `ArrayValue` | Go arrays and non-nil slices other than byte slices | indexed `array<int, mixed>` | `list[Any]` | `AvroValue::Array(Vec<AvroValue>)` | A dense `Array` with no holes and no extra own properties |
+| `MapValue` | String-keyed maps and structs using `json` field names | associative `array<string, mixed>` or `AvroMapValue` | `dict[str, Any]` | `AvroValue::Map(BTreeMap<String, AvroValue>)` | A plain object (prototype `Object.prototype` or `null`) whose own properties are enumerable, string-keyed data properties, or a `Map` whose keys are all strings. Decoding yields a plain object. |
 
 The Avro codec selects a named branch for every value, so booleans cannot be
 inferred as numbers and bytes cannot be inferred as text. New PHP-authored v2
@@ -78,6 +82,72 @@ Typed Go struct decoding ignores unknown field names by default. Tests can
 request strict decoding, which reports `unknown_field`. Any language consuming
 that struct's wire payload sees a map.
 
+### TypeScript mappings
+
+JavaScript has one `number` type, so the encoder chooses the branch from the
+value. A `number` that `Number.isSafeInteger()` accepts selects `LongValue`,
+except `-0`, which selects `DoubleValue` to keep its sign. Every other finite
+`number` selects `DoubleValue`. That includes an integral value outside
+±(2^53−1), such as `2 ** 60`, because the JavaScript value is already a binary64
+approximation. A `bigint` selects `LongValue` and must fit the signed 64-bit
+range.
+
+An empty object `{}` selects `MapValue` and an empty array `[]` selects
+`ArrayValue`, so TypeScript has no empty-collection ambiguity of the kind PHP
+has. The encoder writes map entries sorted by their UTF-8 bytes, as Go does,
+whatever the object's own key order. JavaScript enumerates integer-like keys
+first, so insertion order cannot be the wire order. Decoding accepts entries in
+any wire order. It defines each entry as an own data property, with
+`Object.fromEntries` semantics. A `__proto__` key becomes an ordinary own
+property and never changes the decoded object's prototype. Keys such as `"0"`
+and `"1"` stay strings, so the Go-to-PHP map fixture's keys survive a TypeScript
+hop unchanged.
+
+The encoder reads only own enumerable string-keyed data properties. It never
+calls `toJSON`, `valueOf`, a getter or a `Proxy` trap on behalf of the author.
+An accessor property is refused instead of invoked. An acyclic object reached
+twice through different paths is encoded twice, and decoding yields two
+distinct objects, so object identity does not cross the boundary. A cycle is
+refused.
+
+#### TypeScript `LongValue` decoding
+
+Untyped decoding always yields a `number` for `LongValue`. A `LongValue` outside
+`Number.MIN_SAFE_INTEGER` to `Number.MAX_SAFE_INTEGER` (±(2^53−1)) is refused
+with `unsafe_integer`. It is never rounded, and it is never returned as a
+`bigint`. A consumer that handles signed 64-bit identifiers chooses one of two
+explicit revivals:
+
+- The `bigint` decode mode makes every `LongValue` in the payload a `bigint`,
+  including `0n` and `7n`.
+- A Standard Schema adapter declared for a field receives that field's exact
+  64-bit value and returns the application's type, for example a `bigint` or a
+  decimal string.
+
+The decoded type therefore never depends on the magnitude of the value. The
+TypeScript SDK must not decode `LongValue` into a `number | bigint` union. The
+reasons are:
+
+- A union that switches at 2^53 passes every test that uses small values, then
+  changes type at the first large identifier in production. `+`, `===`,
+  `JSON.stringify` and `typeof` all behave differently for `bigint`, and the
+  switch happens only for some runs.
+- Always decoding `bigint` is lossless but penalises the common case. Most
+  integers in payloads are counts, indexes and small identifiers. A `bigint`
+  cannot be mixed with `number` arithmetic, `JSON.stringify` throws on it, and a
+  TypeScript-to-TypeScript round trip of `3` would return `3n`.
+- `number` with refusal keeps the TypeScript-to-TypeScript round trip exact for
+  every integer a `number` holds exactly. It never loses precision silently.
+  The refusal is a consumer-side payload decode failure, which every SDK
+  reports as a recoverable workflow failure
+  ([payload decode recovery](https://github.com/durable-workflow/.github/issues/534)).
+  An unadapted large value stops the workflow task visibly instead of letting
+  workflow code compute on a rounded value.
+
+The decode mode and schema adapters are part of the workflow's code. Changing
+them changes the values replay produces, so the change needs the same
+versioning as any other workflow code change.
+
 ### Round-trip with documented coercion
 
 These values decode across languages but to a different concrete type
@@ -93,6 +163,13 @@ must adapt the value back at the consumer.
 | Python `UUID` | Avro `StringValue` | PHP `string` | Parse on the consumer with `Ramsey\Uuid\Uuid::fromString()` or equivalent. |
 | Empty PHP `array` `[]` | Avro `ArrayValue` | Python `list` | PHP uses `array_is_list()`, so `[]` is a list. Use `AvroMapValue::fromPairs([])` when the intended value is an empty map. |
 | Go `time.Time` | Avro `StringValue` containing RFC 3339 text with an offset and up to nine fractional digits | PHP `string`, Python `str`, Rust `String` | Use an explicit consumer-side time adapter when a time object is needed. Preserve the text when the consumer's time type has lower precision. |
+| Go, PHP, Python or Rust integer outside ±(2^53−1) | Avro `LongValue` | TypeScript, default `number` mode | Refused with `unsafe_integer`. Decode the payload in `bigint` mode, or revive the field through a Standard Schema adapter. |
+| TypeScript `bigint` | Avro `LongValue` | TypeScript, default `number` mode | Values within ±(2^53−1) return as `number`. Larger values are refused unless the consumer uses `bigint` mode or a field adapter. |
+| TypeScript `number` with an integral value, including one written `7.0` | Avro `LongValue` | Go `int64`, PHP `int`, Python `int`, Rust `i64` | JavaScript cannot tell `7` from `7.0`. A producer that needs the double branch for an integral value uses the SDK's explicit double adapter. |
+| Go, PHP, Python or Rust double with an integral value, such as `7.0` | Avro `DoubleValue` | TypeScript `number` | The consumer sees `7`. Forwarding that `number` from TypeScript re-encodes it as `LongValue`. Forward the original envelope, or use the explicit double adapter, when the double branch must survive. |
+| TypeScript integral `number` outside ±(2^53−1) | Avro `DoubleValue` | Go `float64`, PHP `float`, Python `float`, Rust `f64` | The value was already a binary64 approximation in JavaScript. Send a `bigint` when the exact integer matters. |
+| TypeScript `Map<string, V>` | Avro `MapValue` | TypeScript plain object | Decoding never produces a `Map`. |
+| TypeScript Node.js `Buffer` | Avro `BytesValue` | TypeScript `Uint8Array` | Decoding never produces a `Buffer`. Wrap the result with `Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)` when a Node.js API needs one. |
 
 The Go codec applies its built-in RFC 3339 mapping to a `time.Time` value or
 destination. A Go decoder targeting `any` receives the string branch as
@@ -133,6 +210,18 @@ encoder raises:
   `unsupported_value_type` message names the model class)
 - Go `time.Duration` and other language-native duration or interval objects
   (adapt explicitly to the application's documented field representation).
+- TypeScript class instances, including those that define `toJSON`, such as
+  `Date`, `URL`, `Temporal` values and domain classes (the encoder does not call
+  `toJSON`; convert explicitly, for example with `date.toISOString()`)
+- TypeScript functions, symbols (as values or as property keys), and
+  `undefined` anywhere inside a value (an object property whose value is
+  `undefined` is refused rather than dropped)
+- TypeScript `Set`, `WeakMap`, `WeakSet`, `Promise`, `Error`, `RegExp`, boxed
+  primitives such as `new String("x")`, `ArrayBuffer`, `DataView`, and typed
+  arrays other than `Uint8Array` (failures cross the boundary through the
+  failure envelope, not as payload values)
+- TypeScript values with cycles, sparse arrays (arrays with holes), `NaN` and
+  `±Infinity`, and strings or map keys containing lone surrogates.
 
 Go reports stable call-site codes for invalid mappings:
 
@@ -144,9 +233,27 @@ Go reports stable call-site codes for invalid mappings:
 | Maps whose key type is neither `string` nor a named string type | `invalid_map_key` |
 | Implicit duration adaptation or a Go time offset with a seconds component | `unsupported_value_type` |
 
+TypeScript reports these stable call-site codes. It reuses Go's code wherever
+the meaning is the same:
+
+| Input | Code |
+| --- | --- |
+| A `bigint` outside the signed 64-bit range | `integer_overflow` |
+| `NaN` or either infinity | `non_finite_float` |
+| A string or map key containing a lone surrogate | `invalid_utf8_string` |
+| A `Map` with a key that is not a string, or an object with a symbol-keyed own property | `invalid_map_key` |
+| A value that contains itself | `cyclic_value` |
+| An array with a hole or with an own property that is not an index | `sparse_array` |
+| A class instance (with or without `toJSON`), function, symbol value, nested `undefined`, accessor property or any other unsupported built-in | `unsupported_value_type` |
+| Decoding a `LongValue` outside ±(2^53−1) in the default `number` mode | `unsafe_integer` |
+
+Only the last row is a decode-side code. Decoding a string that is not valid
+UTF-8 fails; the decoder never substitutes U+FFFD.
+
 A producer that does not adapt one of these values gets a synchronous
-`TypeError` (Python) or `InvalidArgumentException` with an
-`unsupported_value_type` diagnostic (PHP) at the call site. The producer-side
+`TypeError` (Python), an `InvalidArgumentException` with an
+`unsupported_value_type` diagnostic (PHP), or a codec error whose `code` is one
+of the codes above (TypeScript) at the call site. The producer-side
 error occurs before an envelope is written and never crosses the worker
 protocol; the workflow never advances on an unadapted value.
 
@@ -157,6 +264,49 @@ diagnostics. It is not raised for producer-side adaptation failures. This
 separation is intentional: the encode boundary is where a workflow author can
 choose how a language-specific shape is represented in durable history, while
 the decode exception reports that received history could not be consumed.
+
+## Decode limits
+
+Every SDK bounds decoding, so a compact hostile frame returns a typed codec
+error instead of exhausting the stack or memory. Binary Avro limits follow one
+shared rule. The top-level value, each array item, each map key and each map
+value count once toward the value limit. Wrapper records and union branches do
+not count. A container at depth `d` is refused when `d` is at least the depth
+limit, so a depth limit of 1 allows `[1]` but not `[[1]]`. An array or map block
+count larger than the bytes left in the payload is refused before any item is
+read. Protected plaintext over a limit reports `payload_plaintext_invalid`.
+
+| Limit | Go | PHP | Python | Rust | TypeScript |
+| --- | --- | --- | --- | --- | --- |
+| Binary Avro values per payload (default) | 1,048,576 | 1,048,576 | 1,048,576 | 1,048,576 | 1,048,576 |
+| Binary Avro nesting depth (default and ceiling; can be lowered, for example to 64) | 1,024 | 1,024 | 1,024 | 1,024 | 1,024 |
+| Avro JSON nesting depth and values (the Server's bounds) | 64 and 16,384 | 64 and 16,384 | 64 and 16,384 | 64 and 16,384 | 64 and 16,384 |
+| HTTP response body (default) | 16 MiB | 32 MiB | 128 MiB | 128 MiB | 32 MiB |
+
+| Refusal | Code |
+| --- | --- |
+| More values than the value limit | `avro_value_limit_exceeded` |
+| A block count larger than the remaining input | `avro_block_count_exceeds_input` |
+| Nesting past the depth limit, and other malformed block headers | `invalid_payload_framing` |
+
+The binary limits shipped in the
+[Go](https://github.com/durable-workflow/sdk-go/pull/412),
+[PHP](https://github.com/durable-workflow/sdk-php/pull/734),
+[Python](https://github.com/durable-workflow/sdk-python/pull/569) and
+[Rust](https://github.com/durable-workflow/sdk-rust/pull/578) SDKs. The
+TypeScript SDK implements them from its first release. Its decoder keeps an
+explicit stack and never recurses per nesting level, so the deepest allowed
+payload decodes on any JavaScript engine's default stack. It reads each
+response body as a stream and stops at the byte limit before decoding. The
+32 MiB default suits Edge runtimes with small memory limits, and an application
+can lower it.
+
+The TypeScript tracking issue names a nesting depth of 64 and 16,384 values.
+Those are the Server's Avro JSON bounds, which every SDK applies to Avro JSON
+documents. Binary Avro uses the shared defaults, so the TypeScript SDK can
+decode every history the other SDKs write. An application can lower the binary
+limits to 64 and 16,384, or further. No SDK decodes binary Avro deeper than
+1,024 levels.
 
 ## Test surfaces
 
@@ -185,6 +335,11 @@ The sample app's polyglot smoke is a release gate alongside the
 sdk-python integration tests: a regression in either is a release
 blocker for both packages.
 
+`sdk-typescript` codec tests must cover every TypeScript row, refusal code and
+decode limit above, and decode the shared golden vectors in
+`resources/protocol/avro-value-v1-golden.json` byte for byte, before the SDK
+enters the polyglot matrix.
+
 The [Go byte-slice change](https://github.com/durable-workflow/sdk-go/pull/15)
 adds the typed nil and empty bytes assertions. Go qualification needs
 byte-exact shared Avro fixtures and Go mapping cases
@@ -205,5 +360,5 @@ Operators of polyglot fleets SHOULD:
 - Audit search attributes and memos with the same categories. They
   cross the same payload boundary, and the same adapters apply.
 
-A fuller worked example, with side-by-side PHP and Python snippets, is
-in the public docs under `polyglot/codec-roundtrip`.
+The public [Avro Value protocol](https://durable-workflow.github.io/docs/polyglot/avro-value-protocol/)
+guide describes the wire frame and value policy that these mappings target.
