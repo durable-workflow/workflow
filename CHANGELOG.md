@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Surface stability contract 8 removes the drift between the PHP manifest and
+  the docs-site JSON mirror. `SurfaceStabilityContract` now loads
+  `resources/compatibility-contract.json`, pinned by `MIRROR_SHA256` and
+  published byte for byte as the docs mirror. The `authority_url` is the
+  canonical `https://durable-workflow.com/docs/compatibility/`. The
+  `worker_protocol.negotiation` block states what the native Server
+  advertises (1.20) instead of deriving it from
+  `WorkerProtocolVersion::VERSION`. The `official_sdks.package_compatibility`
+  entries no longer pin a shared `2.0.0-rc.5` product train: each names the
+  SDK package, its registry and its `client_compatibility.clients` key. The
+  `release_check` names the checks that run, not the retired
+  `scripts/check-compatibility-authority.js`. Conformance suite 49 tells
+  harnesses to load the published suite and surface stability JSON documents
+  instead of cluster-info entries the native Server doesn't serve.
+  ([server issue 1942](https://github.com/durable-workflow/server/issues/1942))
 - Surface stability contract 7: the `cluster_info_manifests` family now lists
   the manifests the native Server publishes from `GET /api/cluster/info`
   (`client_compatibility`, `control_plane`, `worker_protocol`,

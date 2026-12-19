@@ -7,7 +7,7 @@ namespace Workflow\V2\Support;
 /**
  * Canonical, machine-readable mirror of the platform-wide compatibility
  * and release-authority contract published at
- * https://durable-workflow.github.io/docs/2.0/compatibility.
+ * https://durable-workflow.com/docs/compatibility/.
  *
  * The doc page is the human-readable authority. This class is the same
  * contract in machine-readable form so that server endpoints, CI gates,
@@ -16,15 +16,23 @@ namespace Workflow\V2\Support;
  * or package metadata.
  *
  * The contract is published on the docs site, as that doc page and as
- * the JSON mirror at
- * https://durable-workflow.github.io/compatibility-contract.json. The
- * server does not re-export it from `GET /api/cluster/info`.
+ * the JSON mirror at https://durable-workflow.com/compatibility-contract.json.
+ * The package ships the same bytes at `resources/compatibility-contract.json`,
+ * pinned by MIRROR_SHA256; tests require manifest() to equal that document,
+ * and docs-site CI requires the mirror to be byte-identical to it. The
+ * server does not re-export the contract from `GET /api/cluster/info`.
+ *
+ * The contract describes the platform, whose server is the native Server.
+ * `surface_families.worker_protocol.negotiation` therefore states what the
+ * native Server advertises, not WorkerProtocolVersion::VERSION: this package
+ * can implement newer worker-protocol minors for its own worker bridge before
+ * the native Server advertises them.
  *
  * Adding a surface family, changing its stability level, changing the
  * patch/minor/major rules, or changing the diagnostic-vs-guaranteed
- * field rule is a contract change. Bump VERSION and align the doc page
- * and the JSON mirror in the same change. Removing a surface family is
- * a major change.
+ * field rule is a contract change. Bump VERSION and MIRROR_SHA256, and
+ * align the packaged JSON document, the doc page and the JSON mirror in the
+ * same change. Removing a surface family is a major change.
  *
  * @api Stable class surface.
  */
@@ -32,9 +40,19 @@ final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 7;
+    public const VERSION = 8;
 
-    public const AUTHORITY_URL = 'https://durable-workflow.github.io/docs/2.0/compatibility';
+    public const PACKAGE_CONTRACT_PATH = 'resources/compatibility-contract.json';
+
+    public const MIRROR_SHA256 = 'cdfc385cbfe314d44de81e0bdbee3b147aae7dd22cf0275ae2e46406cea47463';
+
+    public const AUTHORITY_URL = 'https://durable-workflow.com/docs/compatibility/';
+
+    /**
+     * The worker protocol version the native Server advertises in
+     * `worker_protocol.version` from `GET /api/cluster/info`.
+     */
+    public const NATIVE_SERVER_WORKER_PROTOCOL_VERSION = '1.20';
 
     public const STABILITY_FROZEN = 'frozen';
 
@@ -186,7 +204,7 @@ final class SurfaceStabilityContract
                 'authority_manifest' => 'worker_protocol',
                 'requires_protocol_header' => 'X-Durable-Workflow-Protocol-Version',
                 'breaking_change_release' => 'major',
-                'notes' => 'Includes the `worker_sessions` and `local_activities` runtime contracts published under `worker_protocol.server_capabilities` from `/api/cluster/info`. The native Server\'s `worker_protocol` holds only `version`, `server_capabilities`, and `negotiation`. PHP Server 2.x also published `external_execution_surface_contract`, `external_executor_config_contract`, `invocable_carrier_contract`, `external_task_input_contract`, and `external_task_result_contract`; the native Server publishes none of them. Each nested contract carries its own schema/version and may evolve independently per its own contract rules.',
+                'notes' => 'Includes the `worker_sessions` and `local_activities` runtime contracts published under `worker_protocol.server_capabilities` from `/api/cluster/info`. The native Server\'s `worker_protocol` holds only `version`, `server_capabilities`, and `negotiation`. PHP Server 2.x also published `external_execution_surface_contract`, `external_executor_config_contract`, `invocable_carrier_contract`, `external_task_input_contract`, and `external_task_result_contract`; the native Server publishes none of them. The `negotiation` block states the default admission the native Server advertises in `worker_protocol.version` and `worker_protocol.negotiation`. Each nested contract carries its own schema/version and may evolve independently per its own contract rules.',
                 'negotiation' => self::workerProtocolNegotiation(),
             ],
             'cli_json' => [
@@ -217,30 +235,21 @@ final class SurfaceStabilityContract
                 'package_compatibility' => [
                     'php_sdk' => [
                         'package' => 'durable-workflow/sdk',
-                        'release_line' => '2.0.0-rc.5',
-                        'product_train' => '2.0.0-rc.5',
-                        'supported_server_versions' => '2.0.0-rc.5',
-                        'worker_protocol_version' => '1.13',
-                        'control_plane_version' => '2',
+                        'registry' => 'packagist',
+                        'client_compatibility_key' => 'sdk-php',
                     ],
                     'python_sdk' => [
                         'package' => 'durable-workflow',
-                        'release_line' => '2.0.0-rc.5',
-                        'registry_version' => '2.0.0rc5',
-                        'product_train' => '2.0.0-rc.5',
-                        'supported_server_versions' => '2.0.0-rc.5',
-                        'worker_protocol_version' => '1.1',
-                        'control_plane_version' => '2',
+                        'registry' => 'pypi',
+                        'client_compatibility_key' => 'sdk-python',
                     ],
                     'rust_sdk' => [
                         'package' => 'durable-workflow',
-                        'release_line' => '2.0.0-rc.5',
-                        'product_train' => '2.0.0-rc.5',
-                        'supported_server_versions' => '2.0.0-rc.5',
-                        'worker_protocol_version' => '1.2',
-                        'control_plane_version' => '2',
+                        'registry' => 'crates.io',
+                        'client_compatibility_key' => 'sdk-rust',
                     ],
                 ],
+                'package_compatibility_rule' => 'Each official SDK ships on its own semver line; there is no shared product-train version. A Server publishes the SDK versions it supports in `client_compatibility.clients.<client_compatibility_key>.supported_versions` from `GET /api/cluster/info`, and the newest release of each SDK is listed in https://durable-workflow.com/stable-releases.json. This contract does not pin SDK versions.',
             ],
             'history_event_wire_formats' => [
                 'description' => 'The persisted shape of every row in `workflow_history_events` and `workflow_schedule_history_events`. Once a workflow writes an event, every future SDK that replays that workflow must decode the same field set.',
@@ -271,7 +280,7 @@ final class SurfaceStabilityContract
      */
     private static function workerProtocolNegotiation(): array
     {
-        [$major, $minor] = array_map('intval', explode('.', WorkerProtocolVersion::VERSION, 2));
+        [$major, $minor] = array_map('intval', explode('.', self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION, 2));
         $acceptedVersions = [];
 
         for ($candidateMinor = 0; $candidateMinor <= $minor; $candidateMinor++) {
@@ -280,7 +289,7 @@ final class SurfaceStabilityContract
 
         return [
             'advertised_version_path' => 'worker_protocol.version',
-            'default_advertised_version' => WorkerProtocolVersion::VERSION,
+            'default_advertised_version' => self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION,
             'request_header_rule' => 'same_major_and_minor_less_than_or_equal_to_advertised',
             'accepted_request_versions_by_default' => $acceptedVersions,
             'response_version' => 'advertised_version',
@@ -299,33 +308,31 @@ final class SurfaceStabilityContract
     private static function releaseCheck(): array
     {
         return [
-            'description' => 'Docs CI runs the machine compatibility checks; release reviewers confirm editorial alignment before publish.',
+            'description' => 'Workflow and docs-site CI run the machine checks below; release reviewers confirm editorial alignment before publish.',
             'gates' => [
+                'mirror_matches_workflow_manifest' => 'Docs CI verifies that `static/compatibility-contract.json` is byte-identical to `resources/compatibility-contract.json` on the main branch of `durable-workflow/workflow`; workflow CI verifies that file against `SurfaceStabilityContract::MIRROR_SHA256`.',
+                'protocol_spec_surface_families_declared' => 'Docs CI verifies that every entry in the platform protocol spec catalog names a surface family declared in this manifest.',
+                'worker_protocol_negotiation_aligned' => 'Docs CI verifies that the published worker-protocol OpenAPI document advertises the default version, accepted request versions, and fail-closed conditions in `surface_families.worker_protocol.negotiation`.',
                 'docs_authority_aligned' => 'Release reviewers confirm docs/compatibility.md lists every surface family in this manifest with the same stability level.',
                 'install_docs_aligned' => 'Release reviewers confirm docs/installation.md and package install snippets do not claim a stability level different from the one this manifest assigns to the relevant SDK.',
                 'package_metadata_aligned' => 'Release reviewers confirm package prerelease tags match the `stability_level` for the SDK family they belong to.',
-                'rust_sdk_protocol_authority_aligned' => 'Docs CI verifies the current Rust artifact release line, released crate metadata when available, server negotiation contract, worker-protocol OpenAPI and AsyncAPI, and published-crate validation workflow contract agree.',
                 'release_notes_aligned' => 'Release reviewers confirm release notes do not introduce stability claims that contradict this manifest.',
             ],
             'enforcement' => [
-                'machine' => 'Docs site CI runs scripts/check-compatibility-authority.js for the JSON, prerelease tuple, Rust, and worker-protocol contracts, then check-compatibility-authority.test.js for negotiation drift and successor-tuple token rendering. It does not treat editorial Markdown as machine contract data.',
-                'human' => 'Release reviewers confirm docs_authority_aligned, install_docs_aligned, package_metadata_aligned, and release_notes_aligned before tagging; those editorial checks are not performed by scripts/check-compatibility-authority.js.',
+                'machine' => 'Workflow CI pins `resources/compatibility-contract.json` to `SurfaceStabilityContract::MIRROR_SHA256`. Docs-site CI compares every workflow contract mirror under `static/` byte for byte with the workflow main branch, checks that the protocol spec catalog names only declared surface families, and checks the worker-protocol OpenAPI negotiation against this manifest. None of these checks read editorial Markdown.',
+                'human' => 'Release reviewers confirm docs_authority_aligned, install_docs_aligned, package_metadata_aligned, and release_notes_aligned before tagging; no script performs those editorial checks.',
                 'machine_commands' => [
-                    'node scripts/check-compatibility-authority.js',
-                    'node scripts/check-compatibility-authority.test.js',
+                    'durable-workflow/workflow: vendor/bin/phpunit tests/Unit/V2/SurfaceStabilityContractTest.php',
+                    'durable-workflow/durable-workflow.github.io: node scripts/check-workflow-contract-mirrors.js <workflow checkout>',
+                    'durable-workflow/durable-workflow.github.io: node scripts/check-platform-protocol-specs.js',
+                    'durable-workflow/durable-workflow.github.io: node scripts/check-worker-openapi-version.test.js',
                 ],
                 'machine_checks' => [
-                    'contract_shape_and_identity',
-                    'composer_prerelease_artifact_tuple',
-                    'rust_sdk_artifact_release_line',
-                    'rust_sdk_published_crate_metadata_when_available',
-                    'worker_protocol_negotiation_contract',
-                    'worker_protocol_openapi',
-                    'worker_protocol_asyncapi',
-                    'rust_sdk_published_crate_workflow_contract',
-                    'compatibility_page_successor_tuple_rendering',
+                    'mirror_matches_workflow_manifest',
+                    'protocol_spec_surface_families_declared',
+                    'worker_protocol_negotiation_aligned',
                 ],
-                'markdown_sources_checked' => ['docs/compatibility.md#component-versions (artifact tokens only)'],
+                'markdown_sources_checked' => [],
                 'human_checks' => [
                     'docs_authority_aligned',
                     'install_docs_aligned',

@@ -12668,7 +12668,7 @@ final class V2WorkflowTaskBridgeTest extends TestCase
                 JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
             ) . PHP_EOL;
             $fixturePath = dirname(__DIR__, 3)
-                . '/resources/conformance/suite-v48/fixtures/durable-selection-runtime-history.json';
+                . '/resources/conformance/suite-v49/fixtures/durable-selection-runtime-history.json';
             if (! is_file($fixturePath)) {
                 $this->fail('The canonical durable selection fixture has not been created.');
             }

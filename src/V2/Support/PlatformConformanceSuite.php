@@ -18,17 +18,20 @@ use Workflow\V2\Conformance\WorkerProtocolArtifactBindings;
  * release gates, and third-party harnesses all consume the same target,
  * category, and pass/fail semantics as the public docs site.
  *
- * @api Stable class surface consumed by the standalone workflow-server,
- * which re-exports the manifest from `GET /api/cluster/info` under the
- * `platform_conformance_suite` key.
+ * The packaged document is published byte for byte as
+ * https://durable-workflow.com/platform-conformance-contract.json. The native
+ * Server does not re-export it from `GET /api/cluster/info`; harnesses load
+ * the published document or a vendored copy.
+ *
+ * @api Stable class surface.
  */
 final class PlatformConformanceSuite
 {
     public const SCHEMA = 'durable-workflow.v2.platform-conformance.suite';
 
-    public const VERSION = 48;
+    public const VERSION = 49;
 
-    public const MIRROR_SHA256 = 'b71ad1a5fc9b1c39171b0c4aaa8696aa8f3a3317694d6e8fb811d368cfb28d3c';
+    public const MIRROR_SHA256 = '24173c2aa9e39bd154d564196e06045a288753fdda15a0204d577d3907713c60';
 
     public const RUNTIME_SOURCE_REVISION = '75dfd5c869823409ef3d6c4b009a7882159ae9a2';
 
@@ -65,7 +68,7 @@ final class PlatformConformanceSuite
 
     private const SUITE_SOURCE_DIRECTORY = 'resources/conformance/suite-v38/';
 
-    private const CURRENT_PROTOCOL_SPEC_DIRECTORY = 'resources/conformance/suite-v48/platform-protocol-specs/';
+    private const CURRENT_PROTOCOL_SPEC_DIRECTORY = 'resources/conformance/suite-v49/platform-protocol-specs/';
 
     private const RUNTIME_SOURCE_DIRECTORY = self::SUITE_SOURCE_DIRECTORY . 'platform-conformance/';
 
@@ -1120,7 +1123,7 @@ final class PlatformConformanceSuite
         if (
             preg_match('/\A[a-z0-9.-]+\.(?:json|ya?ml)\z/D', $filename) !== 1
             || preg_match(
-                '/\Aresources\/conformance\/suite-v(?:38|48)\/platform-(?:conformance|protocol-specs)\/'
+                '/\Aresources\/conformance\/suite-v(?:38|49)\/platform-(?:conformance|protocol-specs)\/'
                     . '[a-z0-9.-]+\.(?:json|ya?ml)\z/D',
                 $relativePath,
             ) !== 1

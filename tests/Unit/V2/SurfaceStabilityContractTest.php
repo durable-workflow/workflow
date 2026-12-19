@@ -6,21 +6,22 @@ namespace Tests\Unit\V2;
 
 use PHPUnit\Framework\TestCase;
 use Workflow\V2\Support\SurfaceStabilityContract;
+use Workflow\V2\Support\WorkerProtocolVersion;
 
 /**
  * Pins the platform-wide compatibility and release-authority contract
- * mirrored by `Workflow\V2\Support\SurfaceStabilityContract`. The
- * authority is published at
- * https://durable-workflow.github.io/docs/2.0/compatibility, with the
- * same manifest published as the docs-site JSON mirror. The server does
- * not re-export it from `GET /api/cluster/info`.
+ * loaded by `Workflow\V2\Support\SurfaceStabilityContract`. The
+ * authority is published at https://durable-workflow.com/docs/compatibility/,
+ * and `resources/compatibility-contract.json` is published byte for byte as
+ * the docs-site JSON mirror. The server does not re-export it from
+ * `GET /api/cluster/info`.
  *
  * Adding a surface family, changing a stability level, or changing the
- * patch/minor/major release rules is a contract change. Update the
- * `compatibility.md` page (durable-workflow.github.io), the static
- * `static/compatibility-contract.json` mirror, the per-package
+ * patch/minor/major release rules is a contract change. Update the packaged
+ * JSON document, the `compatibility.md` page (durable-workflow.github.io), the
+ * static `static/compatibility-contract.json` mirror, and the per-package
  * `docs/api-stability.md` references, and bump
- * `SurfaceStabilityContract::VERSION` in the same change.
+ * `SurfaceStabilityContract::VERSION` and `MIRROR_SHA256` in the same change.
  */
 final class SurfaceStabilityContractTest extends TestCase
 {
@@ -29,8 +30,25 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(7, $manifest['version']);
-        $this->assertSame('https://durable-workflow.github.io/docs/2.0/compatibility', $manifest['authority_url']);
+        $this->assertSame(8, $manifest['version']);
+        $this->assertSame('https://durable-workflow.com/docs/compatibility/', $manifest['authority_url']);
+    }
+
+    public function testManifestIsThePackagedDocumentPublishedAsTheDocsMirror(): void
+    {
+        $path = dirname(__DIR__, 3) . '/' . SurfaceStabilityContract::PACKAGE_CONTRACT_PATH;
+        $json = file_get_contents($path);
+
+        $this->assertIsString($json);
+        $this->assertSame(
+            SurfaceStabilityContract::MIRROR_SHA256,
+            hash('sha256', $json),
+            'Changing the contract requires a new reviewed digest and the same bytes in the docs-site mirror.',
+        );
+        $this->assertSame(
+            json_decode($json, true, 512, JSON_THROW_ON_ERROR),
+            SurfaceStabilityContract::manifest(),
+        );
     }
 
     public function testStabilityLevelsCoverFrozenStablePrereleaseExperimental(): void
@@ -188,24 +206,21 @@ final class SurfaceStabilityContractTest extends TestCase
         );
     }
 
-    public function testWorkerProtocolNegotiationIncludesRustProtocolAndFailsClosed(): void
+    public function testWorkerProtocolNegotiationStatesTheNativeServerAdmissionAndFailsClosed(): void
     {
         $manifest = SurfaceStabilityContract::manifest();
         $negotiation = $manifest['surface_families']['worker_protocol']['negotiation'];
 
         $this->assertSame('worker_protocol.version', $negotiation['advertised_version_path']);
-        $this->assertSame('1.23', $negotiation['default_advertised_version']);
+        $this->assertSame('1.20', $negotiation['default_advertised_version']);
         $this->assertSame(
             'same_major_and_minor_less_than_or_equal_to_advertised',
             $negotiation['request_header_rule'],
         );
-        $this->assertSame('1.0', $negotiation['accepted_request_versions_by_default'][0]);
-        $this->assertContains('1.2', $negotiation['accepted_request_versions_by_default']);
-        $this->assertSame('1.19', $negotiation['accepted_request_versions_by_default'][19]);
-        $this->assertSame('1.20', $negotiation['accepted_request_versions_by_default'][20]);
-        $this->assertSame('1.21', $negotiation['accepted_request_versions_by_default'][21]);
-        $this->assertSame('1.22', $negotiation['accepted_request_versions_by_default'][22]);
-        $this->assertSame('1.23', $negotiation['accepted_request_versions_by_default'][23]);
+        $this->assertSame(
+            array_map(static fn (int $minor): string => "1.{$minor}", range(0, 20)),
+            $negotiation['accepted_request_versions_by_default'],
+        );
         $this->assertSame('advertised_version', $negotiation['response_version']);
         $this->assertSame(
             ['missing_header', 'malformed_version', 'different_major', 'minor_greater_than_advertised'],
@@ -213,102 +228,101 @@ final class SurfaceStabilityContractTest extends TestCase
         );
     }
 
-    public function testOfficialSdkContractIncludesProductTrainPackageAuthorities(): void
+    public function testWorkerProtocolNegotiationDoesNotFollowThePackageWorkerProtocolVersion(): void
+    {
+        $negotiation = SurfaceStabilityContract::manifest()['surface_families']['worker_protocol']['negotiation'];
+
+        // The native Server is the platform's server, so the contract states
+        // what it advertises. This package may implement newer minors first.
+        $this->assertTrue(
+            version_compare($negotiation['default_advertised_version'], WorkerProtocolVersion::VERSION, '<='),
+            'the contract must not advertise a worker protocol newer than this package implements',
+        );
+        $this->assertStringContainsString(
+            'The `negotiation` block states the default admission the native Server advertises',
+            SurfaceStabilityContract::manifest()['surface_families']['worker_protocol']['notes'],
+        );
+    }
+
+    public function testOfficialSdkContractPointsAtServerPublishedVersionRanges(): void
     {
         $manifest = SurfaceStabilityContract::manifest();
         $officialSdks = $manifest['surface_families']['official_sdks'];
 
+        $this->assertSame('client_compatibility', $officialSdks['authority_manifest']);
         $this->assertSame(
             'README.md and composer metadata in `durable-workflow/sdk-php`',
             $officialSdks['per_package_contracts']['php_sdk'],
         );
-        $this->assertSame(
-            [
-                'package' => 'durable-workflow/sdk',
-                'release_line' => '2.0.0-rc.5',
-                'product_train' => '2.0.0-rc.5',
-                'supported_server_versions' => '2.0.0-rc.5',
-                'worker_protocol_version' => '1.13',
-                'control_plane_version' => '2',
-            ],
-            $officialSdks['package_compatibility']['php_sdk'],
-        );
-
-        $this->assertSame(
-            [
-                'package' => 'durable-workflow',
-                'release_line' => '2.0.0-rc.5',
-                'registry_version' => '2.0.0rc5',
-                'product_train' => '2.0.0-rc.5',
-                'supported_server_versions' => '2.0.0-rc.5',
-                'worker_protocol_version' => '1.1',
-                'control_plane_version' => '2',
-            ],
-            $officialSdks['package_compatibility']['python_sdk'],
-        );
-
         $this->assertSame(
             'README.md and `[package.metadata.durable-workflow]` in `durable-workflow/sdk-rust`',
             $officialSdks['per_package_contracts']['rust_sdk'],
         );
         $this->assertSame(
             [
-                'package' => 'durable-workflow',
-                'release_line' => '2.0.0-rc.5',
-                'product_train' => '2.0.0-rc.5',
-                'supported_server_versions' => '2.0.0-rc.5',
-                'worker_protocol_version' => '1.2',
-                'control_plane_version' => '2',
+                'php_sdk' => [
+                    'package' => 'durable-workflow/sdk',
+                    'registry' => 'packagist',
+                    'client_compatibility_key' => 'sdk-php',
+                ],
+                'python_sdk' => [
+                    'package' => 'durable-workflow',
+                    'registry' => 'pypi',
+                    'client_compatibility_key' => 'sdk-python',
+                ],
+                'rust_sdk' => [
+                    'package' => 'durable-workflow',
+                    'registry' => 'crates.io',
+                    'client_compatibility_key' => 'sdk-rust',
+                ],
             ],
-            $officialSdks['package_compatibility']['rust_sdk'],
+            $officialSdks['package_compatibility'],
         );
+
+        $rule = $officialSdks['package_compatibility_rule'];
+        $this->assertStringContainsString('its own semver line', $rule);
+        $this->assertStringContainsString(
+            '`client_compatibility.clients.<client_compatibility_key>.supported_versions`',
+            $rule,
+        );
+        $this->assertStringContainsString('https://durable-workflow.com/stable-releases.json', $rule);
+        $this->assertStringContainsString('This contract does not pin SDK versions.', $rule);
+
+        foreach ($officialSdks['package_compatibility'] as $sdk => $entry) {
+            foreach ([
+                'release_line',
+                'product_train',
+                'supported_server_versions',
+                'worker_protocol_version',
+            ] as $retired) {
+                $this->assertArrayNotHasKey($retired, $entry, "{$sdk} must not pin a shared product-train tuple");
+            }
+        }
     }
 
-    public function testReleaseCheckNamesEnforcementGates(): void
+    public function testReleaseCheckDescribesTheChecksThatRun(): void
     {
-        $manifest = SurfaceStabilityContract::manifest();
+        $check = SurfaceStabilityContract::manifest()['release_check'];
 
-        $check = $manifest['release_check'];
-        $this->assertArrayHasKey('docs_authority_aligned', $check['gates']);
-        $this->assertArrayHasKey('install_docs_aligned', $check['gates']);
-        $this->assertArrayHasKey('package_metadata_aligned', $check['gates']);
-        $this->assertArrayHasKey('rust_sdk_protocol_authority_aligned', $check['gates']);
-        $this->assertArrayHasKey('release_notes_aligned', $check['gates']);
-
-        $this->assertStringContainsString(
-            'check-compatibility-authority.js',
-            $check['enforcement']['machine'],
-            'docs CI must identify the machine compatibility checker',
-        );
-        $this->assertStringNotContainsString(
-            'walks docs/compatibility.md',
-            $check['enforcement']['machine'],
-            'machine enforcement must not claim prose-coupled compatibility checks',
-        );
         $this->assertSame(
             [
-                'node scripts/check-compatibility-authority.js',
-                'node scripts/check-compatibility-authority.test.js',
+                'mirror_matches_workflow_manifest',
+                'protocol_spec_surface_families_declared',
+                'worker_protocol_negotiation_aligned',
+                'docs_authority_aligned',
+                'install_docs_aligned',
+                'package_metadata_aligned',
+                'release_notes_aligned',
             ],
-            $check['enforcement']['machine_commands'],
+            array_keys($check['gates']),
         );
         $this->assertSame(
             [
-                'contract_shape_and_identity',
-                'composer_prerelease_artifact_tuple',
-                'rust_sdk_artifact_release_line',
-                'rust_sdk_published_crate_metadata_when_available',
-                'worker_protocol_negotiation_contract',
-                'worker_protocol_openapi',
-                'worker_protocol_asyncapi',
-                'rust_sdk_published_crate_workflow_contract',
-                'compatibility_page_successor_tuple_rendering',
+                'mirror_matches_workflow_manifest',
+                'protocol_spec_surface_families_declared',
+                'worker_protocol_negotiation_aligned',
             ],
             $check['enforcement']['machine_checks'],
-        );
-        $this->assertSame(
-            ['docs/compatibility.md#component-versions (artifact tokens only)'],
-            $check['enforcement']['markdown_sources_checked'],
         );
         $this->assertSame(
             [
@@ -318,6 +332,28 @@ final class SurfaceStabilityContractTest extends TestCase
                 'release_notes_aligned',
             ],
             $check['enforcement']['human_checks'],
+        );
+        $this->assertSame(
+            array_keys($check['gates']),
+            [...$check['enforcement']['machine_checks'], ...$check['enforcement']['human_checks']],
+            'every gate is either a machine check or a human check',
+        );
+        $this->assertSame(
+            [
+                'durable-workflow/workflow: vendor/bin/phpunit tests/Unit/V2/SurfaceStabilityContractTest.php',
+                'durable-workflow/durable-workflow.github.io: node scripts/check-workflow-contract-mirrors.js <workflow checkout>',
+                'durable-workflow/durable-workflow.github.io: node scripts/check-platform-protocol-specs.js',
+                'durable-workflow/durable-workflow.github.io: node scripts/check-worker-openapi-version.test.js',
+            ],
+            $check['enforcement']['machine_commands'],
+        );
+        $this->assertSame([], $check['enforcement']['markdown_sources_checked']);
+
+        $text = json_encode($check, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString(
+            'check-compatibility-authority',
+            $text,
+            'the docs site retired scripts/check-compatibility-authority.js',
         );
     }
 }

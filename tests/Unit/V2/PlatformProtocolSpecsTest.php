@@ -223,7 +223,7 @@ final class PlatformProtocolSpecsTest extends TestCase
     {
         $root = dirname(__DIR__, 3);
         $workerSpecPath = $root
-            . '/resources/conformance/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml';
+            . '/resources/conformance/suite-v49/platform-protocol-specs/worker-protocol-api.openapi.yaml';
         $workerSpec = Yaml::parseFile($workerSpecPath);
 
         $this->assertIsArray($workerSpec);
@@ -333,7 +333,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $protocol118 = Yaml::parseFile(
             $root . '/suite-v46/platform-protocol-specs/worker-protocol-api.openapi.yaml',
         );
-        $current = Yaml::parseFile($root . '/suite-v48/platform-protocol-specs/worker-protocol-api.openapi.yaml');
+        $current = Yaml::parseFile($root . '/suite-v49/platform-protocol-specs/worker-protocol-api.openapi.yaml');
 
         $this->assertIsArray($beta);
         $this->assertIsArray($protocol113);
@@ -453,7 +453,7 @@ final class PlatformProtocolSpecsTest extends TestCase
 
     public function testRuntimePreservesTheFrozenProtocol119MessageStreamContract(): void
     {
-        $root = dirname(__DIR__, 3) . '/resources/conformance/suite-v48/platform-protocol-specs';
+        $root = dirname(__DIR__, 3) . '/resources/conformance/suite-v49/platform-protocol-specs';
         $openApi = Yaml::parseFile($root . '/worker-protocol-api.openapi.yaml');
         $asyncApi = Yaml::parseFile($root . '/worker-protocol-stream.asyncapi.yaml');
 
@@ -569,7 +569,11 @@ final class PlatformProtocolSpecsTest extends TestCase
             $this->assertSame($runtime['durable_selection']['non_winners'], $selection['non_winner_lifecycle']);
         }
 
-        $this->assertSame(WorkerProtocolVersion::VERSION, $negotiation['default_advertised_version']);
+        // The surface stability contract states the native Server's advertised
+        // version, which this package may be ahead of.
+        $this->assertTrue(
+            version_compare($negotiation['default_advertised_version'], WorkerProtocolVersion::VERSION, '<='),
+        );
         foreach ($expectedVersions as $version) {
             $this->assertContains($version, $negotiation['accepted_request_versions_by_default']);
         }

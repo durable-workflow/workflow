@@ -7,7 +7,7 @@ manifest. The Workflow package ships the same bytes at
 `resources/sdk-neutrality-contract.json`, so release tools and third-party
 consumers do not need to inspect a PHP implementation class. The contract sits
 downstream of the public
-[`durable-workflow.v2.surface-stability.contract`](https://durable-workflow.github.io/compatibility-contract.json),
+[`durable-workflow.v2.surface-stability.contract`](https://durable-workflow.com/compatibility-contract.json),
 [`durable-workflow.v2.platform-protocol-specs.catalog`](https://durable-workflow.github.io/platform-protocol-specs.json),
 and
 [`durable-workflow.v2.platform-conformance.suite`](https://durable-workflow.github.io/platform-conformance-contract.json)
