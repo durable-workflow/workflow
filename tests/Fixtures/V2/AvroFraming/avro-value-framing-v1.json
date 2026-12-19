@@ -1,0 +1,26 @@
+{
+  "fixture_schema": "durable-workflow.avro-value-framing/v1",
+  "protocol": {"codec": "avro", "fingerprint": "e2a33dff55802237"},
+  "rule": "A frame holds exactly one Value datum. A decoder refuses bytes left over after the datum, and a datum cut short, with invalid_payload_framing, and never returns the part it could read.",
+  "valid": [
+    {"id": "string-late-child", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZA==", "avro_json": "{\"value\":{\"durable_workflow.protocol.StringValue\":{\"string\":\"late-child\"}}}"},
+    {"id": "long-seven", "wire_base64": "wwHioz3/VYAiNwQO", "avro_json": "{\"value\":{\"durable_workflow.protocol.LongValue\":{\"long\":7}}}"},
+    {"id": "bytes-three", "wire_base64": "wwHioz3/VYAiNwgGAQID", "avro_json": "{\"value\":{\"durable_workflow.protocol.BytesValue\":{\"bytes\":\"\\u0001\\u0002\\u0003\"}}}"},
+    {"id": "map-k-v", "wire_base64": "wwHioz3/VYAiNw4CAmsKAnYA", "avro_json": "{\"value\":{\"durable_workflow.protocol.MapValue\":{\"entries\":{\"k\":{\"value\":{\"durable_workflow.protocol.StringValue\":{\"string\":\"v\"}}}}}}}"},
+    {"id": "array-one", "wire_base64": "wwHioz3/VYAiNwwCBAIA", "avro_json": "{\"value\":{\"durable_workflow.protocol.ArrayValue\":{\"items\":[{\"value\":{\"durable_workflow.protocol.LongValue\":{\"long\":1}}}]}}}"}
+  ],
+  "invalid": [
+    {"id": "short-string-length-prefix", "wire_base64": "wwHioz3/VYAiNwoQbGF0ZS1jaGlsZA==", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 2, "note": "The string branch declares 8 bytes but 10 follow: a lenient reader returns \"late-chi\"."},
+    {"id": "short-bytes-length-prefix", "wire_base64": "wwHioz3/VYAiNwgEAQID", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 1, "note": "The bytes branch declares 2 bytes but 3 follow."},
+    {"id": "trailing-zero-after-string", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZAA=", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 1, "note": "One zero byte follows a complete string datum."},
+    {"id": "trailing-bytes-after-string", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZAAA", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 2, "note": "Two zero bytes follow a complete string datum."},
+    {"id": "second-datum-after-long", "wire_base64": "wwHioz3/VYAiNwQOBA4=", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 2, "note": "A second long datum follows the first in the same frame."},
+    {"id": "trailing-byte-after-map", "wire_base64": "wwHioz3/VYAiNw4CAmsKAnYAAA==", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 1, "note": "A zero byte follows the map's end-of-blocks marker."},
+    {"id": "trailing-byte-after-array", "wire_base64": "wwHioz3/VYAiNwwCBAIAAA==", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 1, "note": "A zero byte follows the array's end-of-blocks marker."},
+    {"id": "second-frame-after-null", "wire_base64": "wwHioz3/VYAiNwDDAeKjPf9VgCI3AA==", "error": "invalid_payload_framing", "cause": "trailing_bytes", "trailing_bytes": 11, "note": "A whole second single-object frame follows a complete null datum."},
+    {"id": "long-string-length-prefix", "wire_base64": "wwHioz3/VYAiNwoWbGF0ZS1jaGlsZA==", "error": "invalid_payload_framing", "cause": "truncated", "note": "The string branch declares 11 bytes but only 10 follow."},
+    {"id": "base64-nonzero-padding-bits", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZB==", "error": "invalid_payload_framing", "cause": "base64_text", "note": "The string-late-child frame with a padding bit set in the last base64 character. It decodes to the same bytes, but only the canonical spelling is a blob."},
+    {"id": "base64-trailing-newline", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZA==\n", "error": "invalid_payload_framing", "cause": "base64_text", "note": "The string-late-child blob followed by a line feed. A blob has no whitespace or line breaks."},
+    {"id": "base64-without-padding", "wire_base64": "wwHioz3/VYAiNwoUbGF0ZS1jaGlsZA", "error": "invalid_payload_framing", "cause": "base64_text", "note": "The string-late-child blob without its = padding."}
+  ]
+}

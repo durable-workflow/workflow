@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.codec-regression/v1",
+  "id": "avro-value-v1-noncanonical-base64-rejected",
+  "protocol": {
+    "codec": "avro",
+    "schema": "durable_workflow.protocol.Value",
+    "version": "1",
+    "fingerprint": "e2a33dff55802237"
+  },
+  "bindings": [
+    "php"
+  ],
+  "value": {
+    "type": "string",
+    "value": "late-child"
+  },
+  "framing": {
+    "encoding": "utf8-blob-text",
+    "wire_base64": "d3dIaW96My9WWUFpTndvVWJHRjBaUzFqYUdsc1pCPT0="
+  },
+  "failure_policy": {
+    "operation": "decode_reject",
+    "error": "invalid_payload_framing"
+  }
+}

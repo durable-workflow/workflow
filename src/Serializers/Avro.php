@@ -150,6 +150,15 @@ final class Avro implements SerializerInterface
                 'Encode the value with the Durable Workflow 2.0 fixed Avro Value schema and single-object framing; JSON is only the HTTP document transport.',
             );
         }
+        // Strict base64_decode() still skips whitespace, accepts missing padding
+        // and ignores padding bits; a blob is only the canonical text of its bytes.
+        if (base64_encode($bytes) !== $data) {
+            throw new CodecDecodeException(
+                'avro',
+                'invalid_payload_framing: Avro payload blob is not canonical base64.',
+                'Send the padded standard base64 text of the frame, with no whitespace.',
+            );
+        }
 
         $fingerprint = substr($bytes, 2, 8);
         $writerSchema = self::schemaForFingerprint($fingerprint);
