@@ -42,7 +42,7 @@ final class SdkNeutralityContractTest extends TestCase
         $manifest = SdkNeutralityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.sdk-neutrality.contract', $manifest['schema']);
-        $this->assertSame(7, $manifest['version']);
+        $this->assertSame(8, $manifest['version']);
         $this->assertSame(
             'https://github.com/durable-workflow/workflow/blob/main/docs/architecture/sdk-neutrality.md',
             $manifest['authority_doc'],
@@ -317,7 +317,7 @@ final class SdkNeutralityContractTest extends TestCase
             $rustConformance['scenario_ids'],
         );
 
-        $expectedDemandDriven = ['typescript_sdk', 'java_sdk', 'dotnet_sdk'];
+        $expectedDemandDriven = ['java_sdk', 'dotnet_sdk'];
         $this->assertSame($expectedDemandDriven, array_keys($policy['demand_driven']));
 
         foreach ($policy['demand_driven'] as $name => $entry) {
@@ -337,7 +337,7 @@ final class SdkNeutralityContractTest extends TestCase
     public function testGoSdkIsFirstPartyWithPublishedConformance(): void
     {
         $policy = SdkNeutralityContract::manifest()['sdk_breadth_policy'];
-        $this->assertSame([], $policy['approved_prototypes']);
+        $this->assertArrayNotHasKey('go_sdk', $policy['approved_prototypes']);
         $go = $policy['first_party']['go_sdk'];
 
         $this->assertSame('go', $go['language']);
@@ -373,6 +373,30 @@ final class SdkNeutralityContractTest extends TestCase
             'staged_patch_activation' => 'https://github.com/durable-workflow/workflow/issues/1379',
             'compiled_definition_identity' => 'https://github.com/durable-workflow/workflow/issues/1381',
         ], $go['protocol_contract_additions']);
+    }
+
+    public function testApprovedTypeScriptPrototypeRecordsOwnershipAndPendingConformance(): void
+    {
+        $policy = SdkNeutralityContract::manifest()['sdk_breadth_policy'];
+        $this->assertSame(['typescript_sdk'], array_keys($policy['approved_prototypes']));
+        $this->assertArrayNotHasKey('typescript_sdk', $policy['demand_driven']);
+        $this->assertArrayNotHasKey('typescript_sdk', $policy['first_party']);
+        $typescript = $policy['approved_prototypes']['typescript_sdk'];
+
+        $this->assertSame('typescript', $typescript['language']);
+        $this->assertSame(SdkNeutralityContract::POSTURE_APPROVED_PROTOTYPE, $typescript['posture']);
+        $this->assertSame('https://github.com/durable-workflow/sdk-typescript', $typescript['repository_url']);
+        $this->assertSame('@durable-workflow/sdk', $typescript['package']);
+        $this->assertSame('sdk-typescript', $typescript['owner']);
+        $this->assertStringContainsString(
+            'https://github.com/durable-workflow/.github/issues/763',
+            $typescript['adoption_signal']
+        );
+        $this->assertNotEmpty($typescript['maintenance_commitment']);
+        $this->assertSame([
+            'status' => 'pending',
+            'qualification_plan_url' => 'https://github.com/durable-workflow/.github/issues/763',
+        ], $typescript['conformance']);
     }
 
     public function testPostureVocabularyIsClosed(): void

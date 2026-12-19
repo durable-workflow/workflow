@@ -20,7 +20,7 @@ Durable ships four first-party SDKs: the Go `go.durable-workflow.com/sdk`
 module, the framework-neutral PHP `durable-workflow/sdk` package,
 Python `durable_workflow` package, and Rust `durable-workflow` crate. The
 `durable-workflow/workflow` package owns embedded Laravel execution and replay.
-TypeScript, Java, and .NET remain demand-driven.
+TypeScript is an approved prototype. Java and .NET remain demand-driven.
 
 Public contracts must work across those languages through the published wire
 protocol. Keeping the SDK roster narrow lets maintainers qualify each SDK
@@ -28,16 +28,18 @@ against the same replay and interoperability requirements.
 
 ## Scope
 
-- **Goal**. Public Durable contracts support future TypeScript, Java, and
-  .NET SDKs without a wire protocol redesign or a break in replay fixtures.
+- **Goal**. Public Durable contracts support the TypeScript prototype and
+  future Java and .NET SDKs without a wire protocol redesign or a break in
+  replay fixtures.
 - **Non-goal**: shipping additional first-party SDKs. Breadth is
   demand-driven. New first-party SDKs are added only when adoption
   signal justifies the maintenance commitment.
 - **Present priority**: Python is the highest-value non-PHP SDK. It
   exists today and is treated as a parity-coverage priority surface.
-- **Future posture**. TypeScript, Java, .NET, and other languages are
-  demand-driven. The published spec catalog and standard HTTP and JSON tooling
-  must be enough to implement a client in each language.
+- **Future posture**. Java, .NET, and other languages are demand-driven, and
+  TypeScript is an approved prototype. The published spec catalog and
+  standard HTTP and JSON tooling must be enough to implement a client in each
+  language.
 
 The machine-readable contract enumerates these as `posture` values on each
 language entry and on the `expansion_criteria` map.
@@ -112,10 +114,20 @@ the official-SDK roster:
   and Python. Its worker, client, failure, and cold-restart replay coverage is
   enumerated by scenario ID in the public
   [`signal_query_runtime_contract` catalog](https://durable-workflow.github.io/platform-conformance/signal-query-runtime-scenarios.json).
-- `approved_prototypes` is empty. A prototype SDK that has an owner but no
-  published conformance scenarios yet is recorded there with posture
-  `approved_prototype`.
-- `demand_driven.typescript_sdk`, `java_sdk`, `dotnet_sdk`:
+- `approved_prototypes.typescript_sdk` has posture `approved_prototype`. A
+  prototype SDK that has an owner but no published conformance scenarios yet
+  is recorded there. The operator approved a first-party TypeScript SDK on
+  2026-12-19 in the
+  [TypeScript SDK tracking issue](https://github.com/durable-workflow/.github/issues/763),
+  to start once the Server correctness, payload hardening and four-SDK parity
+  gates closed. The entry records `github.com/durable-workflow/sdk-typescript`
+  as the repository and `@durable-workflow/sdk` as the npm package. The
+  `sdk-typescript` maintainer owns qualification and keeps the SDK represented
+  in the conformance harness, protocol-spec catalog, and release authority
+  manifest. Published conformance scenarios are pending in that issue's
+  phased plan; the entry moves to `first_party` when they are published, as
+  Go's did.
+- `demand_driven.java_sdk`, `dotnet_sdk`:
   posture `demand_driven`. No first-party SDK exists. Public contracts
   must remain implementable in those languages without protocol
   redesign.
