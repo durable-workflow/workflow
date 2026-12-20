@@ -60,7 +60,7 @@ contract:
   unattended.
 
 If you need either shape, the topology itself is the product risk and lands
-under [support-led design](https://durable-workflow.com/docs/2.0/support).
+under [support-led design](https://durable-workflow.com/docs/support/).
 
 ## Data Authority And Replication
 
@@ -252,7 +252,7 @@ are separate contracts:
   history record. RPO is the replication lag at the failure instant;
   RTO is operator runbook execution time.
 - **The recovery packet** described in
-  [Operator Operating Envelope](https://durable-workflow.com/docs/2.0/operator-operating-envelope)
+  [Operator Operating Envelope](https://durable-workflow.com/docs/operator-operating-envelope/)
   remains required. Multi-region operation adds replication-lag SLO,
   promotion-runbook latency, last successful failover rehearsal date,
   and the fencing procedure for the recovered primary to that packet.
@@ -273,7 +273,7 @@ The self-serve multi-region contract above does **not** cover:
   failover automation.
 
 These remain
-[support-led](https://durable-workflow.com/docs/2.0/support) because the
+[support-led](https://durable-workflow.com/docs/support/) because the
 shape of the topology is part of the product risk.
 
 ## Operator Pre-Flight

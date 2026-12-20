@@ -407,5 +407,5 @@ Operators of polyglot fleets SHOULD:
 - Audit search attributes and memos with the same categories. They
   cross the same payload boundary, and the same adapters apply.
 
-The public [Avro Value protocol](https://durable-workflow.github.io/docs/polyglot/avro-value-protocol/)
+The public [Avro Value protocol](https://durable-workflow.com/docs/polyglot/avro-value-protocol/)
 guide describes the wire frame and value policy that these mappings target.

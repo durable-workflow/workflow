@@ -41,7 +41,7 @@ It does not cover:
 - regional disaster recovery (see [`docs/deployment/multi-region.md`](multi-region.md));
 - the rolling-upgrade contract for moving between server image versions
   (see `docs/architecture/rollout-safety.md` and the public
-  [Rolling Upgrades](https://durable-workflow.github.io/docs/2.0/rolling-upgrades)
+  [Rolling Upgrades](https://durable-workflow.com/docs/rolling-upgrades/)
   guide);
 - active/active multi-writer database topologies or RPO=0 replication
   primitives, which remain support-led;
@@ -223,7 +223,7 @@ contract's degraded-mode behavior applies directly:
   budget" mode: a configured admission budget that depends on a missing
   cache lock degrades to allowing the call rather than blocking it.
   This is the explicit
-  [task queue admission](https://durable-workflow.github.io/docs/2.0/polyglot/task-queue-admission)
+  [task queue admission](https://durable-workflow.com/docs/polyglot/task-queue-admission/)
   contract — admission is acceleration over a workflow-level lock the
   engine already enforces in the durable substrate, so a brief
   acceleration outage does not expose downstream services to traffic
@@ -480,7 +480,7 @@ recovery packet.
 A deployment that claims this single-region HA contract MUST have
 rehearsed the failover events the contract covers and recorded the
 evidence in the recovery packet defined in the public
-[Operator Operating Envelope](https://durable-workflow.github.io/docs/2.0/operator-operating-envelope).
+[Operator Operating Envelope](https://durable-workflow.com/docs/operator-operating-envelope/).
 At minimum the rehearsal MUST prove:
 
 - a managed-database failover completes without acknowledged-write
