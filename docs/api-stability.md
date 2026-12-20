@@ -37,7 +37,7 @@ surface has *which* machine-readable spec, *what format* the spec uses,
 - <https://durable-workflow.com/docs/platform-protocol-specs/>
 - machine-readable catalog:
   <https://durable-workflow.github.io/platform-protocol-specs.json>, schema
-  `durable-workflow.v2.platform-protocol-specs.catalog`, version `19`.
+  `durable-workflow.v2.platform-protocol-specs.catalog`, version `20`.
 - in-process source: `Workflow\V2\Support\PlatformProtocolSpecs`. The
   native Server does not re-export the catalog from `GET /api/cluster/info`.
 
