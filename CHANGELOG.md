@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Protocol-spec catalog 20. The published `history_event_payloads` schema
+  lists all 86 event types: the 84 a native Server history can hold, and
+  `ActivityOutcomeRejected` and `ServiceOperationScheduled`, which this
+  package writes and the native Server carries on import. Before, it listed
+  56. Each of the 28 types the native Server writes beyond those 56 gets its
+  payload keys pinned under `$defs.payloads`. The catalog entries are
+  unchanged; every published spec artifact names catalog 20. Pinned
+  conformance artifacts are unchanged.
+  ([docs issue 890](https://github.com/durable-workflow/durable-workflow.github.io/issues/890))
 - The surface stability contract's `install_docs_aligned` release gate names
   the docs-site quickstart and the SDK guides' install sections instead of
   `docs/installation.md`, which the docs site no longer has. The gate text is
