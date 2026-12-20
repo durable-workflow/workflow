@@ -2,7 +2,7 @@
 
 This document records the package-side mirror for the Durable Workflow
 **platform conformance suite**. The public authority is the docs-site
-[Platform Conformance Suite](https://durable-workflow.github.io/docs/2.0/platform-conformance),
+[Platform Conformance Suite](https://durable-workflow.com/docs/platform-conformance/),
 which defines the conformance target matrix, reusable fixture catalog,
 harness contract, pass / fail rules, and release gates that make a
 "compatibility" claim executable rather than prose.

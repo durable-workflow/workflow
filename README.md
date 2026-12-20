@@ -207,13 +207,13 @@ Server or Cloud does not reinterpret existing embedded history.
 
 ## Learn More
 
-- [Embedded installation](https://durable-workflow.com/docs/2.0/installation/)
-- [Embedded feature guides](https://durable-workflow.com/docs/2.0/category/embedded/)
+- [Embedded installation](#install)
+- [Move a Laravel app to service mode](https://durable-workflow.com/docs/laravel-adoption/)
 - [Embedded live execution](docs/workflow/embedded-live-execution.md)
 - [Embedded activity leases](docs/workflow/embedded-activity-leases.md)
-- [Configuration reference](https://durable-workflow.com/docs/2.0/configuration/options/)
-- [Deployment modes](https://durable-workflow.com/docs/2.0/polyglot/deployment-modes/)
-- [Monitoring with Waterline](https://durable-workflow.com/docs/2.0/monitoring/)
+- [Configuration reference](src/config/workflows.php)
+- [Deployment modes](https://durable-workflow.com/docs/polyglot/deployment-modes/)
+- [Monitoring with Waterline](https://durable-workflow.com/docs/monitoring/#embedded-laravel)
 - [Runnable embedded Sample App](https://github.com/durable-workflow/sample-app/tree/181454c522448ea756ef1dc4e40137585f296ce2)
 
 Questions and design discussions are welcome in

@@ -12,7 +12,7 @@ The server-side validation contract — distribution, CI harness, recovery
 packet additions — lives at
 [`durable-workflow/server` `docs/helm-validation.md`](https://github.com/durable-workflow/server/blob/main/docs/helm-validation.md).
 The public deployment-matrix entry lives at
-[`durable-workflow.github.io/docs/deployment.md`](https://durable-workflow.github.io/docs/2.0/deployment).
+[`durable-workflow.github.io/docs/deployment.md`](https://durable-workflow.com/docs/deployment/).
 
 This document is the engine-side anchor those three reference.
 
@@ -23,7 +23,7 @@ engine guarantees the chart inherits are exactly the engine guarantees of
 the underlying small-cluster shape and the raw-Kubernetes shape:
 
 * The
-  [single-region high-availability and failover contract](https://durable-workflow.github.io/docs/2.0/deployment#single-region-high-availability-and-failover)
+  [single-region high-availability and failover contract](https://durable-workflow.com/docs/deployment/#single-region-high-availability-and-failover)
   applies, with no relaxation, when the chart is configured to preserve
   the readiness, singleton-scheduler, and shared-substrate invariants in
   that contract.
@@ -33,7 +33,7 @@ the underlying small-cluster shape and the raw-Kubernetes shape:
   scheduler/maintenance runner, stateless API replicas behind a load
   balancer, and externally-scaled workers.
 * The
-  [active/passive multi-region contract](https://durable-workflow.github.io/docs/2.0/deployment#activepassive-multi-region)
+  [active/passive multi-region contract](https://durable-workflow.com/docs/deployment/#activepassive-multi-region)
   layers on top of the chart in the same way it layers on top of the raw
   manifests: one active region's chart release is the active small-cluster
   shape; the standby region's chart release is idle until promotion.
@@ -107,7 +107,7 @@ the correctness substrate and Redis is the acceleration layer
 Both are operator-owned services. Bundling them inside the chart would
 silently move them into the chart's lifecycle, break the recovery-packet
 contract from the
-[Operator Operating Envelope](https://durable-workflow.github.io/docs/2.0/operator-operating-envelope),
+[Operator Operating Envelope](https://durable-workflow.com/docs/operator-operating-envelope/),
 and introduce a class of upgrade failures that have nothing to do with
 the engine.
 
@@ -164,7 +164,7 @@ and small-cluster shapes:
 - active/active multi-writer database topologies;
 - automatic or hands-free regional failover (active/passive with
   operator-driven failover stays the
-  [active/passive multi-region](https://durable-workflow.github.io/docs/2.0/deployment#activepassive-multi-region)
+  [active/passive multi-region](https://durable-workflow.com/docs/deployment/#activepassive-multi-region)
   contract);
 - duplicate scheduler/maintenance runners as a steady-state topology;
 - engine-enforced region-pinned task queues as a routing axis;
@@ -172,7 +172,7 @@ and small-cluster shapes:
   OpenShift) — the chart targets the upstream Kubernetes contract;
 - broad "five-nines" or "zero-downtime" SLA promises beyond the bounded
   recovery times in the
-  [single-region HA contract](https://durable-workflow.github.io/docs/2.0/deployment#single-region-high-availability-and-failover).
+  [single-region HA contract](https://durable-workflow.com/docs/deployment/#single-region-high-availability-and-failover).
 
 The engine's single statement on Helm: it is a *self-serve install,
 upgrade, and rollback contract for the small-cluster and raw-Kubernetes

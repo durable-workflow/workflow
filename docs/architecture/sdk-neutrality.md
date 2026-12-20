@@ -205,6 +205,6 @@ changing the official-SDK breadth policy is a contract change. Bump the
 manifest version, update this guide, the packaged
 `resources/sdk-neutrality-contract.json` authority, its byte-equivalent
 [public JSON mirror](https://durable-workflow.github.io/sdk-neutrality-contract.json),
-the [public SDK-neutrality guide](https://durable-workflow.github.io/docs/2.0/sdk-neutrality),
+the [public SDK-neutrality guide](https://durable-workflow.com/docs/sdk-neutrality/),
 and the per-package stability documents in the same change. Removing a
 neutrality rule or audit step is a major change.

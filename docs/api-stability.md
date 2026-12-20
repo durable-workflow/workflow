@@ -34,7 +34,7 @@ The companion platform-wide normative protocol-spec catalog — *which*
 surface has *which* machine-readable spec, *what format* the spec uses,
 *who owns* it, and *where consumers resolve it* — is published at:
 
-- <https://durable-workflow.github.io/docs/2.0/platform-protocol-specs>
+- <https://durable-workflow.com/docs/platform-protocol-specs/>
 - machine-readable catalog:
   <https://durable-workflow.github.io/platform-protocol-specs.json>, schema
   `durable-workflow.v2.platform-protocol-specs.catalog`, version `19`.
