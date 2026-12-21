@@ -160,7 +160,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $authority = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 
         $this->assertSame($authority, PlatformConformanceSuite::manifest());
-        $this->assertSame(49, $authority['version']);
+        $this->assertSame(50, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::VERSION, $authority['version']);
         $this->assertSame(PlatformConformanceSuite::SCHEMA, $authority['schema']);
         $this->assertSame(SurfaceStabilityContract::SCHEMA, $authority['surface_stability_authority']);
@@ -218,6 +218,11 @@ final class PlatformConformanceSuiteTest extends TestCase
                 . 'static/platform-protocol-specs/',
             PlatformConformanceSuite::PROTOCOL_SOURCE_REVISION,
         );
+        $historyEventPayloadsResolver = sprintf(
+            'https://raw.githubusercontent.com/durable-workflow/durable-workflow.github.io/%s/'
+                . 'static/platform-protocol-specs/history-event-payloads.schema.json',
+            PlatformConformanceSuite::HISTORY_EVENT_PAYLOADS_SOURCE_REVISION,
+        );
 
         foreach ($manifest['fixture_catalog'] as $category) {
             if ($category['status'] !== PlatformConformanceSuite::CATEGORY_STATUS_STABLE) {
@@ -240,6 +245,11 @@ final class PlatformConformanceSuiteTest extends TestCase
                             . 'resources/conformance/suite-v38/platform-conformance/'
                             . '[a-z0-9.-]+\.json$#',
                         $source['resolver_url'],
+                    );
+                } elseif ($source['resolver_url'] === $historyEventPayloadsResolver) {
+                    $this->assertSame(
+                        'durable-workflow.v2.history-event-payloads@catalog-20',
+                        $source['artifact_id'],
                     );
                 } elseif (str_starts_with(
                     $source['resolver_url'],
@@ -389,14 +399,14 @@ final class PlatformConformanceSuiteTest extends TestCase
             $currentApi['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v49/platform-protocol-specs/worker-protocol-api.openapi.yaml',
+                $root . '/resources/conformance/suite-v50/platform-protocol-specs/worker-protocol-api.openapi.yaml',
             ),
         );
         $this->assertSame(
             $currentStream['sha256'],
             'sha256:' . hash_file(
                 'sha256',
-                $root . '/resources/conformance/suite-v49/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
+                $root . '/resources/conformance/suite-v50/platform-protocol-specs/worker-protocol-stream.asyncapi.yaml',
             ),
         );
     }
@@ -600,7 +610,7 @@ final class PlatformConformanceSuiteTest extends TestCase
         $identity = PlatformArtifactSourceIdentity::fromManifest(PlatformConformanceSuite::manifest());
 
         $this->assertSame(
-            'resources/conformance/suite-v49/platform-protocol-specs/history-export-bundle.schema.json',
+            'resources/conformance/suite-v50/platform-protocol-specs/history-export-bundle.schema.json',
             $identity['carrier_path'],
         );
         $this->assertSame(
@@ -700,8 +710,8 @@ final class PlatformConformanceSuiteTest extends TestCase
             'packaged carrier path drift' => static function (array &$manifest): void {
                 $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'] =
                     str_replace(
+                        'suite-v50',
                         'suite-v49',
-                        'suite-v48',
                         $manifest['source_dependencies']['history-export-bundle.schema.json']['source_path'],
                     );
             },
@@ -1071,6 +1081,34 @@ final class PlatformConformanceSuiteTest extends TestCase
         foreach (['surface_stability_contract', 'platform_conformance_suite', 'cluster_info entries'] as $retired) {
             $this->assertStringNotContainsString($retired, $loadManifest);
         }
+    }
+
+    public function testHistoryReplayBundlesPinTheCatalog20HistoryEventPayloadSchema(): void
+    {
+        $sources = PlatformConformanceSuite::manifest()['fixture_catalog']['history_replay_bundles']['sources'];
+        $payloadSources = array_values(array_filter(
+            $sources,
+            static fn (array $source): bool => str_starts_with(
+                $source['artifact_id'],
+                'durable-workflow.v2.history-event-payloads@',
+            ),
+        ));
+
+        $this->assertCount(1, $payloadSources);
+        $this->assertSame('durable-workflow.v2.history-event-payloads@catalog-20', $payloadSources[0]['artifact_id']);
+        $this->assertSame(
+            'https://raw.githubusercontent.com/durable-workflow/durable-workflow.github.io/'
+                . PlatformConformanceSuite::HISTORY_EVENT_PAYLOADS_SOURCE_REVISION
+                . '/static/platform-protocol-specs/history-event-payloads.schema.json',
+            $payloadSources[0]['resolver_url'],
+        );
+
+        $carrier = dirname(__DIR__, 3)
+            . '/resources/conformance/suite-v50/platform-protocol-specs/history-event-payloads.schema.json';
+        $this->assertSame('sha256:' . hash_file('sha256', $carrier), $payloadSources[0]['sha256']);
+
+        $schema = json_decode((string) file_get_contents($carrier), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(20, $schema['x-durable-workflow-catalog-version']);
     }
 
     public function testHistoricalReleaseGateCompatibilityNamesRemainDeclared(): void

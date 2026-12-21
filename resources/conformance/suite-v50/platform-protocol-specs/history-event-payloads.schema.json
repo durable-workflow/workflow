@@ -1,0 +1,2553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "durable-workflow.v2.history-event-payloads",
+  "title": "Durable Workflow history event payloads",
+  "description": "Normative JSON Schema set for the persisted workflow_history_events and workflow_schedule_history_events payload surface. The top-level schema validates a history event record; the payload object remains event-type specific and frozen for replay compatibility. Unknown additive payload keys may be ignored, but removing, renaming, narrowing, or repurposing an existing key is a protocol break. New incompatible shapes must be introduced as parallel event types. For the event types under $defs.payloads, allOf pins the types of the payload keys the native Server writes and requires the keys that every native Server and PHP package writer records; other event types' payloads stay open objects.",
+  "type": "object",
+  "x-durable-workflow-catalog-entry": "history_event_payloads",
+  "x-durable-workflow-catalog-schema": "durable-workflow.v2.platform-protocol-specs.catalog",
+  "x-durable-workflow-catalog-version": 20,
+  "x-durable-workflow-evolution-rule": "parallel_primitive_only",
+  "x-durable-workflow-object-families": [
+    {
+      "name": "workflow_history_events",
+      "owner_repo": "durable-workflow/workflow"
+    },
+    {
+      "name": "workflow_schedule_history_events",
+      "owner_repo": "durable-workflow/workflow"
+    }
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": ["string", "null"],
+      "description": "Stable event id when the record comes from the database."
+    },
+    "workflow_run_id": {
+      "type": ["string", "null"],
+      "description": "Null on a schedule history event, which belongs to no run."
+    },
+    "workflow_schedule_id": {
+      "type": ["string", "null"]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_type": {
+      "$ref": "#/$defs/historyEventType"
+    },
+    "type": {
+      "$ref": "#/$defs/historyEventType",
+      "description": "Exported aliases may use type instead of event_type."
+    },
+    "payload": {
+      "$ref": "#/$defs/eventPayload"
+    },
+    "recorded_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "workflow_command_id": {
+      "type": ["string", "null"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ChildWorkflowAwaited"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ChildWorkflowAwaited"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ChildWorkflowAwaited"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ExternalSignalRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ExternalSignalRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ExternalSignalRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ExternalSignalDelivered"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ExternalSignalDelivered"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ExternalSignalDelivered"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ExternalSignalFailed"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ExternalSignalFailed"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ExternalSignalFailed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ChildCancellationRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ChildCancellationRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ChildCancellationRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ChildCancellationResolved"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ChildCancellationResolved"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ChildCancellationResolved"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ServiceCallStarted"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ServiceCallStarted"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ServiceCallStarted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ServiceCallCompleted"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ServiceCallCompleted"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ServiceCallCompleted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ServiceCallFailed"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ServiceCallFailed"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ServiceCallFailed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ServiceCallCancelled"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ServiceCallCancelled"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ServiceCallCancelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ConditionWaitCancelled"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ConditionWaitCancelled"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ConditionWaitCancelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SignalWaitCancelled"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SignalWaitCancelled"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SignalWaitCancelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SignalRejected"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SignalRejected"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SignalRejected"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CooperativeCancellationRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CooperativeCancellationRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CooperativeCancellationRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CooperativeCancellationDelivered"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CooperativeCancellationDelivered"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CooperativeCancellationDelivered"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CancellationScopeOpened"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CancellationScopeOpened"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CancellationScopeOpened"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ScopeCancellationRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ScopeCancellationRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ScopeCancellationRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CancellationScopeRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CancellationScopeRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CancellationScopeRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CancellationScopeDeliveryPrepared"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CancellationScopeDeliveryPrepared"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CancellationScopeDeliveryPrepared"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CancellationScopeDelivered"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CancellationScopeDelivered"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CancellationScopeDelivered"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "CancellationScopeRequestConflicted"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "CancellationScopeRequestConflicted"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/CancellationScopeRequestConflicted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ActivityCancellationAcknowledged"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ActivityCancellationAcknowledged"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ActivityCancellationAcknowledged"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SdkBehaviorFlagsActivated"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SdkBehaviorFlagsActivated"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SdkBehaviorFlagsActivated"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SelectionCandidateReady"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SelectionCandidateReady"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SelectionCandidateReady"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SelectionResolved"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SelectionResolved"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SelectionResolved"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "SelectionOperationCancelled"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "SelectionOperationCancelled"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/SelectionOperationCancelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "WorkflowTimeoutCleanupStarted"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "WorkflowTimeoutCleanupStarted"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/WorkflowTimeoutCleanupStarted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["event_type"],
+            "properties": {
+              "event_type": {
+                "const": "ParentCloseCancellationRequested"
+              }
+            }
+          },
+          {
+            "not": {
+              "required": ["event_type"]
+            },
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "const": "ParentCloseCancellationRequested"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payloads/ParentCloseCancellationRequested"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "eventPayload": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Event-type-specific payload. Stable event types freeze all already documented keys. Consumers must ignore unknown additive keys."
+    },
+    "historyEventType": {
+      "type": "string",
+      "enum": [
+        "StartAccepted",
+        "StartRejected",
+        "WorkflowStarted",
+        "WorkflowContinuedAsNew",
+        "ChildWorkflowScheduled",
+        "ChildRunStarted",
+        "ChildRunCompleted",
+        "ChildRunFailed",
+        "ChildRunCancelled",
+        "ChildRunTerminated",
+        "ConditionWaitOpened",
+        "ConditionWaitSatisfied",
+        "ConditionWaitTimedOut",
+        "SignalWaitOpened",
+        "SignalReceived",
+        "SignalApplied",
+        "UpdateAccepted",
+        "UpdateRejected",
+        "UpdateApplied",
+        "UpdateCompleted",
+        "RepairRequested",
+        "CancelRequested",
+        "WorkflowCancelled",
+        "TerminateRequested",
+        "WorkflowTerminated",
+        "ArchiveRequested",
+        "WorkflowArchived",
+        "ActivityScheduled",
+        "ActivityStarted",
+        "ActivityHeartbeatRecorded",
+        "ActivityRetryScheduled",
+        "ActivityCompleted",
+        "ActivityFailed",
+        "ActivityCancelled",
+        "ActivityTimedOut",
+        "FailureHandled",
+        "SideEffectRecorded",
+        "VersionMarkerRecorded",
+        "TimerScheduled",
+        "TimerFired",
+        "TimerCancelled",
+        "SearchAttributesUpserted",
+        "MemoUpserted",
+        "WorkflowTimedOut",
+        "WorkflowCompleted",
+        "WorkflowFailed",
+        "ParentClosePolicyApplied",
+        "ParentClosePolicyFailed",
+        "MessageCursorAdvanced",
+        "ScheduleCreated",
+        "SchedulePaused",
+        "ScheduleResumed",
+        "ScheduleUpdated",
+        "ScheduleTriggered",
+        "ScheduleDeleted",
+        "ScheduleTriggerSkipped",
+        "ChildWorkflowAwaited",
+        "ExternalSignalRequested",
+        "ExternalSignalDelivered",
+        "ExternalSignalFailed",
+        "ChildCancellationRequested",
+        "ChildCancellationResolved",
+        "ServiceCallStarted",
+        "ServiceCallCompleted",
+        "ServiceCallFailed",
+        "ServiceCallCancelled",
+        "ConditionWaitCancelled",
+        "SignalWaitCancelled",
+        "SignalRejected",
+        "CooperativeCancellationRequested",
+        "CooperativeCancellationDelivered",
+        "CancellationScopeOpened",
+        "ScopeCancellationRequested",
+        "CancellationScopeRequested",
+        "CancellationScopeDeliveryPrepared",
+        "CancellationScopeDelivered",
+        "CancellationScopeRequestConflicted",
+        "ActivityCancellationAcknowledged",
+        "SdkBehaviorFlagsActivated",
+        "SelectionCandidateReady",
+        "SelectionResolved",
+        "SelectionOperationCancelled",
+        "WorkflowTimeoutCleanupStarted",
+        "ParentCloseCancellationRequested",
+        "ActivityOutcomeRejected",
+        "ServiceOperationScheduled"
+      ]
+    },
+    "payloads": {
+      "ChildWorkflowAwaited": {
+        "type": "object",
+        "description": "A selection that awaits a child workflow names the child it now waits on.",
+        "additionalProperties": true,
+        "properties": {
+          "selection_handle": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "selection_group_id",
+              "operation_identity",
+              "member_base_sequence",
+              "member_size",
+              "await_position",
+              "status"
+            ],
+            "properties": {
+              "selection_group_id": {
+                "type": "string"
+              },
+              "operation_identity": {
+                "type": "string"
+              },
+              "member_base_sequence": {
+                "type": "integer"
+              },
+              "member_size": {
+                "type": "integer"
+              },
+              "await_position": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["waiting", "resumed"]
+              }
+            }
+          }
+        }
+      },
+      "ExternalSignalRequested": {
+        "type": "object",
+        "description": "The workflow asked to signal another workflow.",
+        "additionalProperties": true,
+        "required": [
+          "sequence",
+          "target_workflow_instance_id",
+          "target_workflow_run_id",
+          "signal_name",
+          "arguments",
+          "payload_codec",
+          "request_id"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "target_workflow_instance_id": {
+            "type": "string"
+          },
+          "target_workflow_run_id": {
+            "type": ["string", "null"]
+          },
+          "signal_name": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object"
+          },
+          "payload_codec": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "ExternalSignalDelivered": {
+        "type": "object",
+        "description": "The requested signal reached its target.",
+        "additionalProperties": true,
+        "required": [
+          "sequence",
+          "target_workflow_instance_id",
+          "target_workflow_run_id",
+          "signal_name",
+          "request_id",
+          "outcome",
+          "target_command_id",
+          "target_signal_id",
+          "retained"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "target_workflow_instance_id": {
+            "type": "string"
+          },
+          "target_workflow_run_id": {
+            "type": ["string", "null"]
+          },
+          "signal_name": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "target_command_id": {
+            "type": ["string", "null"]
+          },
+          "outcome": {
+            "type": "string",
+            "const": "delivered"
+          },
+          "target_signal_id": {
+            "type": ["string", "null"]
+          },
+          "retained": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ExternalSignalFailed": {
+        "type": "object",
+        "description": "The requested signal did not reach its target.",
+        "additionalProperties": true,
+        "required": [
+          "sequence",
+          "target_workflow_instance_id",
+          "target_workflow_run_id",
+          "signal_name",
+          "request_id",
+          "outcome",
+          "target_command_id",
+          "reason",
+          "message"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "target_workflow_instance_id": {
+            "type": ["string", "null"]
+          },
+          "target_workflow_run_id": {
+            "type": ["string", "null"]
+          },
+          "signal_name": {
+            "type": ["string", "null"]
+          },
+          "request_id": {
+            "type": ["string", "null"]
+          },
+          "target_command_id": {
+            "type": ["string", "null"]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["rejected", "target_not_found", "target_closed"]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ChildCancellationRequested": {
+        "type": "object",
+        "description": "The parent asked a child workflow to cancel.",
+        "additionalProperties": true,
+        "required": [
+          "policy",
+          "child_workflow_run_id",
+          "request_outcome",
+          "rejection_reason"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "parent_request_id": {
+            "type": ["string", "null"]
+          },
+          "root_request_id": {
+            "type": ["string", "null"]
+          },
+          "cleanup_deadline_at": {
+            "type": ["string", "null"]
+          },
+          "child_workflow_instance_id": {
+            "type": "string"
+          },
+          "child_workflow_run_id": {
+            "type": "string"
+          },
+          "child_request_id": {
+            "type": ["string", "null"]
+          },
+          "child_root_request_id": {
+            "type": ["string", "null"]
+          },
+          "child_cleanup_deadline_at": {
+            "type": ["string", "null"]
+          },
+          "request_outcome": {
+            "type": "string"
+          },
+          "rejection_reason": {
+            "type": ["string", "null"]
+          },
+          "child_call_id": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "parallel_group_cancellation": {
+            "type": "object"
+          },
+          "cancellation_scope": {
+            "type": "object"
+          },
+          "child_cancellation": {
+            "type": ["object", "null"]
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "ChildCancellationResolved": {
+        "type": "object",
+        "description": "A child the parent asked to cancel closed.",
+        "additionalProperties": true,
+        "required": [
+          "sequence",
+          "child_workflow_instance_id",
+          "child_workflow_run_id",
+          "child_status",
+          "child_terminal_history_event_id",
+          "child_terminal_event_type"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "policy": {
+            "type": "string"
+          },
+          "parent_request_id": {
+            "type": ["string", "null"]
+          },
+          "root_request_id": {
+            "type": ["string", "null"]
+          },
+          "cleanup_deadline_at": {
+            "type": ["string", "null"]
+          },
+          "child_workflow_instance_id": {
+            "type": "string"
+          },
+          "child_workflow_run_id": {
+            "type": "string"
+          },
+          "child_request_id": {
+            "type": ["string", "null"]
+          },
+          "child_root_request_id": {
+            "type": ["string", "null"]
+          },
+          "child_cleanup_deadline_at": {
+            "type": ["string", "null"]
+          },
+          "child_status": {
+            "type": ["string", "null"],
+            "enum": [
+              "completed",
+              "failed",
+              "cancelled",
+              "terminated",
+              null
+            ]
+          },
+          "child_terminal_history_event_id": {
+            "type": "string"
+          },
+          "child_terminal_event_type": {
+            "type": "string"
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "cancellation_scope": {
+            "type": "object"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "ServiceCallStarted": {
+        "type": "object",
+        "description": "The workflow's service call was admitted.",
+        "additionalProperties": true,
+        "required": ["sequence", "service_call"],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "service_call_id": {
+            "type": "string"
+          },
+          "workflow_instance_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "caller_workflow_instance_id": {
+            "type": "string"
+          },
+          "caller_workflow_run_id": {
+            "type": "string"
+          },
+          "caller_sdk_language": {
+            "type": "string"
+          },
+          "service_sdk_language": {
+            "type": "string"
+          },
+          "endpoint_name": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "operation_name": {
+            "type": "string"
+          },
+          "request_payload": {
+            "type": ["string", "object"]
+          },
+          "response_payload": {
+            "type": ["object", "null"]
+          },
+          "payload_codec": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": ["string", "null"]
+          },
+          "operation_mode": {
+            "type": "string"
+          },
+          "wait_for": {
+            "type": "string"
+          },
+          "resolved_binding_kind": {
+            "type": "string"
+          },
+          "resolved_target_reference": {
+            "type": "string"
+          },
+          "linked_workflow_instance_id": {
+            "type": "string"
+          },
+          "linked_workflow_run_id": {
+            "type": "string"
+          },
+          "linked_workflow_update_id": {
+            "type": "string"
+          },
+          "service_call": {
+            "type": "object"
+          },
+          "response_or_failure_surface": {
+            "type": "object"
+          },
+          "exception_type": {
+            "type": "string"
+          },
+          "exception_class": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "exception": {
+            "type": "object"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "ServiceCallCompleted": {
+        "type": "object",
+        "description": "The workflow's service call completed.",
+        "additionalProperties": true,
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "service_call_id": {
+            "type": "string"
+          },
+          "workflow_instance_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "caller_workflow_instance_id": {
+            "type": "string"
+          },
+          "caller_workflow_run_id": {
+            "type": "string"
+          },
+          "caller_sdk_language": {
+            "type": "string"
+          },
+          "service_sdk_language": {
+            "type": "string"
+          },
+          "endpoint_name": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "operation_name": {
+            "type": "string"
+          },
+          "request_payload": {
+            "type": ["string", "object"]
+          },
+          "response_payload": {
+            "type": ["object", "null"]
+          },
+          "payload_codec": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": ["string", "null"]
+          },
+          "operation_mode": {
+            "type": "string"
+          },
+          "wait_for": {
+            "type": "string"
+          },
+          "resolved_binding_kind": {
+            "type": "string"
+          },
+          "resolved_target_reference": {
+            "type": "string"
+          },
+          "linked_workflow_instance_id": {
+            "type": "string"
+          },
+          "linked_workflow_run_id": {
+            "type": "string"
+          },
+          "linked_workflow_update_id": {
+            "type": "string"
+          },
+          "service_call": {
+            "type": "object"
+          },
+          "response_or_failure_surface": {
+            "type": "object"
+          },
+          "exception_type": {
+            "type": "string"
+          },
+          "exception_class": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "exception": {
+            "type": "object"
+          }
+        }
+      },
+      "ServiceCallFailed": {
+        "type": "object",
+        "description": "The workflow's service call failed.",
+        "additionalProperties": true,
+        "required": ["exception_type", "message"],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "service_call_id": {
+            "type": "string"
+          },
+          "workflow_instance_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "caller_workflow_instance_id": {
+            "type": "string"
+          },
+          "caller_workflow_run_id": {
+            "type": "string"
+          },
+          "caller_sdk_language": {
+            "type": "string"
+          },
+          "service_sdk_language": {
+            "type": "string"
+          },
+          "endpoint_name": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "operation_name": {
+            "type": "string"
+          },
+          "request_payload": {
+            "type": ["string", "object"]
+          },
+          "response_payload": {
+            "type": ["object", "null"]
+          },
+          "payload_codec": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": ["string", "null"]
+          },
+          "operation_mode": {
+            "type": "string"
+          },
+          "wait_for": {
+            "type": "string"
+          },
+          "resolved_binding_kind": {
+            "type": "string"
+          },
+          "resolved_target_reference": {
+            "type": "string"
+          },
+          "linked_workflow_instance_id": {
+            "type": "string"
+          },
+          "linked_workflow_run_id": {
+            "type": "string"
+          },
+          "linked_workflow_update_id": {
+            "type": "string"
+          },
+          "service_call": {
+            "type": "object"
+          },
+          "response_or_failure_surface": {
+            "type": "object"
+          },
+          "exception_type": {
+            "type": "string"
+          },
+          "exception_class": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "exception": {
+            "type": "object"
+          }
+        }
+      },
+      "ServiceCallCancelled": {
+        "type": "object",
+        "description": "The workflow's service call was cancelled.",
+        "additionalProperties": true,
+        "required": ["status"],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "service_call_id": {
+            "type": "string"
+          },
+          "workflow_instance_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "caller_workflow_instance_id": {
+            "type": "string"
+          },
+          "caller_workflow_run_id": {
+            "type": "string"
+          },
+          "caller_sdk_language": {
+            "type": "string"
+          },
+          "service_sdk_language": {
+            "type": "string"
+          },
+          "endpoint_name": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "operation_name": {
+            "type": "string"
+          },
+          "request_payload": {
+            "type": ["string", "object"]
+          },
+          "response_payload": {
+            "type": ["object", "null"]
+          },
+          "payload_codec": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": ["string", "null"]
+          },
+          "operation_mode": {
+            "type": "string"
+          },
+          "wait_for": {
+            "type": "string"
+          },
+          "resolved_binding_kind": {
+            "type": "string"
+          },
+          "resolved_target_reference": {
+            "type": "string"
+          },
+          "linked_workflow_instance_id": {
+            "type": "string"
+          },
+          "linked_workflow_run_id": {
+            "type": "string"
+          },
+          "linked_workflow_update_id": {
+            "type": "string"
+          },
+          "service_call": {
+            "type": "object"
+          },
+          "response_or_failure_surface": {
+            "type": "object"
+          },
+          "exception_type": {
+            "type": "string"
+          },
+          "exception_class": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "exception": {
+            "type": "object"
+          }
+        }
+      },
+      "ConditionWaitCancelled": {
+        "type": "object",
+        "description": "A condition wait closed without being satisfied: its cancellation scope was delivered, or a parallel group cancelled its remaining members.",
+        "additionalProperties": true,
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "signal_name": {
+            "type": "string"
+          },
+          "signal_wait_id": {
+            "type": "string"
+          },
+          "condition_wait_id": {
+            "type": "string"
+          },
+          "condition_wait_occurrence_id": {
+            "type": "string"
+          },
+          "condition_key": {
+            "type": "string"
+          },
+          "condition_definition_fingerprint": {
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "type": ["integer", "null"]
+          },
+          "timer_id": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "type": "string"
+          },
+          "cancellation_scope": {
+            "type": "object"
+          },
+          "parallel_group_cancellation": {
+            "type": "object"
+          }
+        }
+      },
+      "SignalWaitCancelled": {
+        "type": "object",
+        "description": "A signal wait closed when its cancellation scope was delivered.",
+        "additionalProperties": true,
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "signal_name": {
+            "type": "string"
+          },
+          "signal_wait_id": {
+            "type": "string"
+          },
+          "condition_wait_id": {
+            "type": "string"
+          },
+          "condition_wait_occurrence_id": {
+            "type": "string"
+          },
+          "condition_key": {
+            "type": "string"
+          },
+          "condition_definition_fingerprint": {
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "type": ["integer", "null"]
+          },
+          "timer_id": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "type": "string"
+          },
+          "cancellation_scope": {
+            "type": "object"
+          },
+          "parallel_group_cancellation": {
+            "type": "object"
+          }
+        }
+      },
+      "SignalRejected": {
+        "type": "object",
+        "description": "A received signal was never applied because the run closed first.",
+        "additionalProperties": true,
+        "required": [
+          "workflow_command_id",
+          "signal_id",
+          "signal_name",
+          "signal_wait_id",
+          "command_sequence",
+          "rejection_reason",
+          "terminal_reason"
+        ],
+        "properties": {
+          "workflow_command_id": {
+            "type": "string"
+          },
+          "signal_id": {
+            "type": "string"
+          },
+          "signal_name": {
+            "type": "string"
+          },
+          "signal_wait_id": {
+            "type": ["string", "null"]
+          },
+          "command_sequence": {
+            "type": ["integer", "null"]
+          },
+          "rejection_reason": {
+            "type": "string"
+          },
+          "terminal_reason": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "CooperativeCancellationRequested": {
+        "type": "object",
+        "description": "Cooperative cancellation was requested for the run.",
+        "additionalProperties": true,
+        "required": ["workflow_command_id", "command_type"],
+        "properties": {
+          "workflow_command_id": {
+            "type": "string"
+          },
+          "workflow_instance_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "command_type": {
+            "type": "string",
+            "const": "request_cancellation"
+          },
+          "cleanup_deadline_at": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "command": {
+            "type": "object"
+          }
+        }
+      },
+      "CooperativeCancellationDelivered": {
+        "type": "object",
+        "description": "A requested cooperative cancellation was delivered to the workflow.",
+        "additionalProperties": true,
+        "required": ["workflow_command_id", "sequence", "call_kind"],
+        "properties": {
+          "workflow_command_id": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "call_kind": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "task": {
+            "type": "object"
+          },
+          "sequence_span": {
+            "type": "integer"
+          },
+          "operation_sequence": {
+            "type": "integer"
+          },
+          "operation_sequence_span": {
+            "type": "integer"
+          }
+        }
+      },
+      "CancellationScopeOpened": {
+        "type": "object",
+        "description": "The workflow opened a cancellation scope.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "sequence",
+          "scope_id",
+          "parent_scope_id",
+          "shield_parent"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "parent_scope_id": {
+            "type": "string"
+          },
+          "shield_parent": {
+            "type": "boolean"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "ScopeCancellationRequested": {
+        "type": "object",
+        "description": "The workflow asked to cancel one of its cancellation scopes.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "sequence",
+          "scope_id",
+          "request_outcome",
+          "request_id",
+          "request_history_event_id",
+          "reason",
+          "cleanup_timeout_seconds"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "request_outcome": {
+            "type": "string",
+            "enum": ["accepted", "existing"]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "request_history_event_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "cleanup_timeout_seconds": {
+            "type": "integer"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "CancellationScopeRequested": {
+        "type": "object",
+        "description": "Cancellation reached a cancellation scope.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "scope_id",
+          "parent_scope_id",
+          "request_id",
+          "cancellation"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "parent_scope_id": {
+            "type": ["string", "null"]
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          }
+        }
+      },
+      "CancellationScopeDeliveryPrepared": {
+        "type": "object",
+        "description": "The scope's cancellation was prepared: the members it reaches are recorded.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "scope_id",
+          "request_id",
+          "cancellation",
+          "sequence",
+          "call_kind",
+          "sequence_span",
+          "operation_sequence",
+          "operation_sequence_span",
+          "authority_deadline_at",
+          "activity_members",
+          "timer_members",
+          "wait_members",
+          "child_members",
+          "descendant_members"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "call_kind": {
+            "type": "string"
+          },
+          "sequence_span": {
+            "type": "integer"
+          },
+          "operation_sequence": {
+            "type": ["integer", "null"]
+          },
+          "operation_sequence_span": {
+            "type": "integer"
+          },
+          "authority_deadline_at": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          },
+          "activity_members": {
+            "type": "array"
+          },
+          "timer_members": {
+            "type": "array"
+          },
+          "wait_members": {
+            "type": "array"
+          },
+          "child_members": {
+            "type": "array"
+          },
+          "descendant_members": {
+            "type": "array"
+          }
+        }
+      },
+      "CancellationScopeDelivered": {
+        "type": "object",
+        "description": "The scope's cancellation was delivered to the workflow.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "scope_id",
+          "request_id",
+          "cancellation",
+          "sequence",
+          "call_kind",
+          "sequence_span",
+          "operation_sequence",
+          "operation_sequence_span",
+          "authority_deadline_at",
+          "preparation_history_event_id"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "call_kind": {
+            "type": "string"
+          },
+          "sequence_span": {
+            "type": "integer"
+          },
+          "operation_sequence": {
+            "type": ["integer", "null"]
+          },
+          "operation_sequence_span": {
+            "type": "integer"
+          },
+          "authority_deadline_at": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          },
+          "preparation_history_event_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CancellationScopeRequestConflicted": {
+        "type": "object",
+        "description": "A second cancellation for a scope disagreed with the one it already accepted.",
+        "additionalProperties": true,
+        "required": [
+          "schema",
+          "workflow_run_id",
+          "scope_id",
+          "parent_scope_id",
+          "reason",
+          "accepted_cancellation",
+          "incoming_cancellation"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "workflow_run_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "parent_scope_id": {
+            "type": ["string", "null"]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "accepted_cancellation": {
+            "type": "object"
+          },
+          "incoming_cancellation": {
+            "type": "object"
+          }
+        }
+      },
+      "ActivityCancellationAcknowledged": {
+        "type": "object",
+        "description": "An activity confirmed it stopped after cancellation.",
+        "additionalProperties": true,
+        "required": [
+          "sequence",
+          "activity_execution_id",
+          "activity_attempt_id",
+          "lease_owner",
+          "cancellation_history_event_id",
+          "request_id",
+          "root_request_id",
+          "cleanup_deadline_at",
+          "callback_state",
+          "acknowledged_at",
+          "received_after_deadline",
+          "evidence_source"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer"
+          },
+          "activity_execution_id": {
+            "type": "string"
+          },
+          "activity_attempt_id": {
+            "type": "string"
+          },
+          "lease_owner": {
+            "type": "string"
+          },
+          "cancellation_history_event_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "root_request_id": {
+            "type": "string"
+          },
+          "cleanup_deadline_at": {
+            "type": "string"
+          },
+          "callback_state": {
+            "type": "string",
+            "const": "stopped"
+          },
+          "acknowledged_at": {
+            "type": "string"
+          },
+          "received_after_deadline": {
+            "type": "boolean"
+          },
+          "evidence_source": {
+            "type": "string",
+            "enum": ["activity_worker", "activity_result", "workflow_worker"]
+          },
+          "execution_mode": {
+            "type": "string"
+          },
+          "local_activity": {
+            "type": "boolean"
+          },
+          "workflow_task_id": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "SdkBehaviorFlagsActivated": {
+        "type": "object",
+        "description": "A workflow-task completion turned on SDK behavior flags for the rest of the run.",
+        "additionalProperties": true,
+        "required": [
+          "schema_version",
+          "turn_sequence",
+          "effective_history_sequence",
+          "added_sdk_behavior_flags"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "turn_sequence": {
+            "type": "integer"
+          },
+          "effective_history_sequence": {
+            "type": "integer"
+          },
+          "added_sdk_behavior_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SelectionCandidateReady": {
+        "type": "object",
+        "description": "A selection member finished and is a candidate to resolve the selection.",
+        "additionalProperties": true,
+        "required": [
+          "selection_group_id",
+          "selection_group_base_sequence",
+          "selection_group_size",
+          "member_key",
+          "member_index",
+          "member_base_sequence",
+          "member_size",
+          "operation_kind",
+          "operation_identity",
+          "outcome",
+          "resolution_event_id",
+          "resolution_event_type",
+          "resolution_event_sequence"
+        ],
+        "properties": {
+          "selection_group_id": {
+            "type": "string"
+          },
+          "selection_group_base_sequence": {
+            "type": "integer"
+          },
+          "selection_group_size": {
+            "type": "integer"
+          },
+          "member_key": {
+            "type": ["string", "integer"]
+          },
+          "member_index": {
+            "type": "integer"
+          },
+          "member_base_sequence": {
+            "type": "integer"
+          },
+          "member_size": {
+            "type": "integer"
+          },
+          "operation_kind": {
+            "type": "string"
+          },
+          "operation_identity": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["completed", "failed"]
+          },
+          "resolution_event_id": {
+            "type": "string"
+          },
+          "resolution_event_type": {
+            "type": "string"
+          },
+          "resolution_event_sequence": {
+            "type": "integer"
+          }
+        }
+      },
+      "SelectionResolved": {
+        "type": "object",
+        "description": "The selection resolved with this member.",
+        "additionalProperties": true,
+        "required": [
+          "selection_group_id",
+          "selection_group_base_sequence",
+          "selection_group_size",
+          "member_key",
+          "member_index",
+          "member_base_sequence",
+          "member_size",
+          "operation_kind",
+          "operation_identity",
+          "outcome"
+        ],
+        "properties": {
+          "selection_group_id": {
+            "type": "string"
+          },
+          "selection_group_base_sequence": {
+            "type": "integer"
+          },
+          "selection_group_size": {
+            "type": "integer"
+          },
+          "member_key": {
+            "type": ["string", "integer"]
+          },
+          "member_index": {
+            "type": "integer"
+          },
+          "member_base_sequence": {
+            "type": "integer"
+          },
+          "member_size": {
+            "type": "integer"
+          },
+          "operation_kind": {
+            "type": "string"
+          },
+          "operation_identity": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["completed", "failed"]
+          },
+          "resolution_event_id": {
+            "type": "string"
+          },
+          "resolution_event_type": {
+            "type": "string"
+          }
+        }
+      },
+      "SelectionOperationCancelled": {
+        "type": "object",
+        "description": "A pending selection member's activity or timer was cancelled.",
+        "additionalProperties": true,
+        "required": ["member_base_sequence", "member_size"],
+        "properties": {
+          "selection_group_id": {
+            "type": "string"
+          },
+          "member_key": {
+            "type": ["string", "integer"]
+          },
+          "member_index": {
+            "type": "integer"
+          },
+          "member_base_sequence": {
+            "type": "integer"
+          },
+          "member_size": {
+            "type": "integer"
+          },
+          "operation_kind": {
+            "type": "string"
+          },
+          "operation_identity": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          }
+        }
+      },
+      "WorkflowTimeoutCleanupStarted": {
+        "type": "object",
+        "description": "The run's execution or run timeout passed and its cleanup window began.",
+        "additionalProperties": true,
+        "required": [
+          "workflow_command_id",
+          "timeout_kind",
+          "work_deadline_at",
+          "cleanup_deadline_at",
+          "hard_deadline_at",
+          "detected_at"
+        ],
+        "properties": {
+          "workflow_command_id": {
+            "type": "string"
+          },
+          "timeout_kind": {
+            "type": "string",
+            "enum": ["execution", "run"]
+          },
+          "work_deadline_at": {
+            "type": "string"
+          },
+          "cleanup_deadline_at": {
+            "type": "string"
+          },
+          "hard_deadline_at": {
+            "type": "string"
+          },
+          "detected_at": {
+            "type": "string"
+          },
+          "command": {
+            "type": "object"
+          }
+        }
+      },
+      "ParentCloseCancellationRequested": {
+        "type": "object",
+        "description": "The parent closed, and its parent-close policy asks this child to cancel.",
+        "additionalProperties": true,
+        "required": [
+          "parent_terminal_history_event_id",
+          "parent_terminal_event_type",
+          "cancellation"
+        ],
+        "properties": {
+          "parent_terminal_history_event_id": {
+            "type": "string"
+          },
+          "parent_terminal_event_type": {
+            "type": "string"
+          },
+          "cancellation": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

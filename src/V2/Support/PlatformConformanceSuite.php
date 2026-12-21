@@ -29,15 +29,22 @@ final class PlatformConformanceSuite
 {
     public const SCHEMA = 'durable-workflow.v2.platform-conformance.suite';
 
-    public const VERSION = 49;
+    public const VERSION = 50;
 
-    public const MIRROR_SHA256 = '24173c2aa9e39bd154d564196e06045a288753fdda15a0204d577d3907713c60';
+    public const MIRROR_SHA256 = '42c892a0225b2b01713ba67e171e1b866b74802c3151e4eede78e76a0af30fc1';
 
     public const RUNTIME_SOURCE_REVISION = '75dfd5c869823409ef3d6c4b009a7882159ae9a2';
 
     public const FIXTURE_SOURCE_REVISION = self::RUNTIME_SOURCE_REVISION;
 
     public const PROTOCOL_SOURCE_REVISION = 'f781ced1ae33c8697835bd527a125bdf3eaf4321';
+
+    /**
+     * Docs-site revision that publishes protocol catalog 20's history event
+     * payload schema. The other docs-site sources stay at
+     * PROTOCOL_SOURCE_REVISION.
+     */
+    public const HISTORY_EVENT_PAYLOADS_SOURCE_REVISION = 'ff0526a77f33f6b61514dc5a49d8966b90db449e';
 
     public const RESULT_SCHEMA = 'durable-workflow.v2.platform-conformance.result';
 
@@ -68,7 +75,7 @@ final class PlatformConformanceSuite
 
     private const SUITE_SOURCE_DIRECTORY = 'resources/conformance/suite-v38/';
 
-    private const CURRENT_PROTOCOL_SPEC_DIRECTORY = 'resources/conformance/suite-v49/platform-protocol-specs/';
+    private const CURRENT_PROTOCOL_SPEC_DIRECTORY = 'resources/conformance/suite-v50/platform-protocol-specs/';
 
     private const RUNTIME_SOURCE_DIRECTORY = self::SUITE_SOURCE_DIRECTORY . 'platform-conformance/';
 
@@ -1061,6 +1068,9 @@ final class PlatformConformanceSuite
             . '/' . self::RUNTIME_SOURCE_DIRECTORY;
         $protocolPrefix = '/durable-workflow/durable-workflow.github.io/' . self::PROTOCOL_SOURCE_REVISION
             . '/static/platform-protocol-specs/';
+        $historyEventPayloadsPath = '/durable-workflow/durable-workflow.github.io/'
+            . self::HISTORY_EVENT_PAYLOADS_SOURCE_REVISION
+            . '/static/platform-protocol-specs/history-event-payloads.schema.json';
         $currentWorkerProtocolPrefix = '/platform-protocol-specs/v1.19/';
 
         if (
@@ -1085,6 +1095,12 @@ final class PlatformConformanceSuite
         ) {
             $filename = substr($url['path'], strlen($runtimePrefix));
             $relativePath = self::RUNTIME_SOURCE_DIRECTORY . $filename;
+        } elseif (
+            ($url['host'] ?? null) === 'raw.githubusercontent.com'
+            && $url['path'] === $historyEventPayloadsPath
+        ) {
+            $filename = 'history-event-payloads.schema.json';
+            $relativePath = self::CURRENT_PROTOCOL_SPEC_DIRECTORY . $filename;
         } elseif (
             ($url['host'] ?? null) === 'raw.githubusercontent.com'
             && str_starts_with($url['path'], $protocolPrefix)
@@ -1123,7 +1139,7 @@ final class PlatformConformanceSuite
         if (
             preg_match('/\A[a-z0-9.-]+\.(?:json|ya?ml)\z/D', $filename) !== 1
             || preg_match(
-                '/\Aresources\/conformance\/suite-v(?:38|49)\/platform-(?:conformance|protocol-specs)\/'
+                '/\Aresources\/conformance\/suite-v(?:38|50)\/platform-(?:conformance|protocol-specs)\/'
                     . '[a-z0-9.-]+\.(?:json|ya?ml)\z/D',
                 $relativePath,
             ) !== 1

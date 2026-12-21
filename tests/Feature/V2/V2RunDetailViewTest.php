@@ -1387,7 +1387,7 @@ final class V2RunDetailViewTest extends TestCase
 
         $fixtureJson = file_get_contents(
             dirname(__DIR__, 3)
-                . '/resources/conformance/suite-v49/fixtures/rejected-signal-audit-rows.json',
+                . '/resources/conformance/suite-v50/fixtures/rejected-signal-audit-rows.json',
         );
 
         $this->assertIsString($fixtureJson);

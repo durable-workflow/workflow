@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Conformance suite 50. The `history_replay_bundles` category pins
+  `durable-workflow.v2.history-event-payloads@catalog-20`, the protocol
+  catalog 20 schema that lists all 86 event types, resolved from docs-site
+  commit `ff0526a7` by its SHA-256 digest. Suite 49 pinned the catalog 16
+  schema, which lists 56 types, so a harness validating replay bundles against
+  it refused native histories that hold any of the other types. The suite-v50
+  resources copy suite-v49 with the catalog 20 schema, so the carrier paths
+  follow the suite version. The other pinned artifacts are unchanged.
+  ([issue 1462](https://github.com/durable-workflow/workflow/issues/1462))
 - Protocol-spec catalog 20. The published `history_event_payloads` schema
   lists all 86 event types: the 84 a native Server history can hold, and
   `ActivityOutcomeRejected` and `ServiceOperationScheduled`, which this
