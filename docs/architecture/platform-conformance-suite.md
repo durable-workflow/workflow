@@ -16,7 +16,7 @@ is; this document defines *how* an implementation proves it follows it.
 
 The machine-readable mirror of the public authority is
 `Workflow\V2\Support\PlatformConformanceSuite`. Schema:
-`durable-workflow.v2.platform-conformance.suite`, version `49`. The docs site
+`durable-workflow.v2.platform-conformance.suite`, version `50`. The docs site
 publishes it at
 <https://durable-workflow.github.io/platform-conformance-contract.json>; the
 native Server does not re-export it, or the surface stability contract, from
