@@ -11,6 +11,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Fixtures\V2\BusinessCommitFixture;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 
@@ -110,7 +111,7 @@ final class V2BusinessCommitConcurrencyTest extends TestCase
         $children = [];
         try {
             foreach ([$winner, $loser] as $index => $operation) {
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 if ($pid === -1) {
                     throw new RuntimeException('Cannot fork the business commit race.');
                 }

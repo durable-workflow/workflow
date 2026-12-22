@@ -62,6 +62,7 @@ use Tests\Fixtures\V2\TestSignalPayloadWorkflow;
 use Tests\Fixtures\V2\TestSignalWorkflow;
 use Tests\Fixtures\V2\TestTimerWorkflow;
 use Tests\Fixtures\V2\TestUpdateWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Workflow\Serializers\AvroBinaryValue;
 use Workflow\Serializers\AvroMapValue;
@@ -4370,7 +4371,7 @@ final class V2WorkflowTest extends TestCase
         $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $this->assertIsArray($sockets);
         DB::purge();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid);
 
         if ($pid === 0) {

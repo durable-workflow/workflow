@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Compensation\Definition\ScopeIdentity;
@@ -87,7 +88,7 @@ final class V2CompensationInnoDbConcurrencyTest extends TestCase
         $results = [];
         try {
             for ($index = 0; $index < 2; ++$index) {
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 if ($pid === -1) {
                     throw new RuntimeException('Cannot fork the scope contention control.');
                 }

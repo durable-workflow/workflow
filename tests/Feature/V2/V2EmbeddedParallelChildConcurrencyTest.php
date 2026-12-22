@@ -11,6 +11,7 @@ use Tests\Fixtures\V2\TestFanOutPayloadChildWorkflow;
 use Tests\Fixtures\V2\TestParallelChildWorkflow;
 use Tests\Fixtures\V2\TestParallelGreetingChildrenWorkflow;
 use Tests\Fixtures\V2\TestWatchdogNoopChildWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
@@ -282,7 +283,7 @@ final class V2EmbeddedParallelChildConcurrencyTest extends TestCase
         $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $this->assertIsArray($sockets);
         DB::purge();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid);
 
         if ($pid === 0) {

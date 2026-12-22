@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Activity;
@@ -531,7 +532,7 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         self::assertSame(0, $database->transactionLevel());
         $connectionName = $database->getName();
         DB::purge($connectionName);
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         self::assertNotSame(-1, $pid, 'Could not start the claim worker.');
 
         if ($pid === 0) {
@@ -598,7 +599,7 @@ final class V2ActivityEffectAdmissionContractTest extends TestCase
         $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         self::assertIsArray($sockets);
         DB::purge();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         self::assertNotSame(-1, $pid, 'Could not start the continuation worker.');
         if ($pid === 0) {
             fclose($sockets[0]);
