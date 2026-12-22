@@ -9,6 +9,13 @@
   <a href="https://github.com/durable-workflow/workflow/blob/main/LICENSE"><img src="https://img.shields.io/packagist/l/durable-workflow/workflow" alt="MIT license"></a>
 </p>
 
+> **Starting a new project?** Use the [PHP SDK](https://github.com/durable-workflow/sdk-php)
+> with the Durable Workflow Server. The
+> [Laravel guide](https://php.durable-workflow.com/frameworks/laravel/) takes you
+> to a first workflow. This package runs workflows inside a Laravel application.
+> It gets security fixes and no new features. To move an application that uses
+> it, follow [Move a Laravel app to service mode](https://durable-workflow.com/docs/laravel-adoption/).
+
 Durable Workflow is the embedded Laravel runtime for durable execution. Write
 long-running workflows as ordinary PHP, keep completed work recorded through
 worker restarts and application deploys, and use Laravel's queues, cache, and
