@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use RuntimeException;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Compensation\Definition\ScopeIdentity;
@@ -320,7 +321,7 @@ final class V2ChildReservationConcurrencyTest extends TestCase
         $children = [];
         try {
             for ($index = 0; $index < 2; ++$index) {
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 if ($pid === -1) {
                     throw new RuntimeException('Cannot fork the child reservation race.');
                 }

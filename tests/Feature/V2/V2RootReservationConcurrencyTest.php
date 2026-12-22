@@ -11,6 +11,7 @@ use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Compensation\Admission\RootAuthorization;
@@ -195,7 +196,7 @@ final class V2RootReservationConcurrencyTest extends TestCase
         $children = [];
         try {
             for ($index = 0; $index < 2; ++$index) {
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 if ($pid === -1) {
                     throw new RuntimeException('Cannot fork the root reservation race.');
                 }

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\Serializers\Serializer;
@@ -432,7 +433,7 @@ final class V2PortableLocalActivityRecoveryTest extends TestCase
         stream_set_timeout($sockets[0], 10);
         stream_set_timeout($sockets[1], 10);
         DB::purge($connectionName);
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid);
         if ($pid === 0) {
             fclose($sockets[0]);

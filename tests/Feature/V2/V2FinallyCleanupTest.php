@@ -18,6 +18,7 @@ use Tests\Fixtures\V2\TestCooperativeSelectionCleanupWorkflow;
 use Tests\Fixtures\V2\TestCooperativeWaitCleanupWorkflow;
 use Tests\Fixtures\V2\TestFinallyCleanupWorkflow;
 use Tests\Fixtures\V2\TestGreetingActivity;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Workflow\V2\Enums\CommandOutcome;
 use Workflow\V2\Enums\CommandType;
@@ -673,7 +674,7 @@ final class V2FinallyCleanupTest extends TestCase
             $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
             $this->assertIsArray($sockets);
             DB::purge();
-            $pid = pcntl_fork();
+            $pid = ProcessFork::fork();
             $this->assertNotSame(-1, $pid);
 
             if ($pid === 0) {
@@ -770,7 +771,7 @@ final class V2FinallyCleanupTest extends TestCase
         $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $this->assertIsArray($sockets);
         DB::purge();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid);
 
         if ($pid === 0) {

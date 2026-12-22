@@ -12,6 +12,7 @@ use PDO;
 use Tests\Fixtures\V2\TestSignalExternalPingWorkflow;
 use Tests\Fixtures\V2\TestSignalExternalSlowCloseWorkflow;
 use Tests\Fixtures\V2\TestSignalExternalTargetWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
@@ -390,7 +391,7 @@ final class V2SignalExternalConcurrencyTest extends TestCase
         $file = sys_get_temp_dir() . "/signal-external-child-{$tag}-" . getmypid() . '.json';
         @unlink($file);
         DB::disconnect();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
 
         if ($pid === 0) {
             DB::reconnect();

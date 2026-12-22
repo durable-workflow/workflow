@@ -14,6 +14,7 @@ use Tests\Fixtures\V2\TestActivityTimeoutCleanupWorkflow;
 use Tests\Fixtures\V2\TestGreetingActivity;
 use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\Fixtures\V2\TestHeartbeatCheckpointActivity;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\Serializers\Serializer;
@@ -1912,7 +1913,7 @@ final class V2ActivityTimeoutTest extends TestCase
         $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $this->assertIsArray($sockets);
 
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid, 'Unable to fork a database operation.');
 
         if ($pid === 0) {

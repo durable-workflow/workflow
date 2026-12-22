@@ -17,6 +17,7 @@ use PDOException;
 use RuntimeException;
 use Tests\Fixtures\TestSimpleWorkflow;
 use Tests\SchemaTestCase;
+use Tests\Support\ProcessFork;
 use Throwable;
 use Workflow\Models\StoredWorkflow;
 use Workflow\Serializers\Serializer;
@@ -291,7 +292,7 @@ final class WatchdogDatabaseCacheTest extends SchemaTestCase
                 for ($worker = 0; $worker < 4; $worker++) {
                     $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
                     $this->assertIsArray($sockets);
-                    $pid = pcntl_fork();
+                    $pid = ProcessFork::fork();
                     $this->assertNotSame(-1, $pid);
                     if ($pid === 0) {
                         fclose($sockets[0]);

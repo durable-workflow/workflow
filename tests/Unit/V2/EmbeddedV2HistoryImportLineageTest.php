@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Fixtures\V2\TestRedriveWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\Serializers\CodecRegistry;
@@ -257,7 +258,7 @@ final class EmbeddedV2HistoryImportLineageTest extends TestCase
             foreach ($bundles as $name => $bundle) {
                 $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
                 $this->assertIsArray($sockets);
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 $this->assertNotSame(-1, $pid);
                 if ($pid === 0) {
                     fclose($sockets[0]);
@@ -386,7 +387,7 @@ final class EmbeddedV2HistoryImportLineageTest extends TestCase
             foreach ($bundles as $name => $bundle) {
                 $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
                 $this->assertIsArray($sockets);
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 $this->assertNotSame(-1, $pid);
                 if ($pid === 0) {
                     fclose($sockets[0]);

@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Fixtures\V2\TestConfiguredContinueSignalWorkflow;
 use Tests\Fixtures\V2\TestSignalContinuationWorkflow;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Enums\HistoryEventType;
@@ -84,7 +85,7 @@ final class WorkflowTaskSignalGapLockTest extends TestCase
         foreach (array_keys(DB::getConnections()) as $openConnection) {
             DB::purge($openConnection);
         }
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         $this->assertNotSame(-1, $pid);
         if ($pid === 0) {
             fclose($sockets[0]);

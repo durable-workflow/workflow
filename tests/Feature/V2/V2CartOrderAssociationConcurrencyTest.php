@@ -18,6 +18,7 @@ use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Support\CartCheckoutMachineFixture;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Compensation\Persistence\ScopeRepository;
@@ -170,7 +171,7 @@ final class V2CartOrderAssociationConcurrencyTest extends TestCase
 
     private function forkContender(string $root, int $index, string $operation, string $runId, array $binding): int
     {
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         if ($pid === -1) {
             throw new RuntimeException('Cannot fork the Cart association race.');
         }

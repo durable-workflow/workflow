@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Contracts\WorkflowControlPlane;
@@ -87,7 +88,7 @@ final class HostServiceQueryConcurrentReplayTest extends TestCase
                 if ($pair === false) {
                     throw new RuntimeException('Cannot create the query claim barrier.');
                 }
-                $pid = pcntl_fork();
+                $pid = ProcessFork::fork();
                 if ($pid === -1) {
                     throw new RuntimeException('Cannot fork the query claim client.');
                 }

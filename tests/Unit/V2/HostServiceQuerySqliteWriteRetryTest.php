@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
 use Workflow\V2\Jobs\RunServiceCall;
@@ -50,7 +51,7 @@ final class HostServiceQuerySqliteWriteRetryTest extends TestCase
             throw new RuntimeException('Cannot create the writer barrier.');
         }
         DB::purge();
-        $pid = pcntl_fork();
+        $pid = ProcessFork::fork();
         if ($pid === -1) {
             throw new RuntimeException('Cannot fork the writer.');
         }
