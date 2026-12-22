@@ -14,7 +14,7 @@
 > [Laravel guide](https://php.durable-workflow.com/frameworks/laravel/) takes you
 > to a first workflow. This package runs workflows inside a Laravel application.
 > It gets security fixes and no new features. To move an application that uses
-> it, follow [Move a Laravel app to service mode](https://durable-workflow.com/docs/laravel-adoption/).
+> it, follow [Move from the Laravel package](https://durable-workflow.com/docs/laravel-adoption/).
 
 Durable Workflow is the embedded Laravel runtime for durable execution. Write
 long-running workflows as ordinary PHP, keep completed work recorded through
@@ -215,11 +215,11 @@ Server or Cloud does not reinterpret existing embedded history.
 ## Learn More
 
 - [Embedded installation](#install)
-- [Move a Laravel app to service mode](https://durable-workflow.com/docs/laravel-adoption/)
+- [Move from the Laravel package](https://durable-workflow.com/docs/laravel-adoption/)
 - [Embedded live execution](docs/workflow/embedded-live-execution.md)
 - [Embedded activity leases](docs/workflow/embedded-activity-leases.md)
 - [Configuration reference](src/config/workflows.php)
-- [Deployment modes](https://durable-workflow.com/docs/polyglot/deployment-modes/)
+- [Migrate history from a 2.0 prerelease](docs/prerelease-history-migration.md)
 - [Monitoring with Waterline](https://durable-workflow.com/docs/monitoring/#embedded-laravel)
 - [Runnable embedded Sample App](https://github.com/durable-workflow/sample-app/tree/181454c522448ea756ef1dc4e40137585f296ce2)
 
