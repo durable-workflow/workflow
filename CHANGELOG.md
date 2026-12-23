@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Protocol-spec catalog 21. `GET /api/cluster/info` of the native Server no
+  longer has the members that only described the retired PHP Server, such as
+  `principal_attribution_contract` and `nexus_contract`. The entry of the
+  `cluster_info_envelope` schema says so; the other entries are unchanged.
+  Pinned conformance artifacts are unchanged.
 - The embedded upgrade contract names `^2.0` as the version to install, not a
   release candidate, and its links lead to the current migration guide.
 - Conformance suite 50. The `history_replay_bundles` category pins
