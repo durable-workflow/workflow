@@ -9,7 +9,7 @@
     },
     "to": {
       "package": "durable-workflow/workflow",
-      "channel": "^2.0@rc",
+      "channel": "^2.0",
       "engine": "embedded_v2"
     },
     "legacy_package_alias": {
@@ -113,9 +113,9 @@
     ]
   },
   "journey": {
-    "stable_docs": "/docs/migration",
-    "v2_docs": "/docs/2.0/migration",
-    "php_sdk_laravel": "https://github.com/durable-workflow/sdk-php#laravel-service-mode"
+    "stable_docs": "/docs/laravel-adoption",
+    "v2_docs": "/docs/laravel-adoption",
+    "php_sdk_laravel": "https://php.durable-workflow.com/frameworks/laravel/"
   },
   "qualification": {
     "source_script": "scripts/ci/laravel-embedded-upgrade-smoke.sh",
