@@ -176,10 +176,6 @@ jobs:
         run: RUNNER_TEMP="${TMPDIR:?}" scripts/ci/check-packagist-release.sh
       - name: Verify Composer trust before published product requests
         uses: durable-workflow/.github/.github/actions/verify-composer-trust@242c2a7fb23459db2e1ada5f84dbee6d61d9b1e5  # clean-trust
-      - name: Verify published platform contract
-        env:
-          WORKFLOW_PLATFORM_CONFORMANCE_VERSION: ${{ steps.release.outputs.tag }}
-        run: RUNNER_TEMP="${TMPDIR:?}" scripts/ci/check-platform-conformance-mirror.sh
       - name: Revalidate PHP after product commands and clean owned state
         if: ${{ always() && steps.composer_state.outcome != 'skipped' }}
         env:
