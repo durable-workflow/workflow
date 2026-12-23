@@ -848,7 +848,7 @@ class PublishedPackageAdmissionTest(unittest.TestCase):
             scripts.mkdir(parents=True)
             owned = root / "owned"
             owned.mkdir()
-            for name in ("check-packagist-release.sh", "check-platform-conformance-mirror.sh"):
+            for name in ("check-packagist-release.sh", "check-published-package.sh"):
                 with self.subTest(script=name):
                     script = scripts / name
                     script.write_text('#!/bin/sh\nprintf "%s\\n" "$RUNNER_TEMP"\n')
