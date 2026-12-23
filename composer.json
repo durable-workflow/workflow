@@ -1,6 +1,6 @@
 {
     "name": "durable-workflow/workflow",
-    "description": "Embedded durable workflow runtime and orchestration engine for Laravel applications.",
+    "description": "Durable workflow runtime embedded in a Laravel application. New projects use durable-workflow/sdk with the Durable Workflow Server.",
     "type": "library",
     "license": "MIT",
     "replace": {
