@@ -298,10 +298,7 @@ final class SurfaceStabilityContract
             'request_header_rule' => 'equal_to_advertised',
             'accepted_request_versions_by_default' => [self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION],
             'response_version' => 'advertised_version',
-            'fail_closed_on' => [
-                'missing_header',
-                'any_other_version',
-            ],
+            'fail_closed_on' => ['missing_header', 'any_other_version'],
         ];
     }
 

@@ -30,7 +30,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(9, $manifest['version']);
+        $this->assertSame(10, $manifest['version']);
         $this->assertSame('https://durable-workflow.com/docs/compatibility/', $manifest['authority_url']);
     }
 
