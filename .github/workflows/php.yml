@@ -187,7 +187,8 @@ jobs:
           scripts/ci/install-embedded-release-replay.sh \
           scripts/ci/release-replay-php.sh \
           scripts/ci/upgrade-journey-lib.sh \
-          scripts/ci/check-packagist-release.sh; do bash -n "$script"; done
+          scripts/ci/check-packagist-release.sh \
+          scripts/ci/check-published-package.sh; do bash -n "$script"; done
         php -l scripts/ci/check-v2-coverage.php
         php -l scripts/ci/check-laravel-dependency-security.php
         php -l scripts/ci/laravel-embedded-upgrade-matrix.php
