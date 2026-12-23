@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The embedded upgrade contract names `^2.0` as the version to install, not a
+  release candidate, and its links lead to the current migration guide.
 - Conformance suite 50. The `history_replay_bundles` category pins
   `durable-workflow.v2.history-event-payloads@catalog-20`, the protocol
   catalog 20 schema that lists all 86 event types, resolved from docs-site
