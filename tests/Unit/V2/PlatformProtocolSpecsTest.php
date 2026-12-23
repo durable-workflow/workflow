@@ -32,7 +32,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $manifest = PlatformProtocolSpecs::manifest();
 
         $this->assertSame(PlatformProtocolSpecs::SCHEMA, $manifest['schema']);
-        $this->assertSame(20, $manifest['version']);
+        $this->assertSame(21, $manifest['version']);
         $this->assertSame(PlatformProtocolSpecs::CATALOG_URL, $manifest['catalog_url']);
         $this->assertSame(PlatformProtocolSpecs::AUTHORITY_URL, $manifest['authority_url']);
     }
