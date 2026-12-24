@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.surface-stability.contract",
-  "version": 9,
+  "version": 10,
   "authority_url": "https://durable-workflow.com/docs/compatibility/",
   "stability_levels": {
     "frozen": {
@@ -90,36 +90,14 @@
       "negotiation": {
         "advertised_version_path": "worker_protocol.version",
         "default_advertised_version": "1.20",
-        "request_header_rule": "same_major_and_minor_less_than_or_equal_to_advertised",
+        "request_header_rule": "equal_to_advertised",
         "accepted_request_versions_by_default": [
-          "1.0",
-          "1.1",
-          "1.2",
-          "1.3",
-          "1.4",
-          "1.5",
-          "1.6",
-          "1.7",
-          "1.8",
-          "1.9",
-          "1.10",
-          "1.11",
-          "1.12",
-          "1.13",
-          "1.14",
-          "1.15",
-          "1.16",
-          "1.17",
-          "1.18",
-          "1.19",
           "1.20"
         ],
         "response_version": "advertised_version",
         "fail_closed_on": [
           "missing_header",
-          "malformed_version",
-          "different_major",
-          "minor_greater_than_advertised"
+          "any_other_version"
         ]
       }
     },
@@ -187,7 +165,7 @@
       "notes": "Renaming, removing, or repurposing a field on any published event is a protocol break regardless of whether the producing PHP class is `@internal`. Treat any new shape as a parallel primitive with a new event type name. The frozen field tables in workflow `docs/api-stability.md` are the per-event source of truth."
     },
     "cluster_info_manifests": {
-      "description": "The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `principal_attribution_contract`, `service_catalog_read_contract`, `nexus_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.",
+      "description": "The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `service_catalog_read_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.",
       "stability_level": "stable",
       "authority_manifest": "cluster_info",
       "breaking_change_release": "major",

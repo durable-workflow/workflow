@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Compatibility contract 10 and protocol-spec catalog 22, for Server 3.77.1. The
+  Server accepts only worker protocol 1.20 on ordinary worker routes, and
+  `GET /api/cluster/info` no longer has `auth_composition_contract`. Pinned
+  conformance artifacts are unchanged.
 - Protocol-spec catalog 21. `GET /api/cluster/info` of the native Server no
   longer has the members that only described the retired PHP Server, such as
   `principal_attribution_contract` and `nexus_contract`. The entry of the

@@ -354,7 +354,9 @@ first-party SDK workers, and future non-PHP workers is:
   `lease_owner`, `lease_expires_at`, `reason`, and `reason_detail`
   wherever the corresponding bridge response names them.
 - **Authentication metadata.** Server-side carriers compose endpoint,
-  namespace, profile, auth, and TLS through `auth_composition_contract`.
+  namespace, profile, auth, and TLS by the Server's
+  [auth composition](https://github.com/durable-workflow/server/blob/main/docs/contracts/auth-composition.md)
+  rules.
   Runtime command history records only normalized metadata from
   `Workflow\V2\CommandContext`: `auth_status`, `auth_method`,
   `principal_type`, `principal_id`, and request diagnostics that are

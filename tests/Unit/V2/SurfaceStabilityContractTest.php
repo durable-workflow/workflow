@@ -30,7 +30,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(9, $manifest['version']);
+        $this->assertSame(10, $manifest['version']);
         $this->assertSame('https://durable-workflow.com/docs/compatibility/', $manifest['authority_url']);
     }
 
@@ -167,16 +167,16 @@ final class SurfaceStabilityContractTest extends TestCase
             'client_compatibility',
             'control_plane',
             'worker_protocol',
-            'auth_composition_contract',
-            'principal_attribution_contract',
             'service_catalog_read_contract',
-            'nexus_contract',
             'message_streams_contract',
         ] as $manifest) {
             $this->assertStringContainsString("`{$manifest}`", $family['description']);
         }
 
         foreach ([
+            'auth_composition_contract',
+            'principal_attribution_contract',
+            'nexus_contract',
             'coordination_health',
             'surface_stability_contract',
             'platform_protocol_specs',
@@ -213,19 +213,10 @@ final class SurfaceStabilityContractTest extends TestCase
 
         $this->assertSame('worker_protocol.version', $negotiation['advertised_version_path']);
         $this->assertSame('1.20', $negotiation['default_advertised_version']);
-        $this->assertSame(
-            'same_major_and_minor_less_than_or_equal_to_advertised',
-            $negotiation['request_header_rule'],
-        );
-        $this->assertSame(
-            array_map(static fn (int $minor): string => "1.{$minor}", range(0, 20)),
-            $negotiation['accepted_request_versions_by_default'],
-        );
+        $this->assertSame('equal_to_advertised', $negotiation['request_header_rule']);
+        $this->assertSame(['1.20'], $negotiation['accepted_request_versions_by_default']);
         $this->assertSame('advertised_version', $negotiation['response_version']);
-        $this->assertSame(
-            ['missing_header', 'malformed_version', 'different_major', 'minor_greater_than_advertised'],
-            $negotiation['fail_closed_on'],
-        );
+        $this->assertSame(['missing_header', 'any_other_version'], $negotiation['fail_closed_on']);
     }
 
     public function testWorkerProtocolNegotiationDoesNotFollowThePackageWorkerProtocolVersion(): void

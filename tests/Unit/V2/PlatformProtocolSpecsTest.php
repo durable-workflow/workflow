@@ -32,7 +32,7 @@ final class PlatformProtocolSpecsTest extends TestCase
         $manifest = PlatformProtocolSpecs::manifest();
 
         $this->assertSame(PlatformProtocolSpecs::SCHEMA, $manifest['schema']);
-        $this->assertSame(21, $manifest['version']);
+        $this->assertSame(22, $manifest['version']);
         $this->assertSame(PlatformProtocolSpecs::CATALOG_URL, $manifest['catalog_url']);
         $this->assertSame(PlatformProtocolSpecs::AUTHORITY_URL, $manifest['authority_url']);
     }
@@ -574,9 +574,6 @@ final class PlatformProtocolSpecsTest extends TestCase
         $this->assertTrue(
             version_compare($negotiation['default_advertised_version'], WorkerProtocolVersion::VERSION, '<='),
         );
-        foreach ($expectedVersions as $version) {
-            $this->assertContains($version, $negotiation['accepted_request_versions_by_default']);
-        }
         $this->assertSame('1.19', $openApi['components']['schemas']['AdvertisedWorkerProtocolVersion']['const']);
         $this->assertSame(
             '1.19',

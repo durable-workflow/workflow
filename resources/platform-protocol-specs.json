@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 21,
+  "version": 22,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
@@ -381,7 +381,7 @@
       "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/cli-json-envelopes.schema.json"
     },
     "cluster_info_envelope": {
-      "description": "JSON Schema for the `GET /api/cluster/info` envelope the native Server serves: identity and build, capability flags, request and structural limits, the request namespace's storage policy, discovery paths, and the nested protocol manifests (`client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `service_catalog_read_contract`, `message_streams_contract`). Catalog 19 replaced the retired PHP Server 2.x envelope. Catalog 21 removed the members that only described that Server. Both are breaking changes.",
+      "description": "JSON Schema for the `GET /api/cluster/info` envelope the native Server serves: identity and build, capability flags, request and structural limits, the request namespace's storage policy, discovery paths, and the nested protocol manifests (`client_compatibility`, `control_plane`, `worker_protocol`, `service_catalog_read_contract`, `message_streams_contract`). Catalog 19 replaced the retired PHP Server 2.x envelope. Catalogs 21 and 22 removed the members that only described that Server. All three are breaking changes.",
       "format": "json_schema",
       "spec_id": "durable-workflow.v2.cluster-info-envelope",
       "surface_family": "cluster_info_manifests",

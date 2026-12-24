@@ -40,11 +40,11 @@ final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 9;
+    public const VERSION = 10;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/compatibility-contract.json';
 
-    public const MIRROR_SHA256 = 'de4b4f9ab867db5e93f3d1e0a7ffba214309ee7a448415f780955993f0e24a5e';
+    public const MIRROR_SHA256 = 'c2dd8ddd3e56eda7fa80640357722839883edd298ca34325e82c32edeb035a2a';
 
     public const AUTHORITY_URL = 'https://durable-workflow.com/docs/compatibility/';
 
@@ -271,7 +271,7 @@ final class SurfaceStabilityContract
                 'notes' => 'Renaming, removing, or repurposing a field on any published event is a protocol break regardless of whether the producing PHP class is `@internal`. Treat any new shape as a parallel primitive with a new event type name. The frozen field tables in workflow `docs/api-stability.md` are the per-event source of truth.',
             ],
             'cluster_info_manifests' => [
-                'description' => 'The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `auth_composition_contract`, `principal_attribution_contract`, `service_catalog_read_contract`, `nexus_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.',
+                'description' => 'The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `service_catalog_read_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.',
                 'stability_level' => self::STABILITY_STABLE,
                 'authority_manifest' => 'cluster_info',
                 'breaking_change_release' => 'major',
@@ -292,25 +292,13 @@ final class SurfaceStabilityContract
      */
     private static function workerProtocolNegotiation(): array
     {
-        [$major, $minor] = array_map('intval', explode('.', self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION, 2));
-        $acceptedVersions = [];
-
-        for ($candidateMinor = 0; $candidateMinor <= $minor; $candidateMinor++) {
-            $acceptedVersions[] = sprintf('%d.%d', $major, $candidateMinor);
-        }
-
         return [
             'advertised_version_path' => 'worker_protocol.version',
             'default_advertised_version' => self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION,
-            'request_header_rule' => 'same_major_and_minor_less_than_or_equal_to_advertised',
-            'accepted_request_versions_by_default' => $acceptedVersions,
+            'request_header_rule' => 'equal_to_advertised',
+            'accepted_request_versions_by_default' => [self::NATIVE_SERVER_WORKER_PROTOCOL_VERSION],
             'response_version' => 'advertised_version',
-            'fail_closed_on' => [
-                'missing_header',
-                'malformed_version',
-                'different_major',
-                'minor_greater_than_advertised',
-            ],
+            'fail_closed_on' => ['missing_header', 'any_other_version'],
         ];
     }
 
