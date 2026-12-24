@@ -83,9 +83,15 @@ final class SurfaceStabilityContractTest extends TestCase
         );
 
         $this->assertContains(
-            'removing or renaming any `stable` or `frozen` field, route, command, or class',
+            'removing or renaming any `stable` field, route, command, or class',
             $manifest['release_rules']['minor']['forbidden_changes'],
-            'minor must explicitly forbid breaking changes to stable/frozen surfaces',
+            'minor must explicitly forbid breaking changes to stable surfaces',
+        );
+
+        $this->assertContains(
+            'removing a field of a `frozen` surface, as the meaning of that stability level allows',
+            $manifest['release_rules']['minor']['allowed_changes'],
+            'a field that no required SDK reads any more may go in a minor release',
         );
 
         $this->assertContains(

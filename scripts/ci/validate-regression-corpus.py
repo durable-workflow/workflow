@@ -1781,6 +1781,13 @@ def _policy(document: Mapping[str, Any], path: str) -> Mapping[str, Any]:
                         re.compile(pattern)
                     except re.error as error:
                         raise CorpusError(f"invalid guard regex {pattern!r}: {error}") from error
+            for position, raw_exemption in enumerate(guard.get("exemptions", [])):
+                where = f"{path}.categories.{name}.guards[{index}].exemptions[{position}]"
+                exemption = _object(raw_exemption, where)
+                exempt_path = _string(exemption.get("path"), f"{where}.path")
+                _string(exemption.get("reason"), f"{where}.reason")
+                if patterns is None or any(character in exempt_path for character in "*?["):
+                    raise CorpusError(f"{where} must name one file of a guard with content_patterns")
     return document
 
 
@@ -2183,10 +2190,12 @@ def _guard_matches(
     raw_guard: Any,
 ) -> bool:
     guard = _object(raw_guard, "guard")
+    exempt = {exemption["path"] for exemption in guard.get("exemptions", [])}
     matching = sorted(
         path
         for path in changed
         if _matches(path, _string(guard["glob"], "guard.glob"))
+        and path not in exempt
         and not _comment_only_exemption(root, base_ref, path)[0]
     )
     if not matching:

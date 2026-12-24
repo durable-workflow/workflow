@@ -2697,6 +2697,29 @@ final class Gate
         self.assertNotEqual(0, result.returncode, result.stdout)
         self.assertIn("replay implementation changed but its corpus did not grow", result.stderr)
 
+    def test_an_exemption_covers_its_one_file_and_needs_a_reason(self) -> None:
+        policy = self.read_policy()
+        guard = next(guard for guard in policy["categories"]["replay"]["guards"] if guard.get("content_patterns"))
+        self.assertEqual(
+            ["src/V2/Support/SurfaceStabilityContract.php"],
+            [exemption["path"] for exemption in guard["exemptions"]],
+        )
+        for name in ("SurfaceStabilityContract", "AnotherContract"):
+            source = self.root / f"src/V2/Support/{name}.php"
+            source.write_text("<?php\nreturn 'What an SDK replays.';\n", encoding="utf-8")
+            result = self.validate()
+            if name == "SurfaceStabilityContract":
+                self.assertEqual(0, result.returncode, result.stderr)
+            else:
+                self.assert_requires_replay_growth(result)
+            source.unlink()
+
+        for exemption in ({"path": "src/V2/Support/*.php", "reason": "all"}, {"path": "src/V2/Support/AnotherContract.php"}):
+            with self.subTest(exemption=exemption):
+                guard["exemptions"] = [exemption]
+                self.write_json("regression-corpus-policy.json", policy)
+                self.assertNotEqual(0, self.validate().returncode)
+
     def test_content_heuristics_can_be_corrected_without_removing_core_guards(self) -> None:
         policy = self.read_policy()
         for guard in policy["categories"]["replay"]["guards"]:

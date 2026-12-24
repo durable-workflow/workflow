@@ -30,11 +30,11 @@ final class PlatformProtocolSpecs
 {
     public const SCHEMA = 'durable-workflow.v2.platform-protocol-specs.catalog';
 
-    public const VERSION = 22;
+    public const VERSION = 23;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/platform-protocol-specs.json';
 
-    public const MIRROR_SHA256 = '318edd5a7b73e153eeb7353be6450215deeed6fa9495ccaa560342953a02a241';
+    public const MIRROR_SHA256 = '80a4a65c8bd0c2dc9293a6459230697713f9527c08452dbdb72af1051fd09006';
 
     public const CATALOG_URL = 'https://durable-workflow.github.io/platform-protocol-specs.json';
 

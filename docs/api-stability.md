@@ -37,7 +37,7 @@ surface has *which* machine-readable spec, *what format* the spec uses,
 - <https://durable-workflow.com/docs/platform-protocol-specs/>
 - machine-readable catalog:
   <https://durable-workflow.github.io/platform-protocol-specs.json>, schema
-  `durable-workflow.v2.platform-protocol-specs.catalog`, version `22`.
+  `durable-workflow.v2.platform-protocol-specs.catalog`, version `23`.
 - in-process source: `Workflow\V2\Support\PlatformProtocolSpecs`. The
   native Server does not re-export the catalog from `GET /api/cluster/info`.
 
@@ -1156,9 +1156,16 @@ the Server and its SDK are upgraded to the next minor version, so every
 official SDK reads what the previous minor version recorded. A run that began
 two minor versions earlier may stop with an error. See
 [Workflows that wait for months](https://durable-workflow.com/docs/deployment#long-waits).
-Renaming, removing, or repurposing a field in any published event is a
-protocol break — not a minor-version change — regardless of whether
-the PHP class that produced the event is `@internal`.
+
+How a published event may change, regardless of whether the PHP class that
+produced it is `@internal`:
+
+- **Adding a field** is compatible in any release. Readers ignore fields that
+  they don't know.
+- **Removing a field** is possible in a minor release if the SDKs that this
+  Server version requires no longer read it and the release notes name it.
+- **Changing what a field means** is always a protocol break. The new meaning
+  needs a new name.
 
 Every stable event schema must name both its frozen payload keys and at
 least one replay or projection consumer. Frequently replayed event
@@ -1301,10 +1308,9 @@ stable contract.
 
 This marker records the result of `Workflow::getVersion()`, `Workflow::patched()`,
 or `Workflow::deprecatePatch()` (PHP) and `workflow.get_version()`,
-`workflow.patched()`, or `workflow.deprecate_patch()` (Python SDK). The moment an operational
-workflow writes a `VersionMarkerRecorded` event, every replayer for
-the rest of that workflow's lifetime must continue to decode the same
-payload. See PHP `Workflow\V2\Support\DefaultWorkflowTaskBridge::applyRecordVersionMarker()`
+`workflow.patched()`, or `workflow.deprecate_patch()` (Python SDK). The Server and the SDKs
+read it by the [rules for every recorded event](#frozen-history-event-wire-formats).
+See PHP `Workflow\V2\Support\DefaultWorkflowTaskBridge::applyRecordVersionMarker()`
 and Python `durable_workflow.workflow._workflow_state` for the
 authoritative emission and replay sites.
 
@@ -1361,13 +1367,12 @@ recorded version, change ID and supported bounds. The blocked task retains
 those values and the workflow sequence as diagnostic metadata; they do not
 extend the frozen marker or command payload above.
 
-- Adding a field to either shape is a protocol break. Replayers running
-  older SDK builds will silently ignore the field, producing decisions
-  that diverge from replayers on the new build. Treat any new shape as
-  a **second, parallel primitive** with a new command/event type name —
-  never as an in-place extension of the existing one.
-- Renaming or removing a field is also a protocol break. Old workflow
-  rows still carry the old key. Keep the old key supported indefinitely.
+- Adding a field is compatible as long as the version decision doesn't
+  depend on it: a replayer that doesn't know the field ignores it. A new
+  way to decide needs a **second, parallel primitive** with a new
+  command/event type name.
+- Removing a field follows the
+  [rule for every recorded event](#frozen-history-event-wire-formats).
 - Changing a field's type (e.g. integer → string) or its semantic
   meaning is a protocol break even if the JSON shape decodes.
 - The set of SDKs that read this shape is not limited to the SDKs in
