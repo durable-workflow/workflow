@@ -25,7 +25,7 @@ and release-authority page:
 - <https://durable-workflow.com/docs/compatibility/>
 - machine-readable mirror:
   <https://durable-workflow.com/compatibility-contract.json>, schema
-  `durable-workflow.v2.surface-stability.contract`, version `10`.
+  `durable-workflow.v2.surface-stability.contract`, version `11`.
 - in-process source: `Workflow\V2\Support\SurfaceStabilityContract`, which
   loads the same bytes from `resources/compatibility-contract.json`. The
   native Server does not re-export the contract from `GET /api/cluster/info`.
@@ -1151,9 +1151,11 @@ contract is a major-version change.
 
 ## Frozen history-event wire formats
 
-History events are the durable, workflow-lifetime protocol. Once a
-workflow writes an event to `workflow_history_events`, every future
-SDK version that replays that workflow must decode the same field set.
+History events are the durable protocol of a run. An open run goes on after
+the Server and its SDK are upgraded to the next minor version, so every
+official SDK reads what the previous minor version recorded. A run that began
+two minor versions earlier may stop with an error. See
+[Workflows that wait for months](https://durable-workflow.com/docs/deployment#long-waits).
 Renaming, removing, or repurposing a field in any published event is a
 protocol break — not a minor-version change — regardless of whether
 the PHP class that produced the event is `@internal`.

@@ -40,11 +40,11 @@ final class SurfaceStabilityContract
 {
     public const SCHEMA = 'durable-workflow.v2.surface-stability.contract';
 
-    public const VERSION = 10;
+    public const VERSION = 11;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/compatibility-contract.json';
 
-    public const MIRROR_SHA256 = 'c2dd8ddd3e56eda7fa80640357722839883edd298ca34325e82c32edeb035a2a';
+    public const MIRROR_SHA256 = '7dcbf029124dc7662b8d402d9e9afd624a2861caa691d971e87f04846044dd69';
 
     public const AUTHORITY_URL = 'https://durable-workflow.com/docs/compatibility/';
 
@@ -101,7 +101,7 @@ final class SurfaceStabilityContract
     {
         return [
             self::STABILITY_FROZEN => [
-                'meaning' => 'Wire-format or persisted shape that must decode the same way for the workflow lifetime. Renaming, removing, or repurposing a field is a protocol break, never a minor change. Treat any new shape as a parallel primitive with a new type name.',
+                'meaning' => 'Wire-format or persisted shape that keeps one meaning under its name. Renaming, removing, or repurposing a field is a protocol break, never a minor change. Treat any new shape as a parallel primitive with a new type name.',
                 'breaking_change_release' => 'parallel_primitive_only',
             ],
             self::STABILITY_STABLE => [
@@ -264,7 +264,7 @@ final class SurfaceStabilityContract
                 'package_compatibility_rule' => 'Each official SDK ships on its own semver line; there is no shared product-train version. A Server publishes the SDK versions it supports in `client_compatibility.clients.<client_compatibility_key>.supported_versions` from `GET /api/cluster/info`, and the newest release of each SDK is listed in https://durable-workflow.com/stable-releases.json. This contract does not pin SDK versions.',
             ],
             'history_event_wire_formats' => [
-                'description' => 'The persisted shape of every row in `workflow_history_events` and `workflow_schedule_history_events`. Once a workflow writes an event, every future SDK that replays that workflow must decode the same field set.',
+                'description' => 'The persisted shape of every row in `workflow_history_events` and `workflow_schedule_history_events`. An open run goes on after the Server and its SDK are upgraded to the next minor version, so every official SDK reads what the previous minor version recorded. A run that began two minor versions earlier may stop with an error.',
                 'stability_level' => self::STABILITY_FROZEN,
                 'authority_manifest' => 'history_event_payload_contract',
                 'breaking_change_release' => 'parallel_primitive_only',

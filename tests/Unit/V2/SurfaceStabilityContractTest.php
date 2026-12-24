@@ -30,7 +30,7 @@ final class SurfaceStabilityContractTest extends TestCase
         $manifest = SurfaceStabilityContract::manifest();
 
         $this->assertSame('durable-workflow.v2.surface-stability.contract', $manifest['schema']);
-        $this->assertSame(10, $manifest['version']);
+        $this->assertSame(11, $manifest['version']);
         $this->assertSame('https://durable-workflow.com/docs/compatibility/', $manifest['authority_url']);
     }
 
@@ -146,13 +146,19 @@ final class SurfaceStabilityContractTest extends TestCase
         $this->assertSame(
             'frozen',
             $manifest['surface_families']['history_event_wire_formats']['stability_level'],
-            'history event wire formats are frozen for the workflow lifetime',
+            'a published event keeps one meaning under its name',
         );
 
         $this->assertSame(
             'parallel_primitive_only',
             $manifest['surface_families']['history_event_wire_formats']['breaking_change_release'],
             'frozen wire formats may only break by introducing a parallel primitive with a new type name',
+        );
+
+        // https://durable-workflow.com/docs/deployment#long-waits says the same.
+        $this->assertStringContainsString(
+            'An open run goes on after the Server and its SDK are upgraded to the next minor version',
+            $manifest['surface_families']['history_event_wire_formats']['description'],
         );
     }
 

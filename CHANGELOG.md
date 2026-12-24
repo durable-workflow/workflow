@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Compatibility contract 11. It promised that every future SDK decodes every
+  recorded event. The promise is now the one in the documentation: an open run
+  goes on after an upgrade to the next minor version, with every official SDK.
 - Compatibility contract 10 and protocol-spec catalog 22, for Server 3.77.1. The
   Server accepts only worker protocol 1.20 on ordinary worker routes, and
   `GET /api/cluster/info` no longer has `auth_composition_contract`. Pinned
