@@ -344,7 +344,8 @@ Delivery is an outbox, as on the Server and in Temporal:
   but activities, timers and side effects then.
 
 The history events are frozen like every other event (see the table below):
-once a run records them, every later release must replay them. The command
+once a run records them, every later release of this package must replay them,
+which is the promise of the embedded engine, not of the Server and the SDKs. The command
 takes one workflow sequence. Replay, query replay and cold replay read the
 recorded outcome and never send again; a request without an outcome waits. A
 changed target, run, signal name or arguments at a recorded sequence, or
