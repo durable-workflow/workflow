@@ -1,10 +1,10 @@
 {
   "schema": "durable-workflow.v2.surface-stability.contract",
-  "version": 10,
+  "version": 11,
   "authority_url": "https://durable-workflow.com/docs/compatibility/",
   "stability_levels": {
     "frozen": {
-      "meaning": "Wire-format or persisted shape that must decode the same way for the workflow lifetime. Renaming, removing, or repurposing a field is a protocol break, never a minor change. Treat any new shape as a parallel primitive with a new type name.",
+      "meaning": "Persisted shape whose fields keep one meaning under their names. A field may be added in any release. It may be removed in a minor release if the SDKs that the Server version requires no longer read it and the release notes name it. Changing what a field means is always a protocol break: the new meaning needs a new name.",
       "breaking_change_release": "parallel_primitive_only"
     },
     "stable": {
@@ -39,10 +39,11 @@
         "adding new fields, routes, commands, or classes to a `stable` surface",
         "adding new optional parameters with safe defaults",
         "adding new capability flags to discovery responses",
-        "promoting a `prerelease` or `experimental` surface to `stable`"
+        "promoting a `prerelease` or `experimental` surface to `stable`",
+        "removing a field of a `frozen` surface, as the meaning of that stability level allows"
       ],
       "forbidden_changes": [
-        "removing or renaming any `stable` or `frozen` field, route, command, or class",
+        "removing or renaming any `stable` field, route, command, or class",
         "changing the meaning of an existing `stable` or `frozen` field"
       ]
     },
@@ -61,7 +62,7 @@
   },
   "field_visibility_rule": {
     "guaranteed_fields": {
-      "definition": "Fields that are part of the documented contract for a `stable` or `frozen` surface. Producers must keep emitting them in the documented shape; consumers may rely on their presence and meaning.",
+      "definition": "Fields that are part of the documented contract for a `stable` or `frozen` surface. Producers emit them in the documented shape for as long as the surface's stability level requires; consumers may rely on their presence and meaning.",
       "change_rule": "Changing a guaranteed field follows the surface's stability level. Removing or renaming a guaranteed field on a `stable` surface is a major change."
     },
     "diagnostic_only_fields": {
@@ -158,11 +159,11 @@
       "package_compatibility_rule": "Each official SDK ships on its own semver line; there is no shared product-train version. A Server publishes the SDK versions it supports in `client_compatibility.clients.<client_compatibility_key>.supported_versions` from `GET /api/cluster/info`, and the newest release of each SDK is listed in https://durable-workflow.com/stable-releases.json. This contract does not pin SDK versions."
     },
     "history_event_wire_formats": {
-      "description": "The persisted shape of every row in `workflow_history_events` and `workflow_schedule_history_events`. Once a workflow writes an event, every future SDK that replays that workflow must decode the same field set.",
+      "description": "The persisted shape of every row in `workflow_history_events` and `workflow_schedule_history_events`. An open run goes on after the Server and its SDK are upgraded to the next minor version, so every official SDK reads what the previous minor version recorded. A run that began two minor versions earlier may stop with an error.",
       "stability_level": "frozen",
       "authority_manifest": "history_event_payload_contract",
       "breaking_change_release": "parallel_primitive_only",
-      "notes": "Renaming, removing, or repurposing a field on any published event is a protocol break regardless of whether the producing PHP class is `@internal`. Treat any new shape as a parallel primitive with a new event type name. The frozen field tables in workflow `docs/api-stability.md` are the per-event source of truth."
+      "notes": "A field may be added in any release. It may be removed in a minor release if the SDKs that the Server version requires no longer read it and the release notes name it. Changing what a field means is always a protocol break: the new meaning needs a new name. This holds regardless of whether the producing PHP class is `@internal`. The field tables in workflow `docs/api-stability.md` are the per-event source of truth."
     },
     "cluster_info_manifests": {
       "description": "The protocol manifests published by `GET /api/cluster/info` itself: `client_compatibility`, `control_plane`, `worker_protocol`, `service_catalog_read_contract`, and `message_streams_contract`. The `cluster_info_envelope` schema in the platform protocol spec catalog pins the envelope that carries them.",

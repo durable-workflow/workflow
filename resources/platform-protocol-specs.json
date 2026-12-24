@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 22,
+  "version": 23,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
@@ -40,7 +40,7 @@
       ]
     },
     "parallel_primitive_only": {
-      "meaning": "The spec describes a frozen wire format. The only allowed breaking change is to introduce a parallel primitive (a new event type, command type, or schema id) alongside the existing one. The original shape stays decodable indefinitely.",
+      "meaning": "The spec describes a persisted shape whose fields keep one meaning under their names. A field may be added in any release. It may be removed in a minor release if the SDKs that the Server version requires no longer read it and the release notes name it. Every other breaking change needs a parallel primitive: a new field, event type, command type, or schema id.",
       "applies_to_formats": [
         "json_schema"
       ]
@@ -219,7 +219,7 @@
       "spec_url": "https://durable-workflow.github.io/platform-protocol-specs/local-activity-runtime.schema.json"
     },
     "history_event_payloads": {
-      "description": "JSON Schema set for every published `workflow_history_events` and `workflow_schedule_history_events` payload. Once a workflow writes an event, every future SDK that replays it must decode the same field set; the only allowed breaking change is a parallel primitive with a new event type name.",
+      "description": "JSON Schema set for every published `workflow_history_events` and `workflow_schedule_history_events` payload. An open run goes on after the Server and its SDK are upgraded to the next minor version, so every official SDK reads what the previous minor version recorded. The rule `parallel_primitive_only` says how a payload may change.",
       "format": "json_schema",
       "spec_id": "durable-workflow.v2.history-event-payloads",
       "surface_family": "history_event_wire_formats",

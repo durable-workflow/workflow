@@ -73,6 +73,12 @@
             "historyEvents->",
             "history_sequence",
             "history_payload"
+          ],
+          "exemptions": [
+            {
+              "path": "src/V2/Support/SurfaceStabilityContract.php",
+              "reason": "The file holds sentences of the compatibility contract and no replay code."
+            }
           ]
         },
         {
