@@ -30,7 +30,7 @@ final class PlatformProtocolSpecs
 {
     public const SCHEMA = 'durable-workflow.v2.platform-protocol-specs.catalog';
 
-    public const VERSION = 23;
+    public const VERSION = 24;
 
     public const PACKAGE_CONTRACT_PATH = 'resources/platform-protocol-specs.json';
 

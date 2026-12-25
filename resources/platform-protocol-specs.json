@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.platform-protocol-specs.catalog",
-  "version": 23,
+  "version": 24,
   "catalog_url": "https://durable-workflow.github.io/platform-protocol-specs.json",
   "authority_url": "https://durable-workflow.github.io/docs/2.0/platform-protocol-specs",
   "formats": {
