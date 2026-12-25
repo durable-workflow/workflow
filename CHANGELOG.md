@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Protocol-spec catalog 24, for Server 3.79.0. The events of a cancelled scope
+  and of an activity that stopped in one can have `cleanup_ends_at`, the end of
+  the scope's cleanup time. `WorkflowCompleted` and `WorkflowFailed` can have
+  `cancellation_too_late`. The entries of the catalog and the pinned
+  conformance artifacts are unchanged.
 - Compatibility contract 11 and protocol-spec catalog 23. They promised that
   every future SDK decodes every recorded event. The promise is now the one in
   the documentation: an open run goes on after an upgrade to the next minor
