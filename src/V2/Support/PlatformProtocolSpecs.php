@@ -34,7 +34,7 @@ final class PlatformProtocolSpecs
 
     public const PACKAGE_CONTRACT_PATH = 'resources/platform-protocol-specs.json';
 
-    public const MIRROR_SHA256 = '80a4a65c8bd0c2dc9293a6459230697713f9527c08452dbdb72af1051fd09006';
+    public const MIRROR_SHA256 = '4353995194918a3719d8000b724e7dc20f5c30b2ed45028a124aa3acd34489b8';
 
     public const CATALOG_URL = 'https://durable-workflow.github.io/platform-protocol-specs.json';
 
