@@ -1540,7 +1540,13 @@ final class V2ActivityTaskBridgeTest extends TestCase
             $observations[] = ActivityCancellationObservation::current($activity);
             $snapshots[] = $snapshot();
 
-            DB::transaction(static fn () => ActivityCancellation::record($run, $execution->fresh(), $task->fresh()));
+            DB::transaction(
+                static fn (): ?WorkflowHistoryEvent => ActivityCancellation::record(
+                    $run,
+                    $execution->fresh(),
+                    $task->fresh()
+                )
+            );
             $snapshots[] = $snapshot();
             $observations[] = ActivityCancellationObservation::current($activity);
             $snapshots[] = $snapshot();

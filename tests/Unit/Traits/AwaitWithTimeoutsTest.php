@@ -25,7 +25,7 @@ final class AwaitWithTimeoutsTest extends TestCase
             'status' => WorkflowPendingStatus::$name,
         ]);
 
-        WorkflowStub::awaitWithTimeout(60, static fn () => false)
+        WorkflowStub::awaitWithTimeout(60, static fn (): false => false)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -33,7 +33,7 @@ final class AwaitWithTimeoutsTest extends TestCase
         $this->assertNull($result);
         $this->assertSame(0, $workflow->logs()->count());
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => false)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): false => false)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -46,7 +46,7 @@ final class AwaitWithTimeoutsTest extends TestCase
     {
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -73,7 +73,7 @@ final class AwaitWithTimeoutsTest extends TestCase
                 'result' => Serializer::serialize(true),
             ]);
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -100,7 +100,7 @@ final class AwaitWithTimeoutsTest extends TestCase
                 'result' => Serializer::serialize(true),
             ]);
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -165,7 +165,7 @@ final class AwaitWithTimeoutsTest extends TestCase
 
         $this->expectException(\Illuminate\Database\QueryException::class);
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => true);
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true);
 
         Mockery::close();
     }

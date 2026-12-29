@@ -32,7 +32,7 @@ final class WorkflowExecutionDisposalTest extends TestCase
         $execution = WorkflowExecution::startCallback(static function () use ($scope): void {
             $callback = static fn () => timer(1);
             match ($scope) {
-                'forward' => WorkflowFiberContext::withForwardBudget(static fn () => null, $callback),
+                'forward' => WorkflowFiberContext::withForwardBudget(static fn (): null => null, $callback),
                 'compensation' => WorkflowFiberContext::withoutForwardBudgets($callback),
                 'shield' => WorkflowFiberContext::cancellationShield($callback),
             };

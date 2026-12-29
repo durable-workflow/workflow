@@ -233,7 +233,7 @@ class Activity implements ShouldBeEncrypted, ShouldBeUnique, ShouldQueue
             'line' => $throwable->getLine(),
             'file' => $throwable->getFile(),
             'trace' => collect($throwable->getTrace())
-                ->filter(static fn ($trace) => Serializer::serializable($trace))
+                ->filter(static fn ($trace): bool => Serializer::serializable($trace))
                 ->toArray(),
             'snippet' => array_slice(iterator_to_array($iterator), 0, 7),
         ];

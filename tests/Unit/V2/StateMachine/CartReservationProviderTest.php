@@ -14,6 +14,7 @@ use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\IncomingPaymentJo
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\IncomingPaymentReceipt;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Journal;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\LostAcknowledgement;
+use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Observation;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Request;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\ShipmentDescriptor;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\ShipmentTerms;
@@ -135,7 +136,7 @@ final class CartReservationProviderTest extends TestCase
         $this->now = 2000;
         $this->provider->plan($cart->release, Status::Confirmed);
         $this->assertSame(Status::Unknown, $this->provider->attempt($cart->release)->status);
-        $this->refuses(fn () => $this->provider->resolve($cart->release, Status::Confirmed));
+        $this->refuses(fn (): Observation => $this->provider->resolve($cart->release, Status::Confirmed));
         $this->assertSame(0, $this->stock->inspect($cart)['availableQuantity']);
         $this->assertSame(Status::Confirmed, $this->provider->resolve($cart->reserve, Status::Confirmed)->status);
         $this->assertFalse($this->stock->inspect($cart)['eligibleForFulfillment']);
@@ -154,7 +155,7 @@ final class CartReservationProviderTest extends TestCase
         $this->assertSame(Status::NotExecuted, $this->provider->resolve($cart->reserve, Status::NotExecuted)->status);
         $this->assertSame(2, $this->stock->inspect($cart)['availableQuantity']);
         $this->assertSame(0, $this->effects());
-        $this->refuses(fn () => $this->provider->resolve($cart->reserve, Status::Confirmed));
+        $this->refuses(fn (): Observation => $this->provider->resolve($cart->reserve, Status::Confirmed));
     }
 
     public function testAnUncertainReleaseRetainsStockUntilConfirmedOnce(): void
@@ -201,7 +202,7 @@ final class CartReservationProviderTest extends TestCase
         $this->confirm($next->reserve);
         $other = $this->cart('cart-a', 'purchase-a', 'g1', 'other', 1060, 1120, $cart->reserve->identity);
         $this->provider->plan($other->reserve, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($other->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($other->reserve));
         $this->assertSame(Status::Unknown, $this->provider->lookup($other->reserve)->status);
         $this->assertSame(1, $this->effects());
     }
@@ -232,7 +233,7 @@ final class CartReservationProviderTest extends TestCase
         foreach ([['purchase-b', 'g1'], ['purchase-a', 'g2']] as [$subject, $generation]) {
             $foreign = $this->cart('cart-a', $subject, $generation);
             $this->provider->plan($foreign->reserve, Status::Confirmed);
-            $this->refuses(fn () => $this->provider->attempt($foreign->reserve));
+            $this->refuses(fn (): Observation => $this->provider->attempt($foreign->reserve));
         }
         $this->assertSame(1, $this->effects());
         $this->assertSame(0, $this->stock->inspect($cart)['availableQuantity']);
@@ -265,7 +266,7 @@ final class CartReservationProviderTest extends TestCase
         $this->db->exec('DELETE FROM provider_operations');
         $this->db->exec('DELETE FROM provider_cart_reservations');
         $this->provider->plan($cart->reserve, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($cart->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($cart->reserve));
         $this->assertSame(2, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
     }
 
@@ -278,7 +279,7 @@ final class CartReservationProviderTest extends TestCase
         $this->db->exec('DELETE FROM provider_cart_reservations');
         $this->db->exec('DELETE FROM provider_cart_roots');
         $this->provider->plan($cart->reserve, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($cart->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($cart->reserve));
         $this->assertSame(2, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
         $this->assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM provider_cart_roots')->fetchColumn());
     }
@@ -297,7 +298,7 @@ final class CartReservationProviderTest extends TestCase
             $statement->execute([$next->reserve->identity->key()]);
         }
         $this->provider->plan($next->reserve, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($next->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($next->reserve));
         $this->assertSame(2, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
     }
 
@@ -311,7 +312,7 @@ final class CartReservationProviderTest extends TestCase
         $payload = PortableDescriptor::encode($foreign->toArray());
         $statement = $this->db->prepare('UPDATE provider_operations SET request = ?, fingerprint = ? WHERE id = ?');
         $statement->execute([$payload, hash('sha256', $payload), $cart->reserve->identity->key()]);
-        $this->refuses(fn () => $this->stock->inspect($cart));
+        $this->refuses(fn (): array => $this->stock->inspect($cart));
     }
 
     public function testMissingEffectEvidenceCannotAuthorizeFulfillmentOrAReleaseReplay(): void
@@ -320,11 +321,11 @@ final class CartReservationProviderTest extends TestCase
         $this->stock->receive('sku-a', 'receipt', 2);
         $this->confirm($cart->reserve);
         $this->db->exec('DELETE FROM provider_effects');
-        $this->refuses(fn () => $this->stock->inspect($cart));
-        $this->refuses(fn () => $this->provider->lookup($cart->reserve));
-        $this->refuses(fn () => $this->provider->attempt($cart->reserve));
+        $this->refuses(fn (): array => $this->stock->inspect($cart));
+        $this->refuses(fn (): Observation => $this->provider->lookup($cart->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($cart->reserve));
         $this->provider->plan($cart->release, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($cart->release));
+        $this->refuses(fn (): Observation => $this->provider->attempt($cart->release));
         $this->assertSame(0, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
     }
 
@@ -361,7 +362,7 @@ final class CartReservationProviderTest extends TestCase
         $this->assertSame($status, $this->provider->attempt($shipment->deduction)->status);
         $this->provider->plan($cart->release, Status::Confirmed);
         $this->assertSame(Status::Unknown, $this->provider->attempt($cart->release)->status);
-        $this->refuses(fn () => $this->provider->resolve($cart->release, Status::Confirmed));
+        $this->refuses(fn (): Observation => $this->provider->resolve($cart->release, Status::Confirmed));
         $this->assertSame(0, $this->stock->inspect($cart)['availableQuantity']);
         $this->assertFalse($this->stock->inspect($cart)['released']);
     }
@@ -369,7 +370,7 @@ final class CartReservationProviderTest extends TestCase
     public function testClientIsolationPrecedesAnInventoryObservation(): void
     {
         $foreign = new CartInventory($this->db, 'shop-b');
-        $this->refuses(fn () => $foreign->inspect($this->cart()));
+        $this->refuses(fn (): array => $foreign->inspect($this->cart()));
         $this->assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM provider_cart_reservations')->fetchColumn());
     }
 
@@ -389,7 +390,7 @@ final class CartReservationProviderTest extends TestCase
         $statement->execute([$payload, hash('sha256', $payload), $cart->reserve->identity->key()]);
         $third = $this->cart('cart-a', 'purchase-a', 'g1', 'third', 1120, 1180, $cart->reserve->identity);
         $this->provider->plan($third->reserve, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($third->reserve));
+        $this->refuses(fn (): Observation => $this->provider->attempt($third->reserve));
         $this->assertSame(2, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
         $this->assertSame(Status::Unknown, $this->provider->lookup($third->reserve)->status);
     }
@@ -554,7 +555,7 @@ final class CartReservationProviderTest extends TestCase
         $this->stock->bindFulfillment($cart, $shipment);
         $this->confirm($shipment->booking);
         $this->confirm($cart->release);
-        $this->refuses(fn () => $this->provider->shipments()->record($shipment, 'too-late', 'handed-over', 2));
+        $this->refuses(fn (): array => $this->provider->shipments()->record($shipment, 'too-late', 'handed-over', 2));
         $this->assertSame(2, $this->stock->inspect($cart)['availableQuantity']);
     }
 
@@ -566,10 +567,10 @@ final class CartReservationProviderTest extends TestCase
         $this->confirm($shipment->return);
         $this->provider->shipments()
             ->record($shipment, 'receipt', 'received', 2);
-        $this->refuses(fn () => $this->provider->resolve($cart->release, Status::Confirmed));
+        $this->refuses(fn (): Observation => $this->provider->resolve($cart->release, Status::Confirmed));
         $this->provider->shipments()
             ->record($shipment, 'inspection', 'inspected', 2, 2, 2);
-        $this->refuses(fn () => $this->provider->resolve($cart->release, Status::Confirmed));
+        $this->refuses(fn (): Observation => $this->provider->resolve($cart->release, Status::Confirmed));
         $this->provider->plan($shipment->restock, Status::Confirmed, true);
         try {
             $this->provider->attempt($shipment->restock);
@@ -583,8 +584,8 @@ final class CartReservationProviderTest extends TestCase
         $this->assertSame(2, $this->stock->inspect($cart)['availableQuantity']);
         $this->assertSame(6, $this->effects());
         $this->db->exec('DELETE FROM provider_cart_fulfillments');
-        $this->refuses(fn () => $this->provider->lookup($cart->release));
-        $this->refuses(fn () => $this->provider->lookup($cart->reserve));
+        $this->refuses(fn (): Observation => $this->provider->lookup($cart->release));
+        $this->refuses(fn (): Observation => $this->provider->lookup($cart->reserve));
     }
 
     public function testReceivedDamagedGoodsCannotBecomeSaleableByReleasingTheCart(): void
@@ -607,8 +608,8 @@ final class CartReservationProviderTest extends TestCase
         [$cart] = $this->dispatched();
         $this->db->exec('DELETE FROM provider_cart_fulfillments');
         $this->provider->plan($cart->release, Status::Confirmed);
-        $this->refuses(fn () => $this->provider->attempt($cart->release));
-        $this->refuses(fn () => $this->stock->inspect($cart));
+        $this->refuses(fn (): Observation => $this->provider->attempt($cart->release));
+        $this->refuses(fn (): array => $this->stock->inspect($cart));
         $this->assertSame(0, (int) $this->db->query('SELECT available FROM provider_cart_stock')->fetchColumn());
     }
 

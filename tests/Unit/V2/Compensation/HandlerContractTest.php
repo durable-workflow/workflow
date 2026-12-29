@@ -51,14 +51,14 @@ final class HandlerContractTest extends TestCase
     public function testInvalidOutcomesThrowHandlerContractViolation(): void
     {
         foreach ([
-            static fn () => Resolution::verified([]),
-            static fn () => Resolution::unknown('not a reason'),
-            static fn () => Resolution::failed('refused', [str_repeat('e', 129)]),
-            static fn () => ForwardResult::observed([
+            static fn (): Resolution => Resolution::verified([]),
+            static fn (): Resolution => Resolution::unknown('not a reason'),
+            static fn (): Resolution => Resolution::failed('refused', [str_repeat('e', 129)]),
+            static fn (): ForwardResult => ForwardResult::observed([
                 'ok' => true,
             ], []),
-            static fn () => ForwardResult::unknown(''),
-            static fn () => ForwardResult::rejected('refused', array_fill(0, 33, 'proof')),
+            static fn (): ForwardResult => ForwardResult::unknown(''),
+            static fn (): ForwardResult => ForwardResult::rejected('refused', array_fill(0, 33, 'proof')),
         ] as $index => $outcome) {
             try {
                 $outcome();

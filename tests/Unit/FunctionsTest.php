@@ -81,7 +81,7 @@ final class FunctionsTest extends TestCase
 
     public function testAsyncFunction(): void
     {
-        $promise = async(static fn () => 'test');
+        $promise = async(static fn (): string => 'test');
         $this->assertInstanceOf(PromiseInterface::class, $promise);
     }
 
@@ -260,7 +260,7 @@ class TestAwaitWorkflow extends Workflow
 
     public function execute()
     {
-        yield await(fn () => $this->approved);
+        yield await(fn (): bool => $this->approved);
         return 'approved';
     }
 }
@@ -387,7 +387,7 @@ class TestAwaitWithTimeoutWorkflow extends Workflow
 
     public function execute()
     {
-        yield awaitWithTimeout(60, fn () => $this->approved);
+        yield awaitWithTimeout(60, fn (): bool => $this->approved);
         return 'approved';
     }
 }
@@ -396,7 +396,7 @@ class TestSideEffectWorkflow extends Workflow
 {
     public function execute()
     {
-        return yield sideEffect(static fn () => 'side_effect_result');
+        return yield sideEffect(static fn (): string => 'side_effect_result');
     }
 }
 

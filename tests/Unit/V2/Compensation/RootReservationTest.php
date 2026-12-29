@@ -201,7 +201,7 @@ final class RootReservationTest extends TestCase
         $identity = $this->identity();
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('unlocked host');
-        DB::transaction(fn () => $this->store()->reserve($identity, 'owner'));
+        DB::transaction(fn (): RootReservation => $this->store()->reserve($identity, 'owner'));
     }
 
     public function testForeignOwnerIsCheckedBeforeProtectedJsonIsDecoded(): void

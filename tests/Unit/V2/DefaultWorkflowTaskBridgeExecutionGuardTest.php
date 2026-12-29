@@ -206,7 +206,7 @@ final class DefaultWorkflowTaskBridgeExecutionGuardTest extends TestCase
         $run = $this->createRun();
         $task = $this->createTask($run);
         $error = new RuntimeException('application dependency unavailable');
-        $this->app->bind(BridgeExecutionGuardWorkflow::class, static fn () => throw $error);
+        $this->app->bind(BridgeExecutionGuardWorkflow::class, static fn (): never => throw $error);
         $purged = false;
         if ($purge) {
             Event::listen(TransactionRolledBack::class, static function (TransactionRolledBack $event) use (

@@ -15,6 +15,7 @@ use Tests\Fixtures\V2\TestSignalWorkflow;
 use Tests\Support\ProcessFork;
 use Tests\TestCase;
 use Throwable;
+use Workflow\V2\CommandResult;
 use Workflow\V2\Enums\CommandType;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\RunStatus;
@@ -26,6 +27,7 @@ use Workflow\V2\Models\WorkflowFailure;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowSignal;
 use Workflow\V2\Models\WorkflowTask;
+use Workflow\V2\SignalWithStartResult;
 use Workflow\V2\StartOptions;
 use Workflow\V2\WorkflowStub;
 
@@ -328,7 +330,7 @@ final class V2CommandDeadlockRetryTest extends TestCase
                     throw new RuntimeException('Cancellation did not acquire its task locks.');
                 }
             });
-            $operation = static fn () => $withStart
+            $operation = static fn (): SignalWithStartResult|CommandResult => $withStart
                 ? WorkflowStub::load($run->workflow_instance_id)->signalWithStart('name-provided', ['Ada'])
                 : WorkflowStub::loadRun($run->id)->signal('name-provided', 'Ada');
             if ($outer === 'signal') {

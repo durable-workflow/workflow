@@ -46,7 +46,9 @@ final class TaskRepair
      */
     public static function currentRunForTargetedRepair(WorkflowInstance $instance): ?WorkflowRun
     {
-        $run = self::withoutWaiting(static fn () => CurrentRunResolver::forInstanceWithoutWaiting($instance));
+        $run = self::withoutWaiting(
+            static fn (): ?WorkflowRun => CurrentRunResolver::forInstanceWithoutWaiting($instance)
+        );
         CurrentRunResolver::syncPointer($instance, $run);
 
         return $run;

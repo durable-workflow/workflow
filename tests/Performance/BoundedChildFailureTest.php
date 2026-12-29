@@ -97,7 +97,7 @@ final class BoundedChildFailureParent extends Workflow
     public function handle(): mixed
     {
         return all(array_map(
-            static fn (int $index) => static fn () => child(BoundedChildFailureLeaf::class, $index),
+            static fn (int $index): \Closure => static fn () => child(BoundedChildFailureLeaf::class, $index),
             range(0, 256),
         ));
     }

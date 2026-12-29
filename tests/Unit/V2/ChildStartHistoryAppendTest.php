@@ -30,7 +30,7 @@ final class ChildStartHistoryAppendTest extends TestCase
         $events = $this->childStartEvents();
 
         $sharedWrites = $this->runWrites(static function () use ($shared, $events): void {
-            DB::transaction(static fn () => WorkflowHistoryEvent::recordChildStart($shared, $events));
+            DB::transaction(static fn (): array => WorkflowHistoryEvent::recordChildStart($shared, $events));
         });
         $separateWrites = $this->runWrites(static function () use ($separate, $events): void {
             DB::transaction(static function () use ($separate, $events): void {
@@ -65,7 +65,9 @@ final class ChildStartHistoryAppendTest extends TestCase
             ]],
         ];
 
-        DB::transaction(static fn () => WorkflowHistoryEvent::recordChildRunStartWhileRunLocked($shared, $events));
+        DB::transaction(
+            static fn (): array => WorkflowHistoryEvent::recordChildRunStartWhileRunLocked($shared, $events)
+        );
         DB::transaction(static function () use ($separate, $events): void {
             foreach ($events as [$type, $payload]) {
                 WorkflowHistoryEvent::recordWhileRunLocked($separate, $type, $payload);

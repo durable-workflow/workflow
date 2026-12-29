@@ -168,7 +168,7 @@ class Workflow implements ShouldBeEncrypted, ShouldBeUniqueUntilProcessing, Shou
             ->wherePivot('parent_index', '<', WorkflowStub::getContext()->index)
             ->orderByDesc('child_workflow_id')
             ->get()
-            ->map(static fn ($child) => new ChildWorkflowHandle($child))
+            ->map(static fn ($child): ChildWorkflowHandle => new ChildWorkflowHandle($child))
             ->toArray();
     }
 

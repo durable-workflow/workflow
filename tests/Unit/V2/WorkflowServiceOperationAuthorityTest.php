@@ -789,7 +789,7 @@ final class WorkflowServiceOperationAuthorityTest extends TestCase
         $scope = [$namespace, 'billing', 'invoices', 'create', $key];
         $this->assertNull($call->idempotency_scope_hash);
         $this->assertSame($call->id, ServiceCallIdempotency::find($scope)->id);
-        DB::transaction(static fn () => ServiceCallIdempotency::save($call, $scope));
+        DB::transaction(static fn (): WorkflowServiceCall => ServiceCallIdempotency::save($call, $scope));
         $before = $call->fresh()
             ->getRawOriginal();
         $migration = require __DIR__ . '/../../../src/migrations/2026_10_25_000100_add_service_call_idempotency_scope.php';
@@ -845,7 +845,9 @@ final class WorkflowServiceOperationAuthorityTest extends TestCase
                         throw new RuntimeException('Canonical writer was not committed.');
                     }
                 });
-                $winner = DB::transaction(static fn () => ServiceCallIdempotency::save($candidate, $scope));
+                $winner = DB::transaction(
+                    static fn (): WorkflowServiceCall => ServiceCallIdempotency::save($candidate, $scope)
+                );
                 fwrite($sockets[1], json_encode([
                     'id' => $winner->id,
                     'level' => DB::transactionLevel(),
@@ -865,7 +867,7 @@ final class WorkflowServiceOperationAuthorityTest extends TestCase
             $this->assertSame("insert-ready\n", fgets($sockets[0]));
             DB::reconnect();
             $call->exists = false;
-            DB::transaction(static fn () => ServiceCallIdempotency::save($call, $scope));
+            DB::transaction(static fn (): WorkflowServiceCall => ServiceCallIdempotency::save($call, $scope));
             $before = $this->records();
             fwrite($sockets[0], "committed\n");
             $message = json_decode((string) fgets($sockets[0]), true, 512, JSON_THROW_ON_ERROR);

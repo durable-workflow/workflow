@@ -58,12 +58,17 @@ final class V2ChildReservationTest extends TestCase
         $this->assertInstanceOf(NeverAdmittedChild::class, $again);
         $this->assertSame($closed->closureId, $again->closureId);
         try {
-            DB::transaction(static fn () => ChildReservationStore::lockForAdmission($parent, new ChildWorkflowCall(
-                $reservation->workflowClass,
-                ['Taylor'],
-                $reservation->identity->childOptions,
-                $reservation,
-            )));
+            DB::transaction(
+                static fn (): WorkflowInstance => ChildReservationStore::lockForAdmission(
+                    $parent,
+                    new ChildWorkflowCall(
+                        $reservation->workflowClass,
+                        ['Taylor'],
+                        $reservation->identity->childOptions,
+                        $reservation,
+                    )
+                )
+            );
             $this->fail('The closed reservation admitted late work.');
         } catch (LogicException $error) {
             $this->assertStringContainsString('closed', $error->getMessage());
@@ -351,12 +356,15 @@ final class V2ChildReservationTest extends TestCase
         foreach ([[$parent, ['changed']], [$foreign, ['Taylor']]] as [$executing, $arguments]) {
             try {
                 DB::transaction(
-                    static fn () => ChildReservationStore::lockForAdmission($executing, new ChildWorkflowCall(
-                        $reservation->workflowClass,
-                        $arguments,
-                        $reservation->identity->childOptions,
-                        $reservation,
-                    ))
+                    static fn (): WorkflowInstance => ChildReservationStore::lockForAdmission(
+                        $executing,
+                        new ChildWorkflowCall(
+                            $reservation->workflowClass,
+                            $arguments,
+                            $reservation->identity->childOptions,
+                            $reservation,
+                        )
+                    )
                 );
                 $this->fail('A changed native command reached the reservation.');
             } catch (LogicException $error) {

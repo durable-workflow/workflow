@@ -85,7 +85,7 @@ final class V2WebhookRoutePolicyTest extends TestCase
     public function testAnUndeclaredWebhookRouteIsRefusedByTheGuard(): void
     {
         Route::middleware(EnforceWebhookRoutePolicy::class)
-            ->get('webhooks/undeclared', static fn () => 'reached')
+            ->get('webhooks/undeclared', static fn (): string => 'reached')
             ->name('workflows.v2.undeclared');
 
         $this->get('/webhooks/undeclared')

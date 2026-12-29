@@ -404,12 +404,12 @@ class MessageServiceTest extends TestCase
         // Receive from stream_a
         $streamA = $this->service->receiveMessages($targetRun, 'stream_a');
         $this->assertCount(2, $streamA);
-        $this->assertTrue($streamA->every(static fn ($msg) => $msg->stream_key === 'stream_a'));
+        $this->assertTrue($streamA->every(static fn ($msg): bool => $msg->stream_key === 'stream_a'));
 
         // Receive from stream_b
         $streamB = $this->service->receiveMessages($targetRun, 'stream_b');
         $this->assertCount(2, $streamB);
-        $this->assertTrue($streamB->every(static fn ($msg) => $msg->stream_key === 'stream_b'));
+        $this->assertTrue($streamB->every(static fn ($msg): bool => $msg->stream_key === 'stream_b'));
     }
 
     public function testItPreventsConsumingNonConsumableMessage(): void
@@ -459,7 +459,7 @@ class MessageServiceTest extends TestCase
         // and inbound records each, so all four rows share the correlation.
         $correlated = $this->service->getMessagesByCorrelationId('request_123');
         $this->assertCount(4, $correlated);
-        $this->assertTrue($correlated->every(static fn ($msg) => $msg->correlation_id === 'request_123'));
+        $this->assertTrue($correlated->every(static fn ($msg): bool => $msg->correlation_id === 'request_123'));
     }
 
     public function testItSupportsIdempotencyKey(): void
@@ -532,7 +532,7 @@ class MessageServiceTest extends TestCase
         $messages = $this->service->getMessagesForStream($targetInstance->id, $streamKey);
 
         $this->assertCount(3, $messages); // Gets inbound messages
-        $this->assertTrue($messages->every(static fn ($msg) => $msg->stream_key === $streamKey));
+        $this->assertTrue($messages->every(static fn ($msg): bool => $msg->stream_key === $streamKey));
     }
 
     private function createInstance(): WorkflowInstance

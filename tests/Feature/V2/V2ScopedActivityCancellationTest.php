@@ -331,7 +331,7 @@ final class V2ScopedActivityCancellationTest extends TestCase
         );
         $before = $run->historyEvents()
             ->count();
-        $deliver = static fn () => CancellationScopeDelivery::record(
+        $deliver = static fn (): WorkflowHistoryEvent => CancellationScopeDelivery::record(
             $run->fresh(),
             $task,
             $scope,
@@ -999,7 +999,7 @@ final class V2ScopedActivityCancellationTest extends TestCase
             ->count();
         try {
             $run->getConnection()
-                ->transaction(static fn () => CancellationScopeDelivery::prepare(
+                ->transaction(static fn (): WorkflowHistoryEvent => CancellationScopeDelivery::prepare(
                     $run,
                     $task,
                     $scope,
@@ -1099,7 +1099,7 @@ final class V2ScopedActivityCancellationTest extends TestCase
                 $request->payload['request_id']
             )['acknowledged']
         );
-        $deliver = static fn () => CancellationScopeDelivery::record(
+        $deliver = static fn (): WorkflowHistoryEvent => CancellationScopeDelivery::record(
             $run->fresh(),
             $task,
             $scope,
@@ -1430,7 +1430,7 @@ final class V2ScopedActivityCancellationTest extends TestCase
         $this->assertSame($prepared['history_event_id'], $prepared['preparation_history_event_id']);
         $this->assertSame(ActivityStatus::Running, $target->fresh()->status);
         $this->assertSame(0, $run->historyEvents()->where('event_type', HistoryEventType::ActivityCancelled)->count());
-        $deliver = static fn () => $bridge->deliverCancellationScope(
+        $deliver = static fn (): array => $bridge->deliverCancellationScope(
             $task->id,
             'scope-owner',
             1,

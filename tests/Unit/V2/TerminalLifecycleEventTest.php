@@ -14,6 +14,7 @@ use RuntimeException;
 use Workflow\Providers\WorkflowServiceProvider;
 use Workflow\V2\Attributes\Type;
 use function Workflow\V2\await;
+use Workflow\V2\CommandResult;
 use Workflow\V2\Enums\HistoryEventType;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Enums\TaskType;
@@ -204,7 +205,7 @@ final class TerminalLifecycleEventTest extends TestCase
         $workflow->start();
         $this->runReadyWorkflowTask($workflow->runId());
         $request = $connection->transaction(
-            static fn () => $workflow->requestCancellation('original command reason', 30)
+            static fn (): CommandResult => $workflow->requestCancellation('original command reason', 30)
         );
         $this->assertTrue($request->accepted());
         Event::assertNotDispatched(WorkflowCancelled::class);

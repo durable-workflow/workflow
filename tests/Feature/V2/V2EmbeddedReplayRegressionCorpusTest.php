@@ -81,6 +81,7 @@ use Workflow\V2\Models\WorkflowLink;
 use Workflow\V2\Models\WorkflowMemo;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowRunSummary;
+use Workflow\V2\Models\WorkflowSchedule;
 use Workflow\V2\Models\WorkflowSearchAttribute;
 use Workflow\V2\Models\WorkflowService;
 use Workflow\V2\Models\WorkflowServiceCall;
@@ -2282,7 +2283,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $fixture = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
         $scenario = $fixture['schedule_deleted_id_conflict'];
         $this->clearWorkflowState();
-        $create = static fn () => ScheduleManager::create(
+        $create = static fn (): WorkflowSchedule => ScheduleManager::create(
             scheduleId: $scenario['schedule_id'],
             workflowClass: $fixture['workflow']['type'],
             cronExpression: $scenario['cron'],
@@ -7387,7 +7388,7 @@ final class V2EmbeddedReplayRegressionCorpusTest extends TestCase
         $this->app->forgetInstance('queue');
         Queue::swap($this->app->make('queue'));
         $activityClass = \Tests\Fixtures\V2\TestGreetingActivity::class;
-        $this->app->bind($activityClass, static fn () => new class() extends Activity {
+        $this->app->bind($activityClass, static fn (): object => new class() extends Activity {
             public int $tries = 2;
 
             public function backoff(): int

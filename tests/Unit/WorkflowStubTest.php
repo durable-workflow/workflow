@@ -118,12 +118,12 @@ final class WorkflowStubTest extends TestCase
 
         $this->assertSame(0, WorkflowStub::getContext()->index);
 
-        $promise = WorkflowStub::await(static fn () => false);
+        $promise = WorkflowStub::await(static fn (): false => false);
 
         $this->assertSame(1, $workflow->logs()->count());
         $this->assertSame(1, WorkflowStub::getContext()->index);
 
-        $promise = WorkflowStub::await(static fn () => true);
+        $promise = WorkflowStub::await(static fn (): true => true);
         $workflow->fresh();
 
         $this->assertSame(2, $workflow->logs()->count());
@@ -139,7 +139,7 @@ final class WorkflowStubTest extends TestCase
         $context = WorkflowStub::getContext();
         $context->index = 1;
         WorkflowStub::setContext($context);
-        $promise = WorkflowStub::await(static fn () => true);
+        $promise = WorkflowStub::await(static fn (): true => true);
 
         $workflow->fresh();
         $this->assertSame(2, $workflow->logs()->count());
@@ -161,12 +161,12 @@ final class WorkflowStubTest extends TestCase
 
         $this->assertSame(0, WorkflowStub::getContext()->index);
 
-        $promise = WorkflowStub::awaitWithTimeout(60, static fn () => false);
+        $promise = WorkflowStub::awaitWithTimeout(60, static fn (): false => false);
 
         $this->assertSame(1, $workflow->logs()->count());
         $this->assertSame(1, WorkflowStub::getContext()->index);
 
-        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn () => true);
+        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true);
         $workflow->fresh();
 
         $this->assertSame(2, $workflow->logs()->count());
@@ -182,7 +182,7 @@ final class WorkflowStubTest extends TestCase
         $context = WorkflowStub::getContext();
         $context->index = 1;
         WorkflowStub::setContext($context);
-        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn () => true);
+        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true);
 
         $workflow->fresh();
         $this->assertSame(2, $workflow->logs()->count());
@@ -206,7 +206,7 @@ final class WorkflowStubTest extends TestCase
         $context->index = 1;
         WorkflowStub::setContext($context);
 
-        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn () => false);
+        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn (): false => false);
 
         $this->assertSame(1, $workflow->logs()->count());
         $this->assertSame(2, WorkflowStub::getContext()->index);
@@ -217,7 +217,7 @@ final class WorkflowStubTest extends TestCase
         $context->now = $context->now->addMinute();
         WorkflowStub::setContext($context);
 
-        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn () => false);
+        $promise = WorkflowStub::awaitWithTimeout('1 minute', static fn (): false => false);
 
         $this->assertSame(2, $workflow->logs()->count());
         $this->assertSame(2, WorkflowStub::getContext()->index);

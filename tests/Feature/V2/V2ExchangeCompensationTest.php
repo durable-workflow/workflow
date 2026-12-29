@@ -241,11 +241,11 @@ final class V2ExchangeCompensationTest extends TestCase
         }
         $admissions = [
             'changed SKU' => static fn () => $exchanges->request($key, 'swap-1', 2, 'sku-1-size-xl', 499),
-            'changed price' => fn () => $this->exchange('swap-2', 1, 499),
+            'changed price' => fn (): array => $this->exchange('swap-2', 1, 499),
             'original SKU' => static fn () => $exchanges->request($key, 'swap-3', 1, 'sku-1', 500),
-            'unit already exchanged' => fn () => $this->exchange('swap-4', 2),
+            'unit already exchanged' => fn (): array => $this->exchange('swap-4', 2),
             'reserved return key' => static fn () => app(ReturnStore::class)->request($key, 'exchange.swap-5', [1]),
-            'unknown unit' => fn () => $this->exchange('swap-6', 3, 499),
+            'unknown unit' => fn (): array => $this->exchange('swap-6', 3, 499),
         ];
         foreach ($admissions as $name => $admit) {
             try {

@@ -17,6 +17,7 @@ use Workflow\V2\Jobs\RunActivityTask;
 use Workflow\V2\Jobs\RunTimerTask;
 use Workflow\V2\Jobs\RunWorkflowTask;
 use Workflow\V2\Models\ActivityExecution;
+use Workflow\V2\Models\WorkflowMessage;
 use Workflow\V2\Models\WorkflowRun;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\MessageService;
@@ -37,7 +38,7 @@ final class V2InboxAfterParallelTest extends TestCase
         $stub->start($parallel);
         $this->drain();
         $run = WorkflowRun::query()->findOrFail($stub->runId());
-        $send = static fn () => (new MessageService())->sendMessage(
+        $send = static fn (): WorkflowMessage => (new MessageService())->sendMessage(
             $run,
             MessageChannel::WorkflowMessage,
             $run->workflow_instance_id,

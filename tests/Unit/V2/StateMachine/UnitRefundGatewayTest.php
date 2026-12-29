@@ -291,8 +291,8 @@ final class UnitRefundGatewayTest extends TestCase
         [$db, , , $original] = $this->funded();
         $foreign = new UnitRefundGateway($db, 'shop-b');
         $command = new UnitRefundCommand($original, 'foreign-client', [2]);
-        $this->assertRefused(static fn () => $foreign->lookup($command), 'another client');
-        $this->assertRefused(static fn () => $foreign->attempt($command), 'another client');
+        $this->assertRefused(static fn (): array => $foreign->lookup($command), 'another client');
+        $this->assertRefused(static fn (): array => $foreign->attempt($command), 'another client');
         $this->assertSame(0, (int) $db->query('SELECT COUNT(*) FROM unit_refund_commands')->fetchColumn());
     }
 

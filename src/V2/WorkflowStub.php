@@ -1139,7 +1139,7 @@ final class WorkflowStub
 
         return ExecutionTracing::admission(
             $this->instance,
-            fn () => $this->admitOrdinaryStart($metadata, $startOptions, $observabilityContext),
+            fn (): StartResult => $this->admitOrdinaryStart($metadata, $startOptions, $observabilityContext),
             enabled: true,
             diagnostic: $diagnostic
         );

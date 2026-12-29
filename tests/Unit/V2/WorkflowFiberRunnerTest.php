@@ -439,7 +439,7 @@ final class WorkflowFiberRunnerTest extends TestCase
             $history[] = $duplicate;
         }
 
-        $runner = static fn (array $resolution) => WorkflowFiberRunner::forClass(
+        $runner = static fn (array $resolution): WorkflowStep => WorkflowFiberRunner::forClass(
             $fixture['workflow']['type'],
             'condition-clock-evidence',
             'condition-clock-run',

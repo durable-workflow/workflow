@@ -1463,7 +1463,7 @@ final class V2ScheduleTest extends TestCase
 
         $results = ScheduleManager::backfill($schedule, $from, $to);
 
-        $triggeredResults = array_filter($results, static fn (array $r) => $r['instance_id'] !== null);
+        $triggeredResults = array_filter($results, static fn (array $r): bool => $r['instance_id'] !== null);
         $this->assertCount(2, $triggeredResults);
 
         $schedule->refresh();
@@ -1706,7 +1706,7 @@ final class V2ScheduleTest extends TestCase
             overlapPolicyOverride: ScheduleOverlapPolicy::AllowAll,
         );
 
-        $triggeredResults = array_filter($results, static fn (array $r) => $r['instance_id'] !== null);
+        $triggeredResults = array_filter($results, static fn (array $r): bool => $r['instance_id'] !== null);
         $this->assertCount(3, $triggeredResults);
 
         $schedule->refresh();
@@ -1886,7 +1886,7 @@ final class V2ScheduleTest extends TestCase
 
         $drainedResults = array_filter(
             $results,
-            static fn (array $r) => $r['schedule_id'] === 'buffer-drain-test' && $r['instance_id'] !== null
+            static fn (array $r): bool => $r['schedule_id'] === 'buffer-drain-test' && $r['instance_id'] !== null
         );
         $this->assertCount(1, $drainedResults, 'Tick should drain the buffered action after the run completes.');
 
@@ -2191,7 +2191,7 @@ final class V2ScheduleTest extends TestCase
 
         $drained = array_filter(
             $results,
-            static fn (array $r) => $r['schedule_id'] === 'buffer-all-drain-test' && $r['instance_id'] !== null
+            static fn (array $r): bool => $r['schedule_id'] === 'buffer-all-drain-test' && $r['instance_id'] !== null
         );
         $this->assertCount(1, $drained, 'Tick should drain one buffered action at a time.');
 
@@ -2216,7 +2216,7 @@ final class V2ScheduleTest extends TestCase
 
         $results = ScheduleManager::backfill($schedule, $from, $to);
 
-        $triggeredResults = array_filter($results, static fn (array $r) => $r['instance_id'] !== null);
+        $triggeredResults = array_filter($results, static fn (array $r): bool => $r['instance_id'] !== null);
         $this->assertCount(
             3,
             $triggeredResults,
@@ -2243,7 +2243,7 @@ final class V2ScheduleTest extends TestCase
 
         $results = ScheduleManager::backfill($schedule, $from, $to);
 
-        $triggeredResults = array_filter($results, static fn (array $r) => $r['instance_id'] !== null);
+        $triggeredResults = array_filter($results, static fn (array $r): bool => $r['instance_id'] !== null);
         $this->assertCount(
             3,
             $triggeredResults,
@@ -2378,7 +2378,7 @@ final class V2ScheduleTest extends TestCase
         ])->save();
 
         $results = ScheduleManager::tick();
-        $triggered = array_filter($results, static fn (array $r) => $r['instance_id'] !== null);
+        $triggered = array_filter($results, static fn (array $r): bool => $r['instance_id'] !== null);
 
         $this->assertNotEmpty($triggered);
         $this->assertSame('interval-tick-test', $triggered[0]['schedule_id'] ?? $results[0]['schedule_id']);

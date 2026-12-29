@@ -427,7 +427,7 @@ class ChildCallServiceTest extends TestCase
 
         $this->assertCount(2, $childrenOfInstance);
         $this->assertTrue(
-            $childrenOfInstance->every(static fn ($c) => $c->resolved_child_instance_id === $childInstanceId)
+            $childrenOfInstance->every(static fn ($c): bool => $c->resolved_child_instance_id === $childInstanceId)
         );
     }
 

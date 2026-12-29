@@ -226,7 +226,7 @@ final class ProfiledHistoryRole implements HistoryProjectionMaintenanceRole, Buf
 
     public function projectRun(WorkflowRun $run): WorkflowRunSummary
     {
-        return $this->measure('projectRun', fn () => $this->delegate->projectRun($run));
+        return $this->measure('projectRun', fn (): WorkflowRunSummary => $this->delegate->projectRun($run));
     }
 
     public function recordActivityStarted(
@@ -237,7 +237,7 @@ final class ProfiledHistoryRole implements HistoryProjectionMaintenanceRole, Buf
     ): WorkflowRunSummary {
         return $this->measure(
             'recordActivityStarted',
-            fn () => $this->delegate->recordActivityStarted($run, $execution, $attempt, $task)
+            fn (): WorkflowRunSummary => $this->delegate->recordActivityStarted($run, $execution, $attempt, $task)
         );
     }
 

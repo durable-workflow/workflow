@@ -181,13 +181,13 @@ final class RunWaitProjectionWritesTest extends TestCase
         $this->travel(10)
             ->seconds();
 
-        $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+        $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
 
         $this->assertSame(0, $this->updateCount($queries));
         $this->assertSame($before, $this->rows($run));
 
         $waits[32]['summary'] = 'A genuine changed wait';
-        $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+        $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
         $this->assertSame(1, $this->updateCount($queries));
         $this->assertSame(
             'A genuine changed wait',
@@ -218,7 +218,7 @@ final class RunWaitProjectionWritesTest extends TestCase
         $next = $this->wait('signal:next', 3, 'open');
 
         $queries = $this->capture(
-            static fn () => RunWaitProjector::project($run->fresh(), [$next, $old, $current, $cancelled])
+            static fn (): array => RunWaitProjector::project($run->fresh(), [$next, $old, $current, $cancelled])
         );
 
         $this->assertSame(1, $this->updateCount($queries));
@@ -247,7 +247,7 @@ final class RunWaitProjectionWritesTest extends TestCase
         });
 
         try {
-            $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+            $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
         } finally {
             WorkflowRunWait::flushEventListeners();
         }
@@ -285,7 +285,7 @@ final class RunWaitProjectionWritesTest extends TestCase
         $this->assertSame($before, $this->rows($run));
 
         RunWaitProjector::project($run->fresh(), $waits);
-        $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+        $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
         $this->assertSame(0, $this->updateCount($queries));
         $this->assertSame(array_column($waits, 'id'), $run->fresh()->waits->pluck('wait_id')->all());
     }
@@ -335,7 +335,7 @@ final class RunWaitProjectionWritesTest extends TestCase
         $before = $this->rows($run);
 
         $waits[0]['opened_at'] = $waits[31]['opened_at']->copy()->addSecond();
-        $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+        $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
 
         $this->assertSame(1, $this->updateCount($queries));
         $expected = array_column($waits, 'id');
@@ -390,7 +390,7 @@ final class RunWaitProjectionWritesTest extends TestCase
         $this->assertSame($id, $row->id);
         $this->assertSame($waits[0]['summary'], $row->fresh()->summary);
         $this->assertSame(1, WorkflowRunWait::query()->where('workflow_run_id', $run->id)->count());
-        $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits));
+        $queries = $this->capture(static fn (): array => RunWaitProjector::project($run->fresh(), $waits));
         $this->assertSame(0, $this->updateCount($queries));
     }
 
@@ -439,14 +439,17 @@ final class RunWaitProjectionWritesTest extends TestCase
             $waits = [$this->wait('signal:stored', 1, 'resolved')];
             RunWaitProjector::project($run, $waits);
             $before = $this->rows($run);
-            $queries = $this->capture(static fn () => RunWaitProjector::project($run->fresh(), $waits), $storage);
+            $queries = $this->capture(
+                static fn (): array => RunWaitProjector::project($run->fresh(), $waits),
+                $storage
+            );
             $this->assertSame(0, $this->updateCount($queries));
             $this->assertSame($before, $this->rows($run));
             $storage->beginTransaction();
             try {
                 $waits[0]['summary'] = 'Changed on storage connection';
                 $queries = $this->capture(
-                    static fn () => RunWaitProjector::project($run->fresh(), $waits),
+                    static fn (): array => RunWaitProjector::project($run->fresh(), $waits),
                     $storage,
                 );
                 $this->assertSame(1, $this->updateCount($queries));

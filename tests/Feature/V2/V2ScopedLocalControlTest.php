@@ -133,7 +133,7 @@ final class V2ScopedLocalControlTest extends TestCase
         }
         $before = $task->fresh()
             ->getAttributes();
-        $operation = fn () => $this->bridge()
+        $operation = fn (): array => $this->bridge()
             ->controlLocalActivity($local['activity_attempt_id'], $owner, $epoch, true, '1.20');
         $control = $fault === 'outer transaction' ? DB::transaction($operation) : $operation();
         $this->assertFalse($control['active']);

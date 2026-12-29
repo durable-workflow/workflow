@@ -184,7 +184,7 @@ final class RunWorkflowTaskGuardTest extends TestCase
         $task = $this->createTask($run);
         $this->projectionRole($purge ? 1 : 2);
         $error = new RuntimeException('application dependency unavailable');
-        $this->app->bind(JobGuardProbeWorkflow::class, static fn () => throw $error);
+        $this->app->bind(JobGuardProbeWorkflow::class, static fn (): never => throw $error);
         $purged = false;
         if ($purge) {
             Event::listen(TransactionRolledBack::class, static function (TransactionRolledBack $event) use (

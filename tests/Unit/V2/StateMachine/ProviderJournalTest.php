@@ -7,6 +7,7 @@ namespace Tests\Unit\V2\StateMachine;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Identity;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Journal;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\LostAcknowledgement;
+use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Observation;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Request;
 use DurableWorkflow\Examples\ConfiguredStateMachines\Providers\Status;
 use InvalidArgumentException;
@@ -144,7 +145,7 @@ final class ProviderJournalTest extends TestCase
         $this->assertEquals($closed, $this->provider->attempt($request));
         foreach ([
             fn () => $this->provider->plan($request, Status::Confirmed),
-            fn () => $this->provider->resolve($request, Status::Confirmed),
+            fn (): Observation => $this->provider->resolve($request, Status::Confirmed),
         ] as $reopen) {
             try {
                 $reopen();
@@ -222,9 +223,9 @@ final class ProviderJournalTest extends TestCase
             'currency' => 'USD',
         ]);
         foreach ([
-            fn () => $this->provider->attempt($changed),
-            fn () => $this->provider->lookup($changed),
-            fn () => $this->provider->closeAdmission($changed),
+            fn (): Observation => $this->provider->attempt($changed),
+            fn (): Observation => $this->provider->lookup($changed),
+            fn (): Observation => $this->provider->closeAdmission($changed),
         ] as $substitute) {
             try {
                 $substitute();

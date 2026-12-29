@@ -18,7 +18,7 @@ final class AwaitsTest extends TestCase
     {
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
-        WorkflowStub::await(static fn () => false)
+        WorkflowStub::await(static fn (): false => false)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -31,7 +31,7 @@ final class AwaitsTest extends TestCase
     {
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
-        WorkflowStub::await(static fn () => true)
+        WorkflowStub::await(static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -58,7 +58,7 @@ final class AwaitsTest extends TestCase
                 'result' => Serializer::serialize(true),
             ]);
 
-        WorkflowStub::await(static fn () => true)
+        WorkflowStub::await(static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -160,7 +160,7 @@ final class AwaitsTest extends TestCase
 
         $this->expectException(\Illuminate\Database\QueryException::class);
 
-        WorkflowStub::await(static fn () => true);
+        WorkflowStub::await(static fn (): true => true);
 
         Mockery::close();
     }

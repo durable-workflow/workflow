@@ -306,7 +306,10 @@ final class EmbeddedContinuationTest extends TestCase
                 'build' => 'continuation-test-build',
             ]);
         if ($change === 'binding') {
-            $this->app->bind(ContinuationWorkflow::class, static fn () => new ContinuationWorkflow());
+            $this->app->bind(
+                ContinuationWorkflow::class,
+                static fn (): ContinuationWorkflow => new ContinuationWorkflow()
+            );
         }
         $stub = WorkflowStub::make(ContinuationWorkflow::class, 'original', 'continuation-test');
         $stub->start(new StartOptions(executionTimeoutSeconds: 120, runTimeoutSeconds: 90));
@@ -652,7 +655,7 @@ final class EmbeddedContinuationTest extends TestCase
         WorkflowHistoryEvent::created(static function (WorkflowHistoryEvent $event) use (&$inject, $phase): void {
             if ($inject && $event->event_type === HistoryEventType::TimerScheduled) {
                 $inject = false;
-                $fault = static fn () => throw new RuntimeException('controlled-' . $phase);
+                $fault = static fn (): never => throw new RuntimeException('controlled-' . $phase);
                 if ($phase === 'ack') {
                     DB::afterCommit($fault);
                 } else {
@@ -759,7 +762,10 @@ final class EmbeddedContinuationTest extends TestCase
             ->where('task_type', 'workflow')
             ->where('status', 'ready')
             ->sole();
-        $this->app->bind(ContinuationEntryWorkflow::class, static fn () => new ContinuationIncompatibleEntry());
+        $this->app->bind(
+            ContinuationEntryWorkflow::class,
+            static fn (): ContinuationIncompatibleEntry => new ContinuationIncompatibleEntry()
+        );
         $this->workOnce();
 
         $this->assertFalse($run->fresh()->status->isTerminal());
@@ -1179,7 +1185,9 @@ final class EmbeddedContinuationTest extends TestCase
             ->set('continuation_test.scope', 'first-job');
         $this->app->scoped(
             ContinuationScopedDependency::class,
-            static fn () => new ContinuationScopedDependency(config('continuation_test.scope'))
+            static fn (): ContinuationScopedDependency => new ContinuationScopedDependency(config(
+                'continuation_test.scope'
+            ))
         );
         $stub = WorkflowStub::make($class, 'scoped', 'continuation-test');
         $stub->start();

@@ -493,7 +493,10 @@ final class ExecutionTracingTest extends TestCase
         ]), true);
         $original = [$signal->getRawOriginal(), $start->getRawOriginal()];
         $result = SignalWithStartResult::fromCommands($signal, $start);
-        self::assertSame($result, ExecutionTracing::admission($instance, static fn () => $result, enabled: true));
+        self::assertSame(
+            $result,
+            ExecutionTracing::admission($instance, static fn (): SignalWithStartResult => $result, enabled: true)
+        );
         $span = $this->exporter->getSpans()[0];
         foreach ([
             'workflow_command_id' => 'signal-1',
@@ -572,7 +575,7 @@ final class ExecutionTracingTest extends TestCase
             ): void {
                 $context = ExecutionTracing::current();
                 try {
-                    ExecutionTracing::dispatch($task, $job, static fn () => throw $failure, enabled: true);
+                    ExecutionTracing::dispatch($task, $job, static fn (): never => throw $failure, enabled: true);
                     self::fail('The original dispatch exception must survive.');
                 } catch (RuntimeException $observed) {
                     self::assertSame($failure, $observed);
@@ -663,7 +666,7 @@ final class ExecutionTracingTest extends TestCase
                 'task_type' => 'workflow',
             ], true);
             $job = new RunWorkflowTask('next-task');
-            self::assertSame(7, ExecutionTracing::dispatch($task, $job, static fn () => 7, enabled: true));
+            self::assertSame(7, ExecutionTracing::dispatch($task, $job, static fn (): int => 7, enabled: true));
             self::assertNotNull($job->dispatchObservabilityContext);
             $producer = $this->exporter->getSpans()[0];
             self::assertNotSame(self::TRACE_ID, $producer->getContext()->getTraceId());
@@ -673,7 +676,7 @@ final class ExecutionTracingTest extends TestCase
                         'task_id' => 'next-task',
                     ]),
                     self::carrier(),
-                    static fn () => 9,
+                    static fn (): int => 9,
                     enabled: true,
                     dispatchContext: $job->dispatchObservabilityContext
                 ));

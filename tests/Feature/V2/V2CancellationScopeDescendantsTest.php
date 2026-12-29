@@ -614,7 +614,7 @@ final class V2CancellationScopeDescendantsTest extends TestCase
             $this->assertFalse($pending['delivered']);
             $this->assertSame('cancellation_scope_descendant_delivery_pending', $pending['reason']);
             foreach ([
-                static fn () => ScopedActivityCancellation::fence(
+                static fn (): array => ScopedActivityCancellation::fence(
                     $run->fresh(),
                     $claim,
                     $reference->activityMembers[0]['activity_execution_id'],
@@ -623,7 +623,7 @@ final class V2CancellationScopeDescendantsTest extends TestCase
                     '1.20',
                     $parentPrepared->id
                 ),
-                static fn () => ScopedWaitCancellation::fence(
+                static fn (): array => ScopedWaitCancellation::fence(
                     $run->fresh(),
                     $claim,
                     $reference->waitMembers[0]['wait_id'],
@@ -632,7 +632,7 @@ final class V2CancellationScopeDescendantsTest extends TestCase
                     '1.20',
                     $parentPrepared->id
                 ),
-                static fn () => ScopedTimerCancellation::fence(
+                static fn (): array => ScopedTimerCancellation::fence(
                     $run->fresh(),
                     $claim,
                     $reference->waitMembers[0]['timer_id'],
@@ -641,7 +641,7 @@ final class V2CancellationScopeDescendantsTest extends TestCase
                     '1.20',
                     $parentPrepared->id
                 ),
-                static fn () => ScopedChildCancellationDelivery::request(
+                static fn (): array => ScopedChildCancellationDelivery::request(
                     $run->fresh(),
                     $claim,
                     $reference->childMembers[0]['child_call_id'],

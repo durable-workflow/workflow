@@ -13,6 +13,7 @@ use Tests\Fixtures\V2\TestSignalExternalSenderWorkflow;
 use Tests\Fixtures\V2\TestSignalExternalTargetWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\CommandResult;
 use Workflow\V2\Contracts\WorkflowControlPlane;
 use Workflow\V2\Enums\CommandStatus;
 use Workflow\V2\Enums\CommandType;
@@ -514,7 +515,9 @@ final class V2SignalExternalWorkflowTest extends TestCase
             if (! $terminated && str_starts_with(strtolower($query->sql), 'insert into')
                 && str_contains($query->sql, $signals)) {
                 $terminated = true;
-                DB::afterCommit(static fn () => WorkflowStub::load('sx-terminate-sender')->attemptTerminate('race'));
+                DB::afterCommit(
+                    static fn (): CommandResult => WorkflowStub::load('sx-terminate-sender')->attemptTerminate('race')
+                );
             }
         });
         $this->drainReadyTasks();

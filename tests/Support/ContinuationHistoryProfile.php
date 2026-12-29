@@ -26,7 +26,7 @@ final class ContinuationHistoryProfile implements HistoryProjectionMaintenanceRo
 
     public function projectRun(WorkflowRun $run): WorkflowRunSummary
     {
-        return $this->measure(fn () => $this->delegate->projectRun($run));
+        return $this->measure(fn (): WorkflowRunSummary => $this->delegate->projectRun($run));
     }
 
     public function recordActivityStarted(
@@ -35,12 +35,14 @@ final class ContinuationHistoryProfile implements HistoryProjectionMaintenanceRo
         ActivityAttempt $attempt,
         WorkflowTask $task
     ): WorkflowRunSummary {
-        return $this->measure(fn () => $this->delegate->recordActivityStarted($run, $execution, $attempt, $task));
+        return $this->measure(
+            fn (): WorkflowRunSummary => $this->delegate->recordActivityStarted($run, $execution, $attempt, $task)
+        );
     }
 
     public function projectRepairedWorkflowTask(WorkflowRun $run, WorkflowTask $task): WorkflowRunSummary
     {
-        return $this->measure(fn () => $this->delegate->projectRepairedWorkflowTask($run, $task));
+        return $this->measure(fn (): WorkflowRunSummary => $this->delegate->projectRepairedWorkflowTask($run, $task));
     }
 
     public function bufferedSignalSummary(WorkflowRun $run): ?WorkflowRunSummary

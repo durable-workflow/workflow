@@ -148,7 +148,7 @@ final class TypeRegistry
 
             foreach ($classCounts as $class => $count) {
                 if ($count > 1) {
-                    $keys = array_keys(array_filter($types, static fn ($v) => $v === $class));
+                    $keys = array_keys(array_filter($types, static fn ($v): bool => $v === $class));
 
                     throw new LogicException(sprintf(
                         'Durable %s class [%s] is registered under multiple type keys [%s]. Each class must map to exactly one canonical type key.',

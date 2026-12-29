@@ -214,8 +214,8 @@ final class ScopeDescriptorTest extends TestCase
     {
         $references = array_fill(0, 33, 'proof');
         foreach ([
-            static fn () => ForwardResult::observed([], $references),
-            static fn () => Resolution::verified($references),
+            static fn (): ForwardResult => ForwardResult::observed([], $references),
+            static fn (): Resolution => Resolution::verified($references),
         ] as $result) {
             try {
                 $result();

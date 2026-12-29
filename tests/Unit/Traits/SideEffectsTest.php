@@ -17,7 +17,7 @@ final class SideEffectsTest extends TestCase
     {
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
-        WorkflowStub::sideEffect(static fn () => 'test')
+        WorkflowStub::sideEffect(static fn (): string => 'test')
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -44,7 +44,7 @@ final class SideEffectsTest extends TestCase
                 'result' => Serializer::serialize('test'),
             ]);
 
-        WorkflowStub::sideEffect(static fn () => '')
+        WorkflowStub::sideEffect(static fn (): string => '')
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -146,7 +146,7 @@ final class SideEffectsTest extends TestCase
 
         $this->expectException(\Illuminate\Database\QueryException::class);
 
-        WorkflowStub::sideEffect(static fn () => 'test');
+        WorkflowStub::sideEffect(static fn (): string => 'test');
 
         Mockery::close();
     }

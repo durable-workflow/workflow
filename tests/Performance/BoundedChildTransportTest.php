@@ -235,7 +235,7 @@ final class BoundedChildTransportParent extends Workflow
         $this->logger()
             ->info('bounded child group start');
         $calls = array_map(
-            static fn (int $member) => static fn () => child(
+            static fn (int $member): \Closure => static fn () => child(
                 TestFanOutPayloadLeafWorkflow::class,
                 $member,
                 str_repeat('a', $bytes)

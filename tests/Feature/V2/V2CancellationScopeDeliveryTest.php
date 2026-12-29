@@ -194,7 +194,11 @@ final class V2CancellationScopeDeliveryTest extends TestCase
                 ->cancellation_scope_recovery_until->toISOString()
         );
         Carbon::setTestNow('2026-10-03T00:00:10Z');
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_workflow_claim_mismatch', static fn () =>
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_workflow_claim_mismatch',
+            static fn (): WorkflowHistoryEvent =>
             CancellationScopeDelivery::prepare(
                 $run,
                 $task,
@@ -203,7 +207,8 @@ final class V2CancellationScopeDeliveryTest extends TestCase
                 3,
                 'local_activity',
                 '1.20'
-            ));
+            )
+        );
         Carbon::setTestNow('2026-10-03T00:00:11Z');
         $repair = TaskWatchdog::runPass(respectThrottle: false, runIds: [$run->id]);
         $this->assertSame([], $repair['existing_task_failures']);
@@ -225,7 +230,11 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         $this->assertSameJsonObject($prepared->payload, $replayed->payload);
         $this->assertSame($prepared->recorded_at->toISOString(), $replayed->recorded_at->toISOString());
         $this->assertNull(CancellationScopeDelivery::recorded($run->fresh(), $scope));
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_workflow_claim_mismatch', static fn () =>
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_workflow_claim_mismatch',
+            static fn (): WorkflowHistoryEvent =>
             CancellationScopeDelivery::prepare(
                 $run,
                 $task,
@@ -234,7 +243,8 @@ final class V2CancellationScopeDeliveryTest extends TestCase
                 3,
                 'local_activity',
                 '1.20'
-            ));
+            )
+        );
         $duplicate = CancellationScopeRequests::request($run->fresh(), $scope, '1.20', 300);
         $this->assertSame($request->id, $duplicate->id);
         $this->assertSameJsonObject($request->payload, $duplicate->payload);
@@ -317,7 +327,11 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         [, $run, $task, , $scope] = $this->scopeTree();
         $request = CancellationScopeRequests::request($run, $scope, '1.20');
         $this->deliver($run, $task, $scope);
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_delivery_mismatch', static fn () =>
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_delivery_mismatch',
+            static fn (): WorkflowHistoryEvent =>
             CancellationScopeDelivery::record(
                 $run,
                 $task,
@@ -327,7 +341,8 @@ final class V2CancellationScopeDeliveryTest extends TestCase
                 $kind,
                 '1.20',
                 $span
-            ));
+            )
+        );
     }
 
     public static function changedBoundaries(): iterable
@@ -362,8 +377,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         Carbon::setTestNow('2026-10-03T00:00:07Z');
         CancellationScopeRequests::request($run, $child, '1.20', 300, parentScopeId: $parent);
         if ($shield) {
-            $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_parent_shielded', fn () =>
-                $this->deliver($run, $task, $child));
+            $this->assertRefusedWithoutMutation(
+                $run,
+                $task,
+                'cancellation_scope_parent_shielded',
+                fn (): WorkflowHistoryEvent =>
+                $this->deliver($run, $task, $child)
+            );
             return;
         }
         $event = $this->deliver($run, $task, $child);
@@ -393,8 +413,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         $this->assertTrue(app(DefaultWorkflowTaskBridge::class)->heartbeat($task->id)['renewed']);
         $this->assertSame('2026-10-03T00:00:12.000000Z', $task->fresh()->lease_expires_at->toISOString());
         Carbon::setTestNow('2026-10-03T00:00:12Z');
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_workflow_claim_mismatch', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_workflow_claim_mismatch',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
         $this->assertSame($event->id, CancellationScopeDelivery::recorded($run->fresh(), $scope)->id);
     }
 
@@ -414,8 +439,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         );
         $this->assertSame('2026-10-03T00:00:06.000000Z', $task->fresh()->lease_expires_at->toISOString());
         Carbon::setTestNow('2026-10-03T00:00:06Z');
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_workflow_claim_mismatch', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_workflow_claim_mismatch',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
     }
 
     #[DataProvider('memberships')]
@@ -456,8 +486,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
         }
         CancellationScopeRequests::request($run, $scope, '1.20');
         if (! $valid || $layout === 'contradictory') {
-            $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_delivery_membership_mismatch', fn () =>
-                $this->deliver($run, $task, $scope, $layout === 'flat' ? 'timer' : 'activity'));
+            $this->assertRefusedWithoutMutation(
+                $run,
+                $task,
+                'cancellation_scope_delivery_membership_mismatch',
+                fn (): WorkflowHistoryEvent =>
+                $this->deliver($run, $task, $scope, $layout === 'flat' ? 'timer' : 'activity')
+            );
             return;
         }
         $this->assertSame(
@@ -483,8 +518,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             'sequence' => 3,
         ]);
         CancellationScopeRequests::request($run, $scope, '1.20');
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_delivery_membership_mismatch', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_delivery_membership_mismatch',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
     }
 
     #[DataProvider('resolutionOrdering')]
@@ -510,8 +550,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             $this->assertSame(3, $this->deliver($run, $task, $scope)->payload['sequence']);
             return;
         }
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_delivery_not_eligible', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_delivery_not_eligible',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
     }
 
     public static function resolutionOrdering(): iterable
@@ -534,7 +579,7 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             ]);
         }
         $request = CancellationScopeRequests::request($run, $scope, '1.20');
-        $delivery = static fn () => CancellationScopeDelivery::record(
+        $delivery = static fn (): WorkflowHistoryEvent => CancellationScopeDelivery::record(
             $run,
             $task,
             $scope,
@@ -764,7 +809,7 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             $run,
             $task,
             'cancellation_scope_delivery_membership_mismatch',
-            static fn () =>
+            static fn (): WorkflowHistoryEvent =>
             CancellationScopeDelivery::prepare(
                 $run,
                 $task,
@@ -856,7 +901,7 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             $run,
             $task,
             'cancellation_scope_delivery_membership_mismatch',
-            static fn () =>
+            static fn (): WorkflowHistoryEvent =>
             CancellationScopeDelivery::prepare(
                 $run,
                 $task,
@@ -917,8 +962,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
                 'namespace' => 'foreign',
             ],
         })->save();
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_workflow_claim_mismatch', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_workflow_claim_mismatch',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
     }
 
     public static function claimFailures(): iterable
@@ -938,8 +988,13 @@ final class V2CancellationScopeDeliveryTest extends TestCase
             'closed_at' => now(),
         ])->save();
         $this->assertSame($event->id, CancellationScopeDelivery::recorded($run->fresh(), $scope)->id);
-        $this->assertRefusedWithoutMutation($run, $task, 'cancellation_scope_authority_expired', fn () =>
-            $this->deliver($run, $task, $scope));
+        $this->assertRefusedWithoutMutation(
+            $run,
+            $task,
+            'cancellation_scope_authority_expired',
+            fn (): WorkflowHistoryEvent =>
+            $this->deliver($run, $task, $scope)
+        );
     }
 
     #[DataProvider('invalidRequests')]
@@ -947,15 +1002,20 @@ final class V2CancellationScopeDeliveryTest extends TestCase
     {
         [, $run, $task, , $scope] = $this->scopeTree();
         $request = CancellationScopeRequests::request($run, $scope, '1.20');
-        $this->assertRefusedWithoutMutation($run, $task, $reason, static fn () => CancellationScopeDelivery::record(
+        $this->assertRefusedWithoutMutation(
             $run,
             $task,
-            $kind === 'unknown' ? 'foreign-scope' : $scope,
-            $kind === 'identity' ? 'foreign-request' : $request->payload['request_id'],
-            3,
-            'activity',
-            $kind === 'protocol' ? '1.19' : '1.20'
-        ));
+            $reason,
+            static fn (): WorkflowHistoryEvent => CancellationScopeDelivery::record(
+                $run,
+                $task,
+                $kind === 'unknown' ? 'foreign-scope' : $scope,
+                $kind === 'identity' ? 'foreign-request' : $request->payload['request_id'],
+                3,
+                'activity',
+                $kind === 'protocol' ? '1.19' : '1.20'
+            )
+        );
     }
 
     public static function invalidRequests(): iterable

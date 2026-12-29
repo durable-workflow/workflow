@@ -586,7 +586,7 @@ final class V2PortableLocalActivityPreparationTest extends TestCase
                 ->getAttributes();
             Carbon::setTestNow($latest->copy()->subMicroseconds(1500000));
             foreach ([
-                static fn () => PortableLocalActivityControl::heartbeatWithRetryPolicy(
+                static fn (): array => PortableLocalActivityControl::heartbeatWithRetryPolicy(
                     $attempt->id,
                     'portable-worker',
                     1,
@@ -595,7 +595,7 @@ final class V2PortableLocalActivityPreparationTest extends TestCase
                     ],
                     '1.20'
                 ),
-                static fn () => PortableLocalActivityControl::pollWithRetryPolicy(
+                static fn (): array => PortableLocalActivityControl::pollWithRetryPolicy(
                     $attempt->id,
                     'portable-worker',
                     1,

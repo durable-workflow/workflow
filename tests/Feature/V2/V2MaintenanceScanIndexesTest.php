@@ -55,7 +55,7 @@ final class V2MaintenanceScanIndexesTest extends TestCase
 
         $expiredRuns = new ReflectionMethod(TaskWatchdog::class, 'deadlineExpiredRunIds');
         $findRuns = static fn () => $expiredRuns->invoke(null);
-        $findActivities = static fn () => ActivityTimeoutEnforcer::expiredExecutionIds();
+        $findActivities = static fn (): array => ActivityTimeoutEnforcer::expiredExecutionIds();
 
         $this->assertSame([$runId], $findRuns());
         $this->assertSame([$runId], $findActivities());

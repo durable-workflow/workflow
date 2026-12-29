@@ -358,7 +358,7 @@ final class WorkflowStub
                     'line' => $exception->getLine(),
                     'file' => $exception->getFile(),
                     'trace' => collect($exception->getTrace())
-                        ->filter(static fn ($trace) => Serializer::serializable($trace))
+                        ->filter(static fn ($trace): bool => Serializer::serializable($trace))
                         ->toArray(),
                     'snippet' => array_slice(iterator_to_array($iterator), 0, 7),
                 ];

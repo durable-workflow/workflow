@@ -102,7 +102,7 @@ final class V2LocalEntityReferenceAuthorityTest extends TestCase
         $this->assertSame(1, ReviewOrderActivity::$calls, json_encode([
             'run' => WorkflowRun::query()->findOrFail($runId)->only(['status', 'last_history_sequence']),
             'events' => WorkflowHistoryEvent::query()->where('workflow_run_id', $runId)->orderBy('sequence')->get()
-                ->map(static fn ($event) => [$event->sequence, $event->event_type->value])->all(),
+                ->map(static fn ($event): array => [$event->sequence, $event->event_type->value])->all(),
             'samples' => ReviewOrderResolver::$samples,
         ], JSON_THROW_ON_ERROR));
         $this->assertSame(2, ReviewOrderResolver::$loads);

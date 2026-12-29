@@ -481,7 +481,7 @@ final class V2VersionUsageQueryTest extends TestCase
         DB::listen(static function (QueryExecuted $event) use (&$statements): void {
             $statements[] = $event->sql;
         });
-        Json::decodeUsing(static fn () => throw new LogicException('Application decoder must not run.'));
+        Json::decodeUsing(static fn (): never => throw new LogicException('Application decoder must not run.'));
         try {
             $page = (new VersionUsageQuery())->page('orders', 'shipment', 'shipping', 2);
             $this->assertSame(1, $page['counts']['current']);

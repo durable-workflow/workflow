@@ -227,7 +227,7 @@ final class V2TransitIncidentMachineTest extends TestCase
                 WorkflowRun::query()->findOrFail($origin->runId())
             ),
             'Shipment actor reads the Order remedy' => static fn () => $incidents->remedy($shipment),
-            'substituted remedy policy' => fn () => (new Authority(
+            'substituted remedy policy' => fn (): object => (new Authority(
                 $this->store->authority->db,
                 'provider-worker',
                 [$key],

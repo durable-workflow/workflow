@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\V2;
 
+use Illuminate\Queue\Connectors\DatabaseConnector;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -457,7 +458,7 @@ final class DatabaseQueueRecoveryTest extends TestCase
         };
         $manager->addConnector(
             'database',
-            fn () => new \Illuminate\Queue\Connectors\DatabaseConnector($this->app['db'])
+            fn (): DatabaseConnector => new \Illuminate\Queue\Connectors\DatabaseConnector($this->app['db'])
         );
         $this->app->instance('queue', $manager);
         Carbon::setTestNow(now()->addSeconds(4));

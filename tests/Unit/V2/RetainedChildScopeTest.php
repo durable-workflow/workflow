@@ -453,11 +453,11 @@ final class RetainedChildScopeTest extends TestCase
             $second->participationAuthorizationVersion
         );
         foreach ([
-            fn () => $this->store()
+            fn (): ChildReservation => $this->store()
                 ->reserve($identity, TestGreetingWorkflow::class, 'owner', $first->participation),
-            fn () => $this->store()
+            fn (): ChildReservation => $this->store()
                 ->load($identity, 'owner', $first->participation),
-            fn () => $this->store()
+            fn (): ChildBinding|NeverAdmittedChild => $this->store()
                 ->close($forged, 'owner'),
         ] as $operation) {
             $queries = [];

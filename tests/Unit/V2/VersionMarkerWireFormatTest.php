@@ -155,7 +155,7 @@ final class VersionMarkerWireFormatTest extends TestCase
             unset($command[$missing]);
 
             $this->expectExceptionOnce(
-                static fn () => WorkflowCommandNormalizer::normalize([$command]),
+                static fn (): array => WorkflowCommandNormalizer::normalize([$command]),
                 sprintf(
                     'Expected normalization to fail when "%s" is missing — the frozen contract '
                         . 'requires every field on every command.',

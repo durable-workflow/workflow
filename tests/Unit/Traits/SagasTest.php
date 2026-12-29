@@ -17,7 +17,7 @@ final class SagasTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
         $storedWorkflow = StoredWorkflow::findOrFail($workflow->id());
         $job = new ($storedWorkflow->class)($storedWorkflow, []);
-        $job->addCompensation(static fn () => true);
+        $job->addCompensation(static fn (): true => true);
         $this->assertSame([true], iterator_to_array($job->compensate()));
     }
 
@@ -27,7 +27,7 @@ final class SagasTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
         $storedWorkflow = StoredWorkflow::findOrFail($workflow->id());
         $job = new ($storedWorkflow->class)($storedWorkflow, []);
-        $job->addCompensation(static fn () => throw new Exception('error'));
+        $job->addCompensation(static fn (): never => throw new Exception('error'));
         $this->assertSame([true], iterator_to_array($job->compensate()));
     }
 
@@ -36,7 +36,7 @@ final class SagasTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
         $storedWorkflow = StoredWorkflow::findOrFail($workflow->id());
         $job = new ($storedWorkflow->class)($storedWorkflow, []);
-        $job->addCompensation(static fn () => throw new Exception('error'));
+        $job->addCompensation(static fn (): never => throw new Exception('error'));
         $job->setContinueWithError(true);
         $this->assertSame([], iterator_to_array($job->compensate()));
     }
@@ -46,7 +46,7 @@ final class SagasTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
         $storedWorkflow = StoredWorkflow::findOrFail($workflow->id());
         $job = new ($storedWorkflow->class)($storedWorkflow, []);
-        $job->addCompensation(static fn () => true);
+        $job->addCompensation(static fn (): true => true);
         $job->setParallelCompensation(true);
         iterator_to_array($job->compensate())[0]
             ->then(fn ($result) => $this->assertSame([true], $result));

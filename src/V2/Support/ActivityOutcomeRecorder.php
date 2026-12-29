@@ -23,6 +23,7 @@ use Workflow\V2\Models\ActivityExecution;
 use Workflow\V2\Models\WorkflowFailure;
 use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowRun;
+use Workflow\V2\Models\WorkflowRunSummary;
 use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\StandaloneActivity\StandaloneActivityHostType;
 
@@ -1111,7 +1112,11 @@ final class ActivityOutcomeRecorder
             return;
         }
 
-        ActivityOutcomeProjectionContext::run($run, $activityResolution, static fn () => $role->projectRun($run));
+        ActivityOutcomeProjectionContext::run(
+            $run,
+            $activityResolution,
+            static fn (): WorkflowRunSummary => $role->projectRun($run)
+        );
     }
 
     private static function historyProjectionRole(): HistoryProjectionRole

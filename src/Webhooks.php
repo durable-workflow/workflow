@@ -40,7 +40,7 @@ class Webhooks
 
         $filter = array_filter(
             array_map(static fn ($file) => self::getClassFromFile($file, $namespace, $folder), $files),
-            static fn ($class) => is_subclass_of($class, \Workflow\Workflow::class)
+            static fn ($class): bool => is_subclass_of($class, \Workflow\Workflow::class)
         );
 
         return $filter;
@@ -122,7 +122,7 @@ class Webhooks
     {
         return array_filter(
             (new ReflectionClass($workflow))->getMethods(ReflectionMethod::IS_PUBLIC),
-            static fn ($method) => count($method->getAttributes(\Workflow\SignalMethod::class)) > 0
+            static fn ($method): bool => count($method->getAttributes(\Workflow\SignalMethod::class)) > 0
         );
     }
 

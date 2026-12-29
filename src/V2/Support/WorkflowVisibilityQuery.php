@@ -156,12 +156,12 @@ final class WorkflowVisibilityQuery
         $records->where(static function (Builder $defaults): void {
             $defaults->whereNull($defaults->qualifyColumn('namespace'))
                 ->orWhere(
-                    static fn (Builder $stored) => NamespaceIdentity::constrain(
+                    static fn (Builder $stored): Builder => NamespaceIdentity::constrain(
                         $stored,
                         NamespaceScope::DEFAULT_NAMESPACE
                     )
                 )
-                ->orWhere(static fn (Builder $stored) => NamespaceIdentity::constrain($stored, ''));
+                ->orWhere(static fn (Builder $stored): Builder => NamespaceIdentity::constrain($stored, ''));
         });
     }
 

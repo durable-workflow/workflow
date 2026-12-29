@@ -13,6 +13,7 @@ use RuntimeException;
 use Tests\Fixtures\V2\RecordingExternalPayloadStorage;
 use Tests\TestCase;
 use Workflow\Serializers\Serializer;
+use Workflow\V2\Contracts\ExternalPayloadStorageDriver;
 use Workflow\V2\Contracts\ExternalPayloadStoragePolicy;
 use Workflow\V2\Contracts\ServiceBoundaryPolicy;
 use Workflow\V2\Contracts\WorkflowControlPlane;
@@ -210,7 +211,9 @@ final class DefaultServiceControlPlaneWorkflowBindingTest extends TestCase
             $policy = Mockery::mock(ExternalPayloadStoragePolicy::class);
             $policy->shouldReceive('driverFor')
                 ->andReturnUsing(
-                    static fn (?string $namespace) => $namespace === 'billing' ? $storage->driverFor($namespace) : null,
+                    static fn (?string $namespace): ?ExternalPayloadStorageDriver => $namespace === 'billing' ? $storage->driverFor(
+                        $namespace
+                    ) : null,
                 );
             $policy->shouldReceive('thresholdBytesFor')
                 ->andReturn(1);

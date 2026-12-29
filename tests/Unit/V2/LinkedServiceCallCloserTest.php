@@ -1200,7 +1200,7 @@ final class LinkedServiceCallCloserTest extends TestCase
         ];
         $policy = Mockery::mock(ExternalPayloadStoragePolicy::class);
         $policy->shouldReceive('driverFor')
-            ->andReturnUsing(static fn ($name) => $drivers[$name] ?? null);
+            ->andReturnUsing(static fn ($name): ?NexusNamespaceExternalStorage => $drivers[$name] ?? null);
         $policy->shouldReceive('thresholdBytesFor')
             ->andReturn(32);
         $this->app->instance(ExternalPayloadStoragePolicy::class, $policy);

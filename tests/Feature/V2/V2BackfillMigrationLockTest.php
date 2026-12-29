@@ -407,9 +407,9 @@ final class V2BackfillMigrationLockTest extends SchemaTestCase
         if ($fixture['column'] === 'call_deadline_at') {
             // Drivers differ in how they print datetime(6) values.
             $values = array_map(
-                static fn ($value) => $value === null ? null : (new DateTimeImmutable((string) $value))->format(
-                    'Y-m-d H:i:s.u'
-                ),
+                static fn ($value): ?string => $value === null ? null : (new DateTimeImmutable(
+                    (string) $value
+                ))->format('Y-m-d H:i:s.u'),
                 $values,
             );
         }

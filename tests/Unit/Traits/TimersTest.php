@@ -79,7 +79,7 @@ final class TimersTest extends TestCase
         $this->assertNull($result);
         $this->assertSame(0, $workflow->logs()->count());
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => false)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): false => false)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });
@@ -130,7 +130,7 @@ final class TimersTest extends TestCase
                 'result' => Serializer::serialize(true),
             ]);
 
-        WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
+        WorkflowStub::awaitWithTimeout('1 minute', static fn (): true => true)
             ->then(static function ($value) use (&$result) {
                 $result = $value;
             });

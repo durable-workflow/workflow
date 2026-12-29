@@ -9,6 +9,7 @@ use RuntimeException;
 use Tests\NonDatabaseTestCase;
 use Workflow\V2\Contracts\PredictableExternalPayloadStorageDriver;
 use Workflow\V2\Exceptions\HistoryTransactionLimitExceededException;
+use Workflow\V2\Support\ExternalPayloadReference;
 use Workflow\V2\Support\HistoryTransactionMeter;
 
 /**
@@ -214,7 +215,11 @@ final class HistoryTransactionMeterTest extends NonDatabaseTestCase
         $lying = new RecordingPredictableDriver(lie: true);
         try {
             HistoryTransactionMeter::run(
-                static fn (HistoryTransactionMeter $meter) => $meter->stage($lying, 'x', 'avro')
+                static fn (HistoryTransactionMeter $meter): ExternalPayloadReference => $meter->stage(
+                    $lying,
+                    'x',
+                    'avro'
+                )
             );
             $this->fail('A mispredicted URI was accepted.');
         } catch (HistoryTransactionLimitExceededException $refusal) {
@@ -317,7 +322,7 @@ final class HistoryTransactionMeterTest extends NonDatabaseTestCase
     public function testMetersDoNotNest(): void
     {
         $this->expectException(LogicException::class);
-        HistoryTransactionMeter::run(static fn () => HistoryTransactionMeter::run(static fn () => null));
+        HistoryTransactionMeter::run(static fn () => HistoryTransactionMeter::run(static fn (): null => null));
     }
 
     public function testAFailedRunLeavesNoCurrentMeter(): void

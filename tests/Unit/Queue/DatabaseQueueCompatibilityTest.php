@@ -71,7 +71,7 @@ final class DatabaseQueueCompatibilityTest extends TestCase
         $app = $this->application();
         $manager = $app['queue'];
         DatabaseQueueCompatibility::install($manager);
-        $manager->addConnector('database', static fn () => new DatabaseConnector($app['db']));
+        $manager->addConnector('database', static fn (): DatabaseConnector => new DatabaseConnector($app['db']));
 
         self::assertSame(DatabaseQueue::class, $manager->connection('database')::class);
     }

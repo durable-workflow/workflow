@@ -230,7 +230,7 @@ final class SerializeTest extends TestCase
                     'line' => $data->getLine(),
                     'file' => $data->getFile(),
                     'trace' => collect($data->getTrace())
-                        ->filter(static fn ($trace) => Serializer::serializable($trace))
+                        ->filter(static fn ($trace): bool => Serializer::serializable($trace))
                         ->toArray(),
                 ], $unserialized);
             } else {

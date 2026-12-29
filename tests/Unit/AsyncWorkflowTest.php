@@ -14,7 +14,7 @@ final class AsyncWorkflowTest extends TestCase
     public function testWorkflow(): void
     {
         $workflow = WorkflowStub::load(WorkflowStub::make(AsyncWorkflow::class)->id());
-        $workflow->start(new SerializableClosure(static fn () => 'test'));
+        $workflow->start(new SerializableClosure(static fn (): string => 'test'));
 
         $this->assertSame('test', $workflow->output());
     }

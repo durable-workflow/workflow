@@ -162,7 +162,7 @@ final class VersionWorkflowTest extends TestCase
         $this->assertSame(WorkflowCompletedStatus::class, $workflow->status());
 
         $versionLogs = $workflow->logs()
-            ->filter(static fn ($log) => str_starts_with($log->class, 'version:'))
+            ->filter(static fn ($log): bool => str_starts_with($log->class, 'version:'))
             ->values();
 
         $this->assertCount(2, $versionLogs);

@@ -131,7 +131,11 @@ final class ServiceBoundaryAuditRecorderTest extends TestCase
         try {
             if ($reload) {
                 DB::transaction(
-                    static fn () => $recorder->record($request, ServiceBoundaryDecision::allow(), $call->fresh())
+                    static fn (): WorkflowServiceCall => $recorder->record(
+                        $request,
+                        ServiceBoundaryDecision::allow(),
+                        $call->fresh()
+                    )
                 );
             } else {
                 $recorder->record($request, ServiceBoundaryDecision::allow(), $call);
