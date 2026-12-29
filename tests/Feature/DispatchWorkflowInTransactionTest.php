@@ -17,7 +17,7 @@ final class DispatchWorkflowInTransactionTest extends TestCase
         $workflow = null;
         $startedAt = hrtime(true);
 
-        DB::transaction(static function () use (&$workflow) {
+        DB::transaction(static function () use (&$workflow): void {
             $workflow = WorkflowStub::make(TestSimpleWorkflow::class);
 
             /**

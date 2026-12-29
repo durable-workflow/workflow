@@ -19,7 +19,7 @@ final class AwaitsTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
         WorkflowStub::await(static fn () => false)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -32,7 +32,7 @@ final class AwaitsTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
         WorkflowStub::await(static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -59,7 +59,7 @@ final class AwaitsTest extends TestCase
             ]);
 
         WorkflowStub::await(static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -88,7 +88,7 @@ final class AwaitsTest extends TestCase
                 ]);
             return true;
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -122,7 +122,7 @@ final class AwaitsTest extends TestCase
 
             return true;
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 

@@ -149,7 +149,7 @@ final class ActivityMiddlewareTest extends TestCase
 
         Cache::flush();
 
-        $activity = $this->mock(TestActivity::class, static function (MockInterface $mock) {
+        $activity = $this->mock(TestActivity::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
@@ -197,7 +197,7 @@ final class ActivityMiddlewareTest extends TestCase
         $middleware = new ActivityMiddleware();
 
         try {
-            $middleware->handle($activity, static function ($job) {
+            $middleware->handle($activity, static function ($job): void {
                 throw new Exception('test');
             });
         } catch (Exception $exception) {
@@ -233,7 +233,7 @@ final class ActivityMiddlewareTest extends TestCase
         $middleware = new ActivityMiddleware();
 
         try {
-            $middleware->handle($activity, static function ($job) {
+            $middleware->handle($activity, static function ($job): void {
                 throw new ModelNotFoundException('test');
             });
         } catch (Exception $exception) {

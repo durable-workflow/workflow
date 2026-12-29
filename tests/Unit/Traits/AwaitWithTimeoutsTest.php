@@ -26,7 +26,7 @@ final class AwaitWithTimeoutsTest extends TestCase
         ]);
 
         WorkflowStub::awaitWithTimeout(60, static fn () => false)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -34,7 +34,7 @@ final class AwaitWithTimeoutsTest extends TestCase
         $this->assertSame(0, $workflow->logs()->count());
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => false)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -47,7 +47,7 @@ final class AwaitWithTimeoutsTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -74,7 +74,7 @@ final class AwaitWithTimeoutsTest extends TestCase
             ]);
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -101,7 +101,7 @@ final class AwaitWithTimeoutsTest extends TestCase
             ]);
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -124,7 +124,7 @@ final class AwaitWithTimeoutsTest extends TestCase
                 ]);
             return true;
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 

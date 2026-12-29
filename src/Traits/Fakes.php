@@ -32,7 +32,7 @@ trait Fakes
             return App::make(static::$MOCKS_LIST);
         });
 
-        static::macro('mock', static function ($class, $result) {
+        static::macro('mock', static function ($class, $result): void {
             $mocks = static::mocks();
 
             App::bind(static::$MOCKS_LIST, static function () use ($mocks, $class, $result) {
@@ -41,7 +41,7 @@ trait Fakes
             });
         });
 
-        static::macro('recordDispatched', static function ($class, $arguments) {
+        static::macro('recordDispatched', static function ($class, $arguments): void {
             $dispatched = App::make(static::$DISPATCHED_LIST);
 
             App::bind(static::$DISPATCHED_LIST, static function () use ($dispatched, $class, $arguments) {
@@ -55,7 +55,7 @@ trait Fakes
             });
         });
 
-        static::macro('assertDispatched', static function (string $workflowOrActivity, $callback = null) {
+        static::macro('assertDispatched', static function (string $workflowOrActivity, $callback = null): void {
             if (is_int($callback)) {
                 self::assertDispatchedTimes($workflowOrActivity, $callback);
                 return;
@@ -67,7 +67,7 @@ trait Fakes
             );
         });
 
-        static::macro('assertDispatchedTimes', static function (string $workflowOrActivity, int $times = 1) {
+        static::macro('assertDispatchedTimes', static function (string $workflowOrActivity, int $times = 1): void {
             $count = self::dispatched($workflowOrActivity)->count();
 
             \PHPUnit\Framework\Assert::assertSame(
@@ -77,14 +77,14 @@ trait Fakes
             );
         });
 
-        static::macro('assertNotDispatched', static function (string $workflowOrActivity, $callback = null) {
+        static::macro('assertNotDispatched', static function (string $workflowOrActivity, $callback = null): void {
             \PHPUnit\Framework\Assert::assertTrue(
                 self::dispatched($workflowOrActivity, $callback)->count() === 0,
                 "The unexpected [{$workflowOrActivity}] workflow/activity was dispatched."
             );
         });
 
-        static::macro('assertNothingDispatched', static function () {
+        static::macro('assertNothingDispatched', static function (): void {
             $dispatched = App::make(self::$DISPATCHED_LIST);
             \PHPUnit\Framework\Assert::assertTrue(
                 count($dispatched) === 0,
