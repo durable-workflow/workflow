@@ -371,7 +371,7 @@ final class VisibilityFilters
         // Phase 1 typed search attributes: use indexed typed table for filtering
         // This leverages per-type indexes for efficient Waterline visibility queries
         foreach ($normalized['search_attributes'] ?? [] as $key => $value) {
-            $query->whereHas('searchAttributes', static function ($q) use ($key, $value) {
+            $query->whereHas('searchAttributes', static function ($q) use ($key, $value): void {
                 $q->where('key', $key);
                 SearchAttributeValueFilter::apply($q, $value);
             });

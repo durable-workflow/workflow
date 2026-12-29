@@ -29,7 +29,7 @@ final class ActivityStubTest extends TestCase
         ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -62,7 +62,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -88,7 +88,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -120,7 +120,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
     }
@@ -154,7 +154,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -203,7 +203,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -245,7 +245,7 @@ final class ActivityStubTest extends TestCase
         ]);
 
         ActivityStub::make(TestActivity::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -272,7 +272,7 @@ final class ActivityStubTest extends TestCase
             ]);
 
         ActivityStub::all([ActivityStub::make(TestActivity::class)])
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -298,7 +298,7 @@ final class ActivityStubTest extends TestCase
         ActivityStub::async(static function () {
             yield ActivityStub::make(TestActivity::class);
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 

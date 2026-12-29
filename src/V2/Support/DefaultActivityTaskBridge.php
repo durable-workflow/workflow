@@ -47,7 +47,7 @@ final class DefaultActivityTaskBridge implements ActivityTaskBridge, ClaimBoundA
         $query = ConfiguredV2Models::query('task_model', WorkflowTask::class)
             ->where('task_type', TaskType::Activity->value)
             ->where('status', TaskStatus::Ready->value)
-            ->where(static function ($q) {
+            ->where(static function ($q): void {
                 // The availability ceiling is a deliberate cross-backend tolerance so
                 // tasks created in the same request tick are reliably surfaced on
                 // backends with sub-second timestamp drift (notably SQLite).

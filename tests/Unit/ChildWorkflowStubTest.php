@@ -31,7 +31,7 @@ final class ChildWorkflowStubTest extends TestCase
         ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -57,7 +57,7 @@ final class ChildWorkflowStubTest extends TestCase
             ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -88,7 +88,7 @@ final class ChildWorkflowStubTest extends TestCase
         $workflow = $storedWorkflow->toWorkflow();
 
         $existingChildWorkflow = ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -124,7 +124,7 @@ final class ChildWorkflowStubTest extends TestCase
             ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -173,7 +173,7 @@ final class ChildWorkflowStubTest extends TestCase
             ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -256,7 +256,7 @@ final class ChildWorkflowStubTest extends TestCase
         ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -287,7 +287,7 @@ final class ChildWorkflowStubTest extends TestCase
         ]);
 
         ChildWorkflowStub::make(TestChildWorkflow::class)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -523,7 +523,7 @@ final class ChildWorkflowStubTest extends TestCase
             ]);
 
         ChildWorkflowStub::all([ChildWorkflowStub::make(TestChildWorkflow::class)])
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
