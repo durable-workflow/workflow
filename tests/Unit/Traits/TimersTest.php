@@ -25,7 +25,7 @@ final class TimersTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
         WorkflowStub::timer(0)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -43,7 +43,7 @@ final class TimersTest extends TestCase
         ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -72,7 +72,7 @@ final class TimersTest extends TestCase
             ]);
 
         WorkflowStub::timer(60)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -80,7 +80,7 @@ final class TimersTest extends TestCase
         $this->assertSame(0, $workflow->logs()->count());
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => false)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -99,7 +99,7 @@ final class TimersTest extends TestCase
             ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -131,7 +131,7 @@ final class TimersTest extends TestCase
             ]);
 
         WorkflowStub::awaitWithTimeout('1 minute', static fn () => true)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -179,7 +179,7 @@ final class TimersTest extends TestCase
         ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -200,7 +200,7 @@ final class TimersTest extends TestCase
         $interval = CarbonInterval::minutes(3);
 
         WorkflowStub::timer($interval)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -230,7 +230,7 @@ final class TimersTest extends TestCase
         ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -261,7 +261,7 @@ final class TimersTest extends TestCase
         ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -300,7 +300,7 @@ final class TimersTest extends TestCase
         ]);
 
         WorkflowStub::timer('1 minute')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -348,7 +348,7 @@ final class TimersTest extends TestCase
             ]);
 
         WorkflowStub::timer(3600)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -400,7 +400,7 @@ final class TimersTest extends TestCase
             ]);
 
         WorkflowStub::timer(3600)
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 

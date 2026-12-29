@@ -320,7 +320,7 @@ class StoredWorkflow extends Model
     protected function recursivePrune(self $workflow): void
     {
         $workflow->children()
-            ->each(function ($child) {
+            ->each(function ($child): void {
                 $this->recursivePrune($child);
             });
 

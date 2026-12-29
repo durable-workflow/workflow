@@ -388,7 +388,7 @@ final class StructuralLimits
         return WorkflowLink::query()
             ->where('parent_workflow_run_id', $run->id)
             ->where('link_type', 'child_workflow')
-            ->whereHas('childRun', static function ($query) {
+            ->whereHas('childRun', static function ($query): void {
                 $query->whereNotIn('status', [
                     RunStatus::Completed->value,
                     RunStatus::Failed->value,

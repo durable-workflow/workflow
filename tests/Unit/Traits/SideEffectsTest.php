@@ -18,7 +18,7 @@ final class SideEffectsTest extends TestCase
         $workflow = WorkflowStub::load(WorkflowStub::make(TestWorkflow::class)->id());
 
         WorkflowStub::sideEffect(static fn () => 'test')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -45,7 +45,7 @@ final class SideEffectsTest extends TestCase
             ]);
 
         WorkflowStub::sideEffect(static fn () => '')
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -74,7 +74,7 @@ final class SideEffectsTest extends TestCase
                 ]);
             return '';
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 
@@ -108,7 +108,7 @@ final class SideEffectsTest extends TestCase
 
             return 'test';
         })
-            ->then(static function ($value) use (&$result) {
+            ->then(static function ($value) use (&$result): void {
                 $result = $value;
             });
 

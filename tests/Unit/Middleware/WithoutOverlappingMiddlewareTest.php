@@ -41,13 +41,13 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
         $workflow1 = $this->mock(TestWorkflow::class);
         $middleware1 = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::WORKFLOW);
 
-        $workflow2 = $this->mock(TestWorkflow::class, static function (MockInterface $mock) {
+        $workflow2 = $this->mock(TestWorkflow::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
         $middleware2 = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::WORKFLOW);
 
-        $activity = $this->mock(TestActivity::class, static function (MockInterface $mock) {
+        $activity = $this->mock(TestActivity::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
@@ -59,16 +59,16 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             $middleware2,
             $activity,
             $middleware3
-        ) {
+        ): void {
             // Cast because the RedisStore returns the semaphore count as a
             // numeric string whereas the middleware itself stores it as int;
             // the middleware's own reads cast the same way.
             $this->assertSame(1, (int) Cache::get($middleware1->getWorkflowSemaphoreKey()));
             $this->assertNull(Cache::get($middleware1->getActivitySemaphoreKey()));
 
-            $middleware2->handle($workflow2, static function ($job) {
+            $middleware2->handle($workflow2, static function ($job): void {
             });
-            $middleware3->handle($activity, static function ($job) {
+            $middleware3->handle($activity, static function ($job): void {
             });
         });
 
@@ -88,7 +88,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
         $activity2 = $this->mock(TestActivity::class);
         $middleware2 = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::ACTIVITY);
 
-        $workflow1 = $this->mock(TestWorkflow::class, static function (MockInterface $mock) {
+        $workflow1 = $this->mock(TestWorkflow::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
@@ -100,16 +100,16 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             $middleware2,
             $workflow1,
             $middleware3
-        ) {
+        ): void {
             $this->assertNull(Cache::get($middleware1->getWorkflowSemaphoreKey()));
             $this->assertSame(1, count(Cache::get($middleware1->getActivitySemaphoreKey())));
 
-            $middleware2->handle($activity2, function ($job) use ($middleware2) {
+            $middleware2->handle($activity2, function ($job) use ($middleware2): void {
                 $this->assertNull(Cache::get($middleware2->getWorkflowSemaphoreKey()));
                 $this->assertSame(2, count(Cache::get($middleware2->getActivitySemaphoreKey())));
             });
 
-            $middleware3->handle($workflow1, static function ($job) {
+            $middleware3->handle($workflow1, static function ($job): void {
             });
         });
 
@@ -123,14 +123,14 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             ->store()
             ->clear();
 
-        $job = $this->mock(TestActivity::class, static function (MockInterface $mock) {
+        $job = $this->mock(TestActivity::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
 
         $middleware = new WithoutOverlappingMiddleware(1, 999);
 
-        $middleware->handle($job, function ($job) {
+        $middleware->handle($job, function ($job): void {
             $this->fail('Should not call next when type is unknown');
         });
 
@@ -144,18 +144,18 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             ->store()
             ->clear();
 
-        $job = $this->mock(TestWorkflow::class, static function (MockInterface $mock) {
+        $job = $this->mock(TestWorkflow::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->times(10)
                 ->andReturn(false);
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock): void {
             $mock->shouldReceive('lock')
                 ->times(10)
                 ->andReturn($lock);
@@ -165,7 +165,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $middleware = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::WORKFLOW);
 
-        $middleware->handle($job, function ($job) {
+        $middleware->handle($job, function ($job): void {
             $this->fail('Should not call next when lock is not acquired');
         });
 
@@ -198,7 +198,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
         $activity = $this->mock(TestActivity::class);
         $middleware = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::ACTIVITY);
 
-        $middleware->handle($activity, static function ($job) {
+        $middleware->handle($activity, static function ($job): void {
             // Activity is now locked
         });
 
@@ -223,8 +223,8 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             $middleware2,
             $activity2,
             &$unlockResult1
-        ) {
-            $middleware2->handle($activity2, function ($job) use ($middleware1, $activity2, &$unlockResult1) {
+        ): void {
+            $middleware2->handle($activity2, function ($job) use ($middleware1, $activity2, &$unlockResult1): void {
                 $this->assertSame(2, count(Cache::get($middleware1->getActivitySemaphoreKey())));
             });
 
@@ -245,7 +245,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $unlockResult = null;
 
-        $middleware->handle($activity, function ($job) use ($middleware) {
+        $middleware->handle($activity, function ($job) use ($middleware): void {
             $this->assertSame(1, count(Cache::get($middleware->getActivitySemaphoreKey())));
         });
 
@@ -298,7 +298,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
         $job = new \stdClass();
         $job->key = 'test-activity-key';
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->once()
                 ->andReturn(true);
@@ -306,7 +306,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
                 ->once();
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock, $job) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock, $job): void {
             $mock->shouldReceive('lock')
                 ->once()
                 ->andReturn($lock);
@@ -335,7 +335,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $remainingKey = 'other-activity-key';
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->once()
                 ->andReturn(true);
@@ -343,7 +343,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
                 ->once();
         });
 
-        $this->mock(Repository::class, static function (MockInterface $mock) use ($job, $lock, $remainingKey) {
+        $this->mock(Repository::class, static function (MockInterface $mock) use ($job, $lock, $remainingKey): void {
             $mock->shouldReceive('lock')
                 ->once()
                 ->andReturn($lock);
@@ -376,7 +376,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $callCount = 0;
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) use (&$callCount) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock) use (&$callCount): void {
             $mock->shouldReceive('get')
                 ->twice()
                 ->andReturnUsing(static function () use (&$callCount) {
@@ -387,7 +387,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
                 ->once();
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock, $job) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock, $job): void {
             $mock->shouldReceive('lock')
                 ->twice()
                 ->andReturn($lock);
@@ -415,13 +415,13 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
         $job = new \stdClass();
         $job->key = 'test-activity-key';
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->times(100)
                 ->andReturn(false);
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock): void {
             $mock->shouldReceive('lock')
                 ->times(100)
                 ->andReturn($lock);
@@ -440,17 +440,17 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             ->store()
             ->clear();
 
-        $job = $this->mock(TestActivity::class, static function (MockInterface $mock) {
+        $job = $this->mock(TestActivity::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->andReturn(false);
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock): void {
             $mock->shouldReceive('lock')
                 ->andReturn($lock);
             $mock->shouldReceive('get')
@@ -463,7 +463,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $middleware = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::ACTIVITY);
 
-        $middleware->handle($job, function ($job) {
+        $middleware->handle($job, function ($job): void {
             $this->fail('Should not call next when workflow semaphore becomes active on retry');
         });
     }
@@ -474,12 +474,12 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
             ->store()
             ->clear();
 
-        $job = $this->mock(TestWorkflow::class, static function (MockInterface $mock) {
+        $job = $this->mock(TestWorkflow::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('release')
                 ->once();
         });
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->once()
                 ->andReturn(true);
@@ -487,7 +487,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
                 ->once();
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock): void {
             $mock->shouldReceive('lock')
                 ->once()
                 ->andReturn($lock);
@@ -501,7 +501,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
 
         $middleware = new WithoutOverlappingMiddleware(1, WithoutOverlappingMiddleware::WORKFLOW);
 
-        $middleware->handle($job, function ($job) {
+        $middleware->handle($job, function ($job): void {
             $this->fail('Should not call next when CAS value mismatch');
         });
     }
@@ -510,7 +510,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
     {
         $job = new \stdClass();
 
-        $lock = $this->mock(Lock::class, static function (MockInterface $mock) {
+        $lock = $this->mock(Lock::class, static function (MockInterface $mock): void {
             $mock->shouldReceive('get')
                 ->once()
                 ->andReturn(true);
@@ -518,7 +518,7 @@ final class WithoutOverlappingMiddlewareTest extends TestCase
                 ->once();
         });
 
-        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock) {
+        $cache = $this->mock(Repository::class, static function (MockInterface $mock) use ($lock): void {
             $mock->shouldReceive('get')
                 ->with('laravel-workflow-overlap:1:workflow', 0)
                 ->once()

@@ -225,7 +225,7 @@ class WorkflowRunSummary extends Model
      */
     public function scopeWithSearchAttribute($query, string $key, mixed $value)
     {
-        return $query->whereHas('searchAttributes', static function ($q) use ($key, $value) {
+        return $query->whereHas('searchAttributes', static function ($q) use ($key, $value): void {
             $q->where('key', $key);
             SearchAttributeValueFilter::apply($q, $value);
         });

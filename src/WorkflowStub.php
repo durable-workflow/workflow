@@ -334,7 +334,7 @@ final class WorkflowStub
             ->format('Y-m-d\TH:i:s.u\Z'));
 
         $this->storedWorkflow->parents()
-            ->each(function ($parentWorkflow) use ($exception) {
+            ->each(function ($parentWorkflow) use ($exception): void {
                 if (
                     $parentWorkflow->pivot->parent_index === StoredWorkflow::CONTINUE_PARENT_INDEX
                     || $parentWorkflow->pivot->parent_index === StoredWorkflow::ACTIVE_WORKFLOW_INDEX
