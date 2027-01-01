@@ -69,5 +69,7 @@ container "$program" "$network" \
     --mount "type=bind,src=${COMPOSER_CACHE_DIR:?},dst=$COMPOSER_CACHE_DIR" \
     --mount "type=bind,src=${TMPDIR:?},dst=$TMPDIR" \
     --env "HOME=$COMPOSER_HOME" --env COMPOSER_HOME --env COMPOSER_CACHE_DIR --env TMPDIR \
+    --env WORKFLOW_AUDIT_AUTOLOAD --env WORKFLOW_AUDIT_EXPECTED_VERSION \
+    --env WORKFLOW_AUDIT_OUTPUT --env WORKFLOW_AUDIT_INSTALL_PATH_OUTPUT \
     --workdir "$(pwd -P)" "${mounts[@]}" "${trust[@]}" \
     --entrypoint "$program" "$image" "$@"
