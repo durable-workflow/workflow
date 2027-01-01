@@ -28,12 +28,14 @@ verify_project_composer_trust
 composer --working-dir="$project" require --no-interaction --no-progress --prefer-dist \
     "durable-workflow/workflow:$version"
 
-PACKAGE_AUTOLOAD="$project/vendor/autoload.php" PACKAGE_VERSION="$version" php -r '
-    require getenv("PACKAGE_AUTOLOAD");
+# Arguments, because the release PHP runs in a container that gets no environment from here.
+php -r '
+    [, $autoload, $version] = $argv;
+    require $autoload;
     $installed = Composer\InstalledVersions::getPrettyVersion("durable-workflow/workflow");
-    if (ltrim((string) $installed, "v") !== getenv("PACKAGE_VERSION")) {
-        fwrite(STDERR, "Installed {$installed} instead of ".getenv("PACKAGE_VERSION").".\n");
+    if (ltrim((string) $installed, "v") !== $version) {
+        fwrite(STDERR, "Installed {$installed} instead of {$version}.\n");
         exit(1);
     }
     echo "Installed durable-workflow/workflow {$installed}.\n";
-'
+' "$project/vendor/autoload.php" "$version"
