@@ -24,6 +24,7 @@ use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimelineEntry;
 use Workflow\V2\Support\HealthCheck;
 use Workflow\V2\Support\RunSummaryProjector;
+use Workflow\V2\Support\SelectedRunProjectionDrift;
 use Workflow\V2\Support\WorkerCompatibilityFleet;
 
 final class HealthCheckTest extends TestCase
@@ -322,27 +323,21 @@ final class HealthCheckTest extends TestCase
 
         $this->assertSame('warning', $snapshot['status']);
         $this->assertSame('warning', $projection['status']);
-        $this->assertSame(8, $projection['data']['needs_rebuild']);
-        $this->assertSame(2, $projection['data']['run_waits_needs_rebuild']);
-        $this->assertSame(1, $projection['data']['run_waits_missing_runs_with_waits']);
-        $this->assertSame(1, $projection['data']['run_waits_missing_current_open_waits']);
-        $this->assertSame(0, $projection['data']['run_waits_stale_projected_runs']);
-        $this->assertSame(1, $projection['data']['run_waits_orphaned']);
-        $this->assertSame(2, $projection['data']['timeline_needs_rebuild']);
-        $this->assertSame(1, $projection['data']['timeline_missing_runs_with_history']);
-        $this->assertSame(3, $projection['data']['timeline_missing_history_events']);
-        $this->assertSame(0, $projection['data']['timeline_stale_projected_runs']);
-        $this->assertSame(1, $projection['data']['timeline_orphaned']);
-        $this->assertSame(2, $projection['data']['timer_needs_rebuild']);
-        $this->assertSame(1, $projection['data']['timer_missing_runs_with_timers']);
-        $this->assertSame(0, $projection['data']['timer_stale_projected_runs']);
-        $this->assertSame(0, $projection['data']['timer_schema_version_mismatch_runs']);
-        $this->assertSame(1, $projection['data']['timer_schema_version_mismatch_rows']);
-        $this->assertSame(1, $projection['data']['timer_orphaned']);
-        $this->assertSame(2, $projection['data']['lineage_needs_rebuild']);
-        $this->assertSame(1, $projection['data']['lineage_missing_runs_with_lineage']);
-        $this->assertSame(0, $projection['data']['lineage_stale_projected_runs']);
-        $this->assertSame(1, $projection['data']['lineage_orphaned']);
+        $this->assertSame('not_evaluated', $projection['data']['history_audit']);
+        $this->assertSame([
+            'run_waits_missing_current_open_waits' => 1,
+            'run_waits_orphaned' => 1,
+            'timeline_missing_history_events' => 3,
+            'timeline_orphaned' => 1,
+            'timer_schema_version_mismatch_rows' => 1,
+            'timer_orphaned' => 1,
+            'lineage_orphaned' => 1,
+        ], array_filter($projection['data'], is_int(...)));
+        $this->assertNull($projection['data']['needs_rebuild']);
+
+        foreach (['wait', 'timeline', 'timer', 'lineage'] as $kind) {
+            $this->assertSame([$run->id], SelectedRunProjectionDrift::{$kind . 'RunIdsNeedingRebuild'}(), $kind);
+        }
     }
 
     public function testSnapshotWarnsWhenHistoryEventsOutliveTheirRun(): void
@@ -375,7 +370,7 @@ final class HealthCheckTest extends TestCase
         $this->assertSame(1, $history['data']['events']);
     }
 
-    public function testClosedUnavailableCommandContractRemainsInformationalWithHistoryIntact(): void
+    public function testClosedUnavailableCommandContractDoesNotWarnAndKeepsItsHistory(): void
     {
         config()->set('queue.default', 'redis');
         config()
@@ -442,11 +437,10 @@ final class HealthCheckTest extends TestCase
 
         $this->assertSame('ok', $snapshot['status']);
         $this->assertSame('ok', $commandContracts['status']);
-        $this->assertSame(1, $commandContracts['data']['backfill_needed_runs']);
-        $this->assertSame(1, $commandContracts['data']['backfill_unavailable_runs']);
         $this->assertSame(0, $commandContracts['data']['actionable_backfill_needed_runs']);
         $this->assertSame(0, $commandContracts['data']['actionable_backfill_unavailable_runs']);
-        $this->assertSame(1, $commandContracts['data']['closed_backfill_needed_runs']);
+        $this->assertNull($commandContracts['data']['backfill_needed_runs'], 'Health doesn\'t look at closed runs.');
+        $this->assertNull($commandContracts['data']['closed_backfill_needed_runs']);
         $this->assertSame('ok', $routing['status']);
         $this->assertSame('ok', $compatibility['status']);
         $this->assertSame(1, $snapshot['operator_metrics']['runs']['terminated']);
@@ -506,14 +500,11 @@ final class HealthCheckTest extends TestCase
 
         $this->assertSame('warning', $snapshot['status']);
         $this->assertSame('warning', $commandContracts['status']);
-        $this->assertSame(1, $commandContracts['data']['backfill_needed_runs']);
-        $this->assertSame(1, $commandContracts['data']['backfill_unavailable_runs']);
         $this->assertSame(1, $commandContracts['data']['actionable_backfill_needed_runs']);
         $this->assertSame(1, $commandContracts['data']['actionable_backfill_unavailable_runs']);
-        $this->assertSame(0, $commandContracts['data']['closed_backfill_needed_runs']);
     }
 
-    public function testSnapshotWarnsWhenSelectedRunProjectionPayloadsAreStale(): void
+    public function testTheCommandFindsStaleSelectedRunProjectionsThatHealthDoesNotEvaluate(): void
     {
         config()->set('queue.default', 'redis');
         config()
@@ -629,23 +620,18 @@ final class HealthCheckTest extends TestCase
         $snapshot = HealthCheck::snapshot();
         $projection = collect($snapshot['checks'])->firstWhere('name', 'selected_run_projections');
 
-        $this->assertSame('warning', $snapshot['status']);
-        $this->assertSame('warning', $projection['status']);
-        $this->assertSame(3, $projection['data']['needs_rebuild']);
-        $this->assertSame(1, $projection['data']['run_waits_needs_rebuild']);
-        $this->assertSame(0, $projection['data']['run_waits_missing_runs_with_waits']);
-        $this->assertSame(0, $projection['data']['run_waits_missing_current_open_waits']);
-        $this->assertSame(1, $projection['data']['run_waits_stale_projected_runs']);
-        $this->assertSame(0, $projection['data']['run_waits_orphaned']);
-        $this->assertSame(1, $projection['data']['timeline_needs_rebuild']);
-        $this->assertSame(0, $projection['data']['timeline_missing_runs_with_history']);
-        $this->assertSame(0, $projection['data']['timeline_missing_history_events']);
-        $this->assertSame(1, $projection['data']['timeline_stale_projected_runs']);
-        $this->assertSame(0, $projection['data']['timeline_orphaned']);
-        $this->assertSame(1, $projection['data']['lineage_needs_rebuild']);
-        $this->assertSame(0, $projection['data']['lineage_missing_runs_with_lineage']);
-        $this->assertSame(1, $projection['data']['lineage_stale_projected_runs']);
-        $this->assertSame(0, $projection['data']['lineage_orphaned']);
+        $this->assertSame('ok', $projection['status']);
+        $this->assertSame('not_evaluated', $projection['data']['history_audit']);
+        $this->assertNull($projection['data']['needs_rebuild']);
+        $this->assertNull($projection['data']['run_waits_stale_projected_runs']);
+        $this->assertStringContainsString('doesn\'t compare the rows with the history', $projection['message']);
+
+        $this->assertSame([$waitRun->id], SelectedRunProjectionDrift::waitRunIdsNeedingRebuild());
+        $this->assertSame([$lineageRun->id], SelectedRunProjectionDrift::timelineRunIdsNeedingRebuild());
+        $this->assertSame([$lineageRun->id], SelectedRunProjectionDrift::lineageRunIdsNeedingRebuild());
+        $this->artisan('workflow:v2:rebuild-projections --needs-rebuild --dry-run')
+            ->expectsOutputToContain('Would rebuild 2 run-summary projection row(s).')
+            ->assertSuccessful();
     }
 
     public function testSnapshotWarnsWhenOpenRunHasNoDurableResumePath(): void

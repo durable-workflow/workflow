@@ -29,6 +29,7 @@ use Workflow\V2\Models\WorkflowTimelineEntry;
 use Workflow\V2\Support\HealthCheck;
 use Workflow\V2\Support\OperatorMetrics;
 use Workflow\V2\Support\RunSummaryProjector;
+use Workflow\V2\Support\SelectedRunProjectionDrift;
 use Workflow\V2\Support\TaskRepairCandidates;
 use Workflow\V2\Support\TaskRepairPolicy;
 use Workflow\V2\Support\WorkerCompatibilityFleet;
@@ -765,49 +766,53 @@ final class V2OperatorMetricsTest extends TestCase
         $this->assertSame(2, $snapshot['projections']['run_waits']['runs']);
         $this->assertSame(2, $snapshot['projections']['run_waits']['rows']);
         $this->assertSame(2, $snapshot['projections']['run_waits']['projected_runs']);
-        $this->assertSame(2, $snapshot['projections']['run_waits']['runs_with_waits']);
-        $this->assertSame(1, $snapshot['projections']['run_waits']['projected_runs_with_waits']);
-        $this->assertSame(1, $snapshot['projections']['run_waits']['missing_runs_with_waits']);
+        $this->assertNull($snapshot['projections']['run_waits']['runs_with_waits']);
+        $this->assertNull($snapshot['projections']['run_waits']['projected_runs_with_waits']);
+        $this->assertNull($snapshot['projections']['run_waits']['missing_runs_with_waits']);
         $this->assertSame(2, $snapshot['projections']['run_waits']['summaries_with_open_waits']);
         $this->assertSame(1, $snapshot['projections']['run_waits']['projected_current_open_waits']);
         $this->assertSame(1, $snapshot['projections']['run_waits']['missing_current_open_waits']);
-        $this->assertSame(1, $snapshot['projections']['run_waits']['stale_projected_runs']);
+        $this->assertNull($snapshot['projections']['run_waits']['stale_projected_runs']);
         $this->assertSame(1, $snapshot['projections']['run_waits']['orphaned']);
-        $this->assertSame(3, $snapshot['projections']['run_waits']['needs_rebuild']);
+        $this->assertNull($snapshot['projections']['run_waits']['needs_rebuild']);
 
         $this->assertSame(2, $snapshot['projections']['run_timeline_entries']['runs']);
         $this->assertSame(6, $snapshot['projections']['run_timeline_entries']['history_events']);
         $this->assertSame(2, $snapshot['projections']['run_timeline_entries']['rows']);
         $this->assertSame(2, $snapshot['projections']['run_timeline_entries']['projected_runs']);
-        $this->assertSame(2, $snapshot['projections']['run_timeline_entries']['runs_with_history']);
-        $this->assertSame(1, $snapshot['projections']['run_timeline_entries']['projected_runs_with_history']);
-        $this->assertSame(1, $snapshot['projections']['run_timeline_entries']['missing_runs_with_history']);
+        $this->assertNull($snapshot['projections']['run_timeline_entries']['runs_with_history']);
+        $this->assertNull($snapshot['projections']['run_timeline_entries']['projected_runs_with_history']);
+        $this->assertNull($snapshot['projections']['run_timeline_entries']['missing_runs_with_history']);
         $this->assertSame(5, $snapshot['projections']['run_timeline_entries']['missing_history_events']);
-        $this->assertSame(1, $snapshot['projections']['run_timeline_entries']['stale_projected_runs']);
+        $this->assertNull($snapshot['projections']['run_timeline_entries']['stale_projected_runs']);
         $this->assertSame(1, $snapshot['projections']['run_timeline_entries']['orphaned']);
-        $this->assertSame(3, $snapshot['projections']['run_timeline_entries']['needs_rebuild']);
+        $this->assertNull($snapshot['projections']['run_timeline_entries']['needs_rebuild']);
 
         $this->assertSame(2, $snapshot['projections']['run_timer_entries']['runs']);
         $this->assertSame(2, $snapshot['projections']['run_timer_entries']['rows']);
         $this->assertSame(2, $snapshot['projections']['run_timer_entries']['projected_runs']);
-        $this->assertSame(2, $snapshot['projections']['run_timer_entries']['runs_with_timers']);
-        $this->assertSame(1, $snapshot['projections']['run_timer_entries']['projected_runs_with_timers']);
-        $this->assertSame(1, $snapshot['projections']['run_timer_entries']['missing_runs_with_timers']);
-        $this->assertSame(1, $snapshot['projections']['run_timer_entries']['stale_projected_runs']);
-        $this->assertSame(1, $snapshot['projections']['run_timer_entries']['schema_version_mismatch_runs']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['runs_with_timers']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['projected_runs_with_timers']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['missing_runs_with_timers']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['stale_projected_runs']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['schema_version_mismatch_runs']);
         $this->assertSame(2, $snapshot['projections']['run_timer_entries']['schema_version_mismatch_rows']);
         $this->assertSame(1, $snapshot['projections']['run_timer_entries']['orphaned']);
-        $this->assertSame(3, $snapshot['projections']['run_timer_entries']['needs_rebuild']);
+        $this->assertNull($snapshot['projections']['run_timer_entries']['needs_rebuild']);
 
         $this->assertSame(2, $snapshot['projections']['run_lineage_entries']['runs']);
         $this->assertSame(2, $snapshot['projections']['run_lineage_entries']['rows']);
         $this->assertSame(2, $snapshot['projections']['run_lineage_entries']['projected_runs']);
-        $this->assertSame(2, $snapshot['projections']['run_lineage_entries']['runs_with_lineage']);
-        $this->assertSame(1, $snapshot['projections']['run_lineage_entries']['projected_runs_with_lineage']);
-        $this->assertSame(1, $snapshot['projections']['run_lineage_entries']['missing_runs_with_lineage']);
-        $this->assertSame(1, $snapshot['projections']['run_lineage_entries']['stale_projected_runs']);
+        $this->assertNull($snapshot['projections']['run_lineage_entries']['runs_with_lineage']);
+        $this->assertNull($snapshot['projections']['run_lineage_entries']['projected_runs_with_lineage']);
+        $this->assertNull($snapshot['projections']['run_lineage_entries']['missing_runs_with_lineage']);
+        $this->assertNull($snapshot['projections']['run_lineage_entries']['stale_projected_runs']);
         $this->assertSame(1, $snapshot['projections']['run_lineage_entries']['orphaned']);
-        $this->assertSame(3, $snapshot['projections']['run_lineage_entries']['needs_rebuild']);
+        $this->assertNull($snapshot['projections']['run_lineage_entries']['needs_rebuild']);
+
+        foreach (['wait', 'timeline', 'timer', 'lineage'] as $kind) {
+            $this->assertCount(2, SelectedRunProjectionDrift::{$kind . 'RunIdsNeedingRebuild'}(), $kind);
+        }
     }
 
     public function testRepairCandidatesRespectDurableFailureBackoff(): void

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The health check and the operator metrics no longer read the history of every
+  run, so they answer in time on a large installation. `selected_run_projections`
+  warns about missing, orphaned and outdated rows that the database can count;
+  `command_contract_snapshots` looks at open runs. Numbers that need every
+  history are `null`, and `history_audit` is `not_evaluated`. To compare the
+  projections with every history, run `php artisan
+  workflow:v2:rebuild-projections --needs-rebuild --dry-run`. That command now
+  loads the runs in batches, without queries for each run.
+  ([Waterline issue 424](https://github.com/durable-workflow/waterline/issues/424))
 - Protocol-spec catalog 24, for Server 3.79.0. The events of a cancelled scope
   and of an activity that stopped in one can have `cleanup_ends_at`, the end of
   the scope's cleanup time. `WorkflowCompleted` and `WorkflowFailed` can have

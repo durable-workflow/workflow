@@ -25,7 +25,6 @@ final class OperatorDashboardSummary
     public static function snapshot(
         ?CarbonInterface $now = null,
         ?string $namespace = null,
-        bool $includeHistoryAudits = true,
         ?array $workflowTypes = null,
     ): array {
         $now ??= now();
@@ -69,7 +68,7 @@ final class OperatorDashboardSummary
                 'namespace' => $namespace,
                 'workflow_types' => null,
             ],
-            'operator_metrics' => OperatorMetrics::snapshot($now, $namespace, $includeHistoryAudits),
+            'operator_metrics' => OperatorMetrics::snapshot($now, $namespace),
         ];
     }
 
