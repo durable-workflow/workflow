@@ -49,7 +49,7 @@ final class HealthCheckProjectionsTest extends TestCase
 
         $this->closedRuns(5);
         $few = array_map($this->queries(...), $reads);
-        $this->closedRuns(45);
+        $this->closedRuns(40);
         $read = [];
         $many = array_map($this->queries(...), $reads);
 
@@ -69,7 +69,7 @@ final class HealthCheckProjectionsTest extends TestCase
 
         $this->closedRuns(5);
         $few = $this->queries($audit);
-        $this->closedRuns(45);
+        $this->closedRuns(40);
 
         $this->assertSame($few, $this->queries($audit));
     }
@@ -204,7 +204,8 @@ final class HealthCheckProjectionsTest extends TestCase
     }
 
     /**
-     * Each with something in every table that a check compares with the history.
+     * Each with a child, and something in every table that a check compares with the history. The command reads 100 runs
+     * at a time.
      */
     private function closedRuns(int $count): void
     {
