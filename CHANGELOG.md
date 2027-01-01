@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.52.1
+
+The health check and the operator metrics answer in time on an installation
+with a large history. The published contracts and the protocol-spec catalog
+follow the current Server.
 
 - The health check and the operator metrics no longer read the history of every
   run, so they answer in time on a large installation. `selected_run_projections`
