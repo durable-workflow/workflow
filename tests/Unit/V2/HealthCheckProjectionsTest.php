@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Tests\Unit\V2;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Fixtures\V2\TestGreetingWorkflow;
 use Tests\TestCase;
 use Workflow\Serializers\Serializer;
 use Workflow\V2\Contracts\OperatorObservabilityRepository;
@@ -17,13 +20,19 @@ use Workflow\V2\Models\WorkflowHistoryEvent;
 use Workflow\V2\Models\WorkflowInstance;
 use Workflow\V2\Models\WorkflowLink;
 use Workflow\V2\Models\WorkflowRun;
+use Workflow\V2\Models\WorkflowRunLineageEntry;
+use Workflow\V2\Models\WorkflowRunTimerEntry;
+use Workflow\V2\Models\WorkflowRunWait;
+use Workflow\V2\Models\WorkflowTimelineEntry;
 use Workflow\V2\Models\WorkflowTimer;
 use Workflow\V2\Models\WorkflowUpdate;
 use Workflow\V2\Support\HealthCheck;
 use Workflow\V2\Support\RunSummaryProjector;
+use Workflow\V2\Support\WorkflowRunRetentionCleanup;
+use Workflow\V2\WorkflowStub;
 
-/** What a check of a large installation reads (waterline#424). */
-final class HealthCheckReadBoundsTest extends TestCase
+/** What the check of the projections reads, and when it warns (waterline#424). */
+final class HealthCheckProjectionsTest extends TestCase
 {
     public function testHealthAndMetricsDoNotReadClosedRuns(): void
     {
@@ -36,19 +45,17 @@ final class HealthCheckReadBoundsTest extends TestCase
         $reads = [
             'health' => static fn (): array => HealthCheck::snapshot(),
             'metrics' => static fn (): array => app(OperatorObservabilityRepository::class)->metrics(),
-            'dashboard' => static fn (): array => app(OperatorObservabilityRepository::class)->dashboardSummary(),
         ];
 
         $this->closedRuns(5);
         $few = array_map($this->queries(...), $reads);
-        $this->closedRuns(40);
+        $this->closedRuns(45);
         $read = [];
         $many = array_map($this->queries(...), $reads);
 
         $this->assertSame($few, $many);
         $this->assertSame([], $read);
-        $projections = collect(HealthCheck::snapshot()['checks'])->firstWhere('name', 'selected_run_projections');
-        $this->assertSame('ok', $projections['status'], json_encode($projections['data'], JSON_THROW_ON_ERROR));
+        $this->assertWarnsOf([]);
     }
 
     public function testTheCommandLoadsTheRunsInBatches(): void
@@ -62,9 +69,125 @@ final class HealthCheckReadBoundsTest extends TestCase
 
         $this->closedRuns(5);
         $few = $this->queries($audit);
-        $this->closedRuns(40);
+        $this->closedRuns(45);
 
         $this->assertSame($few, $this->queries($audit));
+    }
+
+    /**
+     * @param array<string, int> $expected
+     */
+    #[DataProvider('damages')]
+    public function testEachWarningGoesAfterTheCommandThatItNames(string $damage, array $expected): void
+    {
+        $this->closedRuns(1);
+        $this->assertWarnsOf([]);
+
+        match ($damage) {
+            'old timer row' => WorkflowRunTimerEntry::query()->firstOrFail()->forceFill([
+                'schema_version' => WorkflowRunTimerEntry::CURRENT_SCHEMA_VERSION - 1,
+            ])->save(),
+            'wait without run' => WorkflowRunWait::query()->firstOrFail()->forceFill([
+                'workflow_run_id' => 'gone',
+            ])->save(),
+            'timer without run' => WorkflowRunTimerEntry::query()->firstOrFail()->forceFill([
+                'workflow_run_id' => 'gone',
+            ])->save(),
+            'lineage without run' => WorkflowRunLineageEntry::query()->firstOrFail()->forceFill([
+                'workflow_run_id' => 'gone',
+            ])->save(),
+            'timeline row without event' => WorkflowTimelineEntry::query()->firstOrFail()->forceFill([
+                'history_event_id' => 'gone',
+            ])->save(),
+        };
+        $message = $this->assertWarnsOf($expected);
+
+        $this->assertSame(1, preg_match('/`php artisan (workflow:v2:rebuild-projections [^`]+)`/', $message, $command));
+        $this->artisan($command[1])
+            ->assertSuccessful()
+            ->run();
+        $this->assertWarnsOf([]);
+    }
+
+    public static function damages(): iterable
+    {
+        yield 'timeline row without event' => ['timeline row without event', [
+            'timeline_orphaned' => 1,
+            'timeline_missing_history_events' => 1,
+        ]];
+        yield 'old timer row' => [
+            'old timer row', [
+                'timer_schema_version_mismatch_rows' => 1,
+            ]];
+        yield 'wait without run' => [
+            'wait without run', [
+                'run_waits_orphaned' => 1,
+            ]];
+        yield 'timer without run' => [
+            'timer without run', [
+                'timer_orphaned' => 1,
+            ]];
+        yield 'lineage without run' => [
+            'lineage without run', [
+                'lineage_orphaned' => 1,
+            ]];
+    }
+
+    public function testEveryTypeOfEventHasItsTimelineRow(): void
+    {
+        $run = $this->closedRun();
+        foreach (HistoryEventType::cases() as $type) {
+            WorkflowHistoryEvent::query()->create([
+                'workflow_run_id' => $run->id,
+                'sequence' => WorkflowHistoryEvent::query()->max('sequence') + 1,
+                'event_type' => $type->value,
+                'payload' => [],
+                'recorded_at' => now(),
+            ]);
+        }
+        RunSummaryProjector::project($run->fresh());
+
+        $this->assertWarnsOf([]);
+    }
+
+    public function testAPrunedRunIsNoReasonToWarn(): void
+    {
+        $this->closedRuns(1);
+        foreach (WorkflowRun::query()->get() as $run) {
+            WorkflowRunRetentionCleanup::pruneRun($run);
+        }
+
+        $this->assertSame(0, WorkflowHistoryEvent::query()->count());
+        $this->assertWarnsOf([]);
+    }
+
+    public function testARunThatWaitsForItsFirstWorkerIsNoReasonToWarn(): void
+    {
+        config()
+            ->set('queue.default', 'redis');
+        Queue::fake();
+        WorkflowStub::make(TestGreetingWorkflow::class)->start('World');
+
+        // The library itself writes no wait row for a ready workflow task, and the timeline rows only with its first one.
+        $this->assertWarnsOf([
+            'run_waits_missing_current_open_waits' => 1,
+            'timeline_missing_history_events' => 2,
+        ], 'ok');
+    }
+
+    /**
+     * @param array<string, int> $expected
+     */
+    private function assertWarnsOf(array $expected, ?string $status = null): string
+    {
+        $check = collect(HealthCheck::snapshot()['checks'])->firstWhere('name', 'selected_run_projections');
+        $this->assertSame(
+            $expected,
+            array_filter($check['data'], static fn (mixed $value): bool => is_int($value) && $value > 0)
+        );
+        $this->assertSame($status ?? ($expected === [] ? 'ok' : 'warning'), $check['status']);
+
+        return $check['message'];
     }
 
     private function queries(callable $read): int

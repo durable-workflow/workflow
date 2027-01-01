@@ -325,13 +325,13 @@ final class HealthCheckTest extends TestCase
         $this->assertSame('warning', $projection['status']);
         $this->assertSame('not_evaluated', $projection['data']['history_audit']);
         $this->assertSame([
-            'run_waits_missing_current_open_waits' => 1,
             'run_waits_orphaned' => 1,
-            'timeline_missing_history_events' => 3,
             'timeline_orphaned' => 1,
             'timer_schema_version_mismatch_rows' => 1,
             'timer_orphaned' => 1,
             'lineage_orphaned' => 1,
+            'run_waits_missing_current_open_waits' => 1,
+            'timeline_missing_history_events' => 3,
         ], array_filter($projection['data'], is_int(...)));
         $this->assertNull($projection['data']['needs_rebuild']);
 

@@ -740,11 +740,12 @@ are authoritative and how they surface.
   retry backlog — worker, payload, or downstream-service health
   pressure that is keeping activities in the retry path — is legible
   from the metric alone without re-aggregating attempt history.
-- **Stale projection.** Missing, orphaned and outdated rows surface
-  through the `run_summary_projection` and `selected_run_projections`
-  checks on `HealthCheck::snapshot()`. The checks count rows in the
-  database and never read a run's history, so their cost doesn't grow
-  with the histories. `php artisan workflow:v2:rebuild-projections
+- **Stale projection.** Run summaries that are missing or outdated,
+  orphaned rows, and outdated timer rows surface through the
+  `run_summary_projection` and `selected_run_projections` checks on
+  `HealthCheck::snapshot()`. The checks count rows in the database and
+  never read a run's history, so their cost doesn't grow with the
+  histories. `php artisan workflow:v2:rebuild-projections
   --needs-rebuild --dry-run` compares the rows with every history.
 - **Long-parked wait.** A running run whose projector has recorded
   a `wait_started_at` is counted under `runs.waiting`, and its

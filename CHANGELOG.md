@@ -4,7 +4,8 @@
 
 - The health check and the operator metrics no longer read the history of every
   run, so they answer in time on a large installation. `selected_run_projections`
-  warns about missing, orphaned and outdated rows that the database can count;
+  warns about orphaned rows and outdated timer rows, which
+  `workflow:v2:rebuild-projections --needs-rebuild --prune-stale` repairs;
   `command_contract_snapshots` looks at open runs. Numbers that need every
   history are `null`, and `history_audit` is `not_evaluated`. To compare the
   projections with every history, run `php artisan

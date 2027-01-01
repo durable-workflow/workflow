@@ -137,9 +137,7 @@ final class HealthCheck
         $timers = $projections['run_timer_entries'] ?? [];
         $lineage = $projections['run_lineage_entries'] ?? [];
         $found = [
-            'run_waits_missing_current_open_waits' => self::integer($waits['missing_current_open_waits'] ?? 0),
             'run_waits_orphaned' => self::integer($waits['orphaned'] ?? 0),
-            'timeline_missing_history_events' => self::integer($timeline['missing_history_events'] ?? 0),
             'timeline_orphaned' => self::integer($timeline['orphaned'] ?? 0),
             'timer_schema_version_mismatch_rows' => self::integer($timers['schema_version_mismatch_rows'] ?? 0),
             'timer_orphaned' => self::integer($timers['orphaned'] ?? 0),
@@ -151,12 +149,16 @@ final class HealthCheck
             'selected_run_projections',
             $aligned ? 'ok' : 'warning',
             $aligned
-                ? 'No wait, timeline, timer, or lineage row is known to be missing, orphaned, or outdated. This check doesn\'t compare the rows with the history of each run. To do that, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --dry-run`.'
-                : 'Some wait, timeline, timer, or lineage rows of the run detail in Waterline are missing, orphaned, or outdated. To repair them, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --prune-stale`. Add `--dry-run` to see first what it would do.',
+                ? 'No wait, timeline, timer, or lineage row is orphaned, and no timer row is outdated. This check doesn\'t compare the rows with the history of each run. To do that, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --dry-run`.'
+                : 'Some wait, timeline, timer, or lineage rows of the run detail in Waterline are orphaned or outdated. To repair them, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --prune-stale`. Add `--dry-run` to see first what it would do.',
             self::CATEGORY_CORRECTNESS,
             [
                 'history_audit' => 'not_evaluated',
                 ...$found,
+                // No faults by themselves: a run whose workflow task is ready has no wait row for it, and a run gets its
+                // first timeline rows with its first workflow task.
+                'run_waits_missing_current_open_waits' => self::integer($waits['missing_current_open_waits'] ?? 0),
+                'timeline_missing_history_events' => self::integer($timeline['missing_history_events'] ?? 0),
                 // Only the full audit knows these.
                 ...array_fill_keys([
                     'needs_rebuild',
