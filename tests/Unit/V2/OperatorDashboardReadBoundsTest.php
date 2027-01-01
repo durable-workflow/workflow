@@ -130,13 +130,9 @@ final class OperatorDashboardReadBoundsTest extends TestCase
         $this->assertLessThan(10, $retrieved);
         $this->assertSame(0, $historyRetrieved);
 
-        $global = OperatorDashboardSummary::snapshot(
-            $now,
-            includeHistoryAudits: false,
-            workflowTypes: ['orders.import']
-        );
+        $global = OperatorDashboardSummary::snapshot($now, workflowTypes: ['orders.import']);
         $this->assertSame(4, $global['flows']);
-        $all = OperatorDashboardSummary::snapshot($now, 'bounded-dashboard', includeHistoryAudits: false);
+        $all = OperatorDashboardSummary::snapshot($now, 'bounded-dashboard');
         $this->assertSame(504, $all['flows']);
         $this->assertTrue($all['workflow_scope']['all_workflow_types']);
     }
@@ -176,17 +172,12 @@ final class OperatorDashboardReadBoundsTest extends TestCase
                 'updated_at' => $now,
             ]);
         }
-        $scoped = OperatorDashboardSummary::snapshot(
-            $now,
-            'bounded-dashboard',
-            includeHistoryAudits: false,
-            workflowTypes: [],
-        );
+        $scoped = OperatorDashboardSummary::snapshot($now, 'bounded-dashboard', workflowTypes: []);
         $alert = collect($scoped['needs_attention']['alerts'])->firstWhere('type', 'stuck_workers');
         $this->assertSame(1, $alert['count']);
         $this->assertSame('operator_workers', $alert['scope']);
         $this->assertSame(0, $scoped['flows']);
-        $global = OperatorDashboardSummary::snapshot($now, includeHistoryAudits: false, workflowTypes: []);
+        $global = OperatorDashboardSummary::snapshot($now, workflowTypes: []);
         $this->assertSame(
             2,
             collect($global['needs_attention']['alerts'])->firstWhere('type', 'stuck_workers')['count']
@@ -206,8 +197,6 @@ final class OperatorDashboardReadBoundsTest extends TestCase
 
         $median = $dashboard['workflow_type_health'][0]['median_duration_ms'];
         $this->assertSame($expected, $median === null ? null : (int) $median);
-        $this->assertArrayNotHasKey('history_audit_evaluation', $dashboard['operator_metrics']);
-        $this->assertIsInt($dashboard['operator_metrics']['projections']['run_waits']['needs_rebuild']);
     }
 
     /**
@@ -245,10 +234,10 @@ final class OperatorDashboardReadBoundsTest extends TestCase
             'wait_started_at' => '2026-10-06 10:00:00',
             'task_problem' => true,
         ]);
-        $dashboard = OperatorDashboardSummary::snapshot($now, 'bounded-dashboard', includeHistoryAudits: false);
+        $dashboard = OperatorDashboardSummary::snapshot($now, 'bounded-dashboard');
         $alerts = collect($dashboard['needs_attention']['alerts'])->where('type', 'long_waits');
         $this->assertSame($expected, $alerts->sum('count'));
-        $global = OperatorDashboardSummary::snapshot($now, includeHistoryAudits: false);
+        $global = OperatorDashboardSummary::snapshot($now);
         $this->assertSame(
             $expected + 1,
             collect($global['needs_attention']['alerts'])->where('type', 'long_waits')->sum('count')

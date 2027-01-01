@@ -35,6 +35,7 @@ use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Support\ChildRunHistory;
 use Workflow\V2\Support\EmbeddedV2HistoryImport;
 use Workflow\V2\Support\EmbeddedV2ImportContract;
+use Workflow\V2\Support\HealthCheck;
 use Workflow\V2\Support\HistoryExport;
 use Workflow\V2\Support\ImportedLineageReferences;
 use Workflow\V2\Support\RunDetailView;
@@ -130,6 +131,8 @@ final class EmbeddedV2HistoryImportLineageTest extends TestCase
             ])['status']);
         }
         $this->assertSame(1, WorkflowLink::query()->count());
+        $projections = collect(HealthCheck::snapshot()['checks'])->firstWhere('name', 'selected_run_projections');
+        $this->assertSame('ok', $projections['status'], json_encode($projections['data'], JSON_THROW_ON_ERROR));
     }
 
     public static function importOrders(): iterable

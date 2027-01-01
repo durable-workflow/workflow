@@ -105,14 +105,13 @@ final class DefaultOperatorObservabilityRepository implements OperatorObservabil
     }
 
     /**
-     * Dashboard reads omit the fleet-wide history audit. Audit-derived counts
-     * stay unknown; the ordinary metrics method retains its complete audit.
+     * The same as dashboardSummary(). Waterline calls it by this name.
      *
      * @return array<string, mixed>
      */
     public function boundedDashboardSummary(?CarbonInterface $now = null, ?string $namespace = null): array
     {
-        return OperatorDashboardSummary::snapshot($now, $namespace, includeHistoryAudits: false);
+        return $this->dashboardSummary($now, $namespace);
     }
 
     /**
@@ -127,12 +126,7 @@ final class DefaultOperatorObservabilityRepository implements OperatorObservabil
         ?CarbonInterface $now = null,
         ?string $namespace = null,
     ): array {
-        return OperatorDashboardSummary::snapshot(
-            $now,
-            $namespace,
-            includeHistoryAudits: false,
-            workflowTypes: $workflowTypes,
-        );
+        return OperatorDashboardSummary::snapshot($now, $namespace, workflowTypes: $workflowTypes);
     }
 
     /**

@@ -31,21 +31,18 @@ use Workflow\V2\Models\WorkflowTimelineEntry;
 final class OperatorMetrics
 {
     /**
+     * Only what the database can count. What takes reading the history of each run is `null`.
+     *
      * @return array<string, mixed>
      */
-    public static function snapshot(
-        ?CarbonInterface $now = null,
-        ?string $namespace = null,
-        bool $includeHistoryAudits = true,
-    ): array {
+    public static function snapshot(?CarbonInterface $now = null, ?string $namespace = null): array
+    {
         $now ??= now();
         $namespace = self::normalizeNamespace($namespace);
 
         return [
             'generated_at' => $now->toJSON(),
-            ...($includeHistoryAudits ? [] : [
-                'history_audit_evaluation' => 'not_requested',
-            ]),
+            'history_audit_evaluation' => 'not_requested',
             'runs' => self::runMetrics($now, $namespace),
             'tasks' => self::taskMetrics($now, $namespace),
             // Bounded deadline closes still settling updates and children
@@ -60,8 +57,16 @@ final class OperatorMetrics
             'repair' => $namespace === null ? TaskRepairCandidates::snapshot($now) : self::emptyRepairSnapshot(),
             'starts' => self::startMetrics($now, $namespace),
             'history' => self::historyMetrics($namespace),
-            'command_contracts' => self::commandContractMetrics($namespace, $includeHistoryAudits),
-            'projections' => self::projectionMetrics($now, $namespace, $includeHistoryAudits),
+            'command_contracts' => array_fill_keys([
+                'backfill_needed_runs',
+                'backfill_available_runs',
+                'backfill_unavailable_runs',
+                'actionable_backfill_needed_runs',
+                'actionable_backfill_available_runs',
+                'actionable_backfill_unavailable_runs',
+                'closed_backfill_needed_runs',
+            ], null),
+            'projections' => self::projectionMetrics($now, $namespace),
             'schedules' => self::scheduleMetrics($now, $namespace),
             'workers' => self::workerMetrics($namespace),
             'backend' => BackendCapabilities::snapshot($now),
@@ -71,6 +76,49 @@ final class OperatorMetrics
             'matching_role' => MatchingRoleSnapshot::current(),
             'sticky_execution' => self::stickyExecutionMetrics($now, $namespace),
             'namespace_scope_refusals' => self::namespaceScopeRefusalMetrics($now, $namespace),
+        ];
+    }
+
+    /**
+     * The open runs whose WorkflowStarted event lacks a command contract. Each of them needs its event read.
+     *
+     * @return array{
+     *     actionable_backfill_needed_runs: int,
+     *     actionable_backfill_available_runs: int,
+     *     actionable_backfill_unavailable_runs: int,
+     * }
+     */
+    public static function commandContractsOfOpenRuns(?string $namespace = null): array
+    {
+        $needed = 0;
+        $available = 0;
+
+        self::runQuery(self::normalizeNamespace($namespace))
+            ->whereIn('status', array_column(array_filter(
+                RunStatus::cases(),
+                static fn (RunStatus $status): bool => ! $status->isTerminal(),
+            ), 'value'))
+            ->whereHas('historyEvents', static function ($query): void {
+                $query->where('event_type', HistoryEventType::WorkflowStarted->value);
+            })
+            ->with([
+                'historyEvents' => static function ($query): void {
+                    $query->where('event_type', HistoryEventType::WorkflowStarted->value)
+                        ->orderBy('sequence');
+                },
+            ])
+            ->chunkById(200, static function ($runs) use (&$available, &$needed): void {
+                foreach ($runs as $run) {
+                    $status = RunCommandContract::backfillStatus($run);
+                    $needed += $status['needed'] ? 1 : 0;
+                    $available += $status['needed'] && $status['available'] ? 1 : 0;
+                }
+            });
+
+        return [
+            'actionable_backfill_needed_runs' => $needed,
+            'actionable_backfill_available_runs' => $available,
+            'actionable_backfill_unavailable_runs' => $needed - $available,
         ];
     }
 
@@ -599,91 +647,10 @@ final class OperatorMetrics
     }
 
     /**
-     * @return array<string, int|null>
-     */
-    private static function commandContractMetrics(?string $namespace, bool $includeHistoryAudits): array
-    {
-        if (! $includeHistoryAudits) {
-            return array_fill_keys([
-                'backfill_needed_runs',
-                'backfill_available_runs',
-                'backfill_unavailable_runs',
-                'actionable_backfill_needed_runs',
-                'actionable_backfill_available_runs',
-                'actionable_backfill_unavailable_runs',
-                'closed_backfill_needed_runs',
-            ], null);
-        }
-
-        $needed = 0;
-        $available = 0;
-        $actionableNeeded = 0;
-        $actionableAvailable = 0;
-
-        self::runQuery($namespace)
-            ->whereHas('historyEvents', static function ($query): void {
-                $query->where('event_type', HistoryEventType::WorkflowStarted->value);
-            })
-            ->with([
-                'historyEvents' => static function ($query): void {
-                    $query->where('event_type', HistoryEventType::WorkflowStarted->value)
-                        ->orderBy('sequence');
-                },
-            ])
-            ->chunkById(200, static function ($runs) use (
-                &$actionableAvailable,
-                &$actionableNeeded,
-                &$available,
-                &$needed,
-            ): void {
-                foreach ($runs as $run) {
-                    if (! $run instanceof WorkflowRun) {
-                        continue;
-                    }
-
-                    $status = RunCommandContract::backfillStatus($run);
-
-                    if (! $status['needed']) {
-                        continue;
-                    }
-
-                    $needed++;
-
-                    if ($status['available']) {
-                        $available++;
-                    }
-
-                    if ($run->status->isTerminal()) {
-                        continue;
-                    }
-
-                    $actionableNeeded++;
-
-                    if ($status['available']) {
-                        $actionableAvailable++;
-                    }
-                }
-            });
-
-        return [
-            'backfill_needed_runs' => $needed,
-            'backfill_available_runs' => $available,
-            'backfill_unavailable_runs' => max(0, $needed - $available),
-            'actionable_backfill_needed_runs' => $actionableNeeded,
-            'actionable_backfill_available_runs' => $actionableAvailable,
-            'actionable_backfill_unavailable_runs' => max(0, $actionableNeeded - $actionableAvailable),
-            'closed_backfill_needed_runs' => max(0, $needed - $actionableNeeded),
-        ];
-    }
-
-    /**
      * @return array<string, array<string, int|string|null>>
      */
-    private static function projectionMetrics(
-        CarbonInterface $now,
-        ?string $namespace,
-        bool $includeHistoryAudits
-    ): array {
+    private static function projectionMetrics(CarbonInterface $now, ?string $namespace): array
+    {
         $runSummaries = RunSummaryProjectionDrift::metrics($namespace);
         $oldestMissingRunStartedAt = self::oldestMissingRunSummaryStartedAt($namespace);
 
@@ -697,10 +664,10 @@ final class OperatorMetrics
                     ? 0
                     : (int) $oldestMissingRunStartedAt->diffInMilliseconds($now),
             ],
-            'run_waits' => self::runWaitProjectionMetrics($namespace, $includeHistoryAudits),
-            'run_timeline_entries' => self::runTimelineProjectionMetrics($namespace, $includeHistoryAudits),
-            'run_timer_entries' => self::runTimerProjectionMetrics($namespace, $includeHistoryAudits),
-            'run_lineage_entries' => self::runLineageProjectionMetrics($namespace, $includeHistoryAudits),
+            'run_waits' => self::runWaitProjectionMetrics($namespace),
+            'run_timeline_entries' => self::runTimelineProjectionMetrics($namespace),
+            'run_timer_entries' => self::runTimerProjectionMetrics($namespace),
+            'run_lineage_entries' => self::runLineageProjectionMetrics($namespace),
         ];
     }
 
@@ -732,27 +699,26 @@ final class OperatorMetrics
     /**
      * @return array<string, int|string|null>
      */
-    private static function runWaitProjectionMetrics(?string $namespace, bool $includeHistoryAudits): array
+    private static function runWaitProjectionMetrics(?string $namespace): array
     {
         $waitModel = self::runWaitModel();
         $summariesWithOpenWaits = self::summariesWithOpenWaits($namespace);
         $missingCurrentOpenWaits = self::missingCurrentOpenWaitProjections($namespace);
-        $drift = $includeHistoryAudits ? SelectedRunProjectionDrift::waitMetrics(namespace: $namespace) : null;
         $orphaned = self::projectionRowsMissingRun($waitModel, $namespace);
 
         return [
             'runs' => self::runQuery($namespace)->count(),
             'rows' => self::scopedRunModelQuery($waitModel, $namespace)->count(),
             'projected_runs' => self::scopedRunModelQuery($waitModel, $namespace)->distinct()->count('workflow_run_id'),
-            'runs_with_waits' => $drift['runs_with_waits'] ?? null,
-            'projected_runs_with_waits' => $drift['projected_runs_with_waits'] ?? null,
-            'missing_runs_with_waits' => $drift['missing_runs_with_waits'] ?? null,
+            'runs_with_waits' => null,
+            'projected_runs_with_waits' => null,
+            'missing_runs_with_waits' => null,
             'summaries_with_open_waits' => $summariesWithOpenWaits,
             'projected_current_open_waits' => max(0, $summariesWithOpenWaits - $missingCurrentOpenWaits),
             'missing_current_open_waits' => $missingCurrentOpenWaits,
-            'stale_projected_runs' => $drift['stale_projected_runs'] ?? null,
+            'stale_projected_runs' => null,
             'orphaned' => $orphaned,
-            'needs_rebuild' => $drift === null ? null : $drift['missing_runs_with_waits'] + $drift['stale_projected_runs'] + $orphaned,
+            'needs_rebuild' => null,
             'oldest_updated_at' => self::jsonTimestamp(
                 self::scopedRunModelQuery($waitModel, $namespace)->min('updated_at')
             ),
@@ -765,11 +731,10 @@ final class OperatorMetrics
     /**
      * @return array<string, int|string|null>
      */
-    private static function runTimelineProjectionMetrics(?string $namespace, bool $includeHistoryAudits): array
+    private static function runTimelineProjectionMetrics(?string $namespace): array
     {
         $timelineModel = self::runTimelineEntryModel();
         $missingHistoryEvents = self::missingTimelineEventProjections($namespace);
-        $drift = $includeHistoryAudits ? SelectedRunProjectionDrift::timelineMetrics(namespace: $namespace) : null;
         $orphaned = self::orphanedTimelineRows($namespace);
 
         return [
@@ -779,13 +744,13 @@ final class OperatorMetrics
             'projected_runs' => self::scopedRunModelQuery($timelineModel, $namespace)->distinct()->count(
                 'workflow_run_id'
             ),
-            'runs_with_history' => $drift['runs_with_history'] ?? null,
-            'projected_runs_with_history' => $drift['projected_runs_with_history'] ?? null,
-            'missing_runs_with_history' => $drift['missing_runs_with_history'] ?? null,
+            'runs_with_history' => null,
+            'projected_runs_with_history' => null,
+            'missing_runs_with_history' => null,
             'missing_history_events' => $missingHistoryEvents,
-            'stale_projected_runs' => $drift['stale_projected_runs'] ?? null,
+            'stale_projected_runs' => null,
             'orphaned' => $orphaned,
-            'needs_rebuild' => $drift === null ? null : $drift['missing_runs_with_history'] + $drift['stale_projected_runs'] + $orphaned,
+            'needs_rebuild' => null,
             'oldest_updated_at' => self::jsonTimestamp(
                 self::scopedRunModelQuery($timelineModel, $namespace)->min('updated_at')
             ),
@@ -798,10 +763,9 @@ final class OperatorMetrics
     /**
      * @return array<string, int|string|null>
      */
-    private static function runTimerProjectionMetrics(?string $namespace, bool $includeHistoryAudits): array
+    private static function runTimerProjectionMetrics(?string $namespace): array
     {
         $timerModel = self::runTimerEntryModel();
-        $drift = $includeHistoryAudits ? SelectedRunProjectionDrift::timerMetrics(namespace: $namespace) : null;
         $orphaned = self::projectionRowsMissingRun($timerModel, $namespace);
 
         return [
@@ -810,11 +774,11 @@ final class OperatorMetrics
             'projected_runs' => self::scopedRunModelQuery($timerModel, $namespace)->distinct()->count(
                 'workflow_run_id'
             ),
-            'runs_with_timers' => $drift['runs_with_timers'] ?? null,
-            'projected_runs_with_timers' => $drift['projected_runs_with_timers'] ?? null,
-            'missing_runs_with_timers' => $drift['missing_runs_with_timers'] ?? null,
-            'stale_projected_runs' => $drift['stale_projected_runs'] ?? null,
-            'schema_version_mismatch_runs' => $drift['schema_version_mismatch_runs'] ?? null,
+            'runs_with_timers' => null,
+            'projected_runs_with_timers' => null,
+            'missing_runs_with_timers' => null,
+            'stale_projected_runs' => null,
+            'schema_version_mismatch_runs' => null,
             'schema_version_mismatch_rows' => self::scopedRunModelQuery($timerModel, $namespace)
                 ->where(static function ($query): void {
                     $query->whereNull('schema_version')
@@ -822,7 +786,7 @@ final class OperatorMetrics
                 })
                 ->count(),
             'orphaned' => $orphaned,
-            'needs_rebuild' => $drift === null ? null : $drift['missing_runs_with_timers'] + $drift['stale_projected_runs'] + $orphaned,
+            'needs_rebuild' => null,
             'oldest_updated_at' => self::jsonTimestamp(
                 self::scopedRunModelQuery($timerModel, $namespace)->min('updated_at')
             ),
@@ -835,10 +799,9 @@ final class OperatorMetrics
     /**
      * @return array<string, int|string|null>
      */
-    private static function runLineageProjectionMetrics(?string $namespace, bool $includeHistoryAudits): array
+    private static function runLineageProjectionMetrics(?string $namespace): array
     {
         $lineageModel = self::runLineageEntryModel();
-        $drift = $includeHistoryAudits ? SelectedRunProjectionDrift::lineageMetrics(namespace: $namespace) : null;
         $orphaned = self::projectionRowsMissingRun($lineageModel, $namespace);
 
         return [
@@ -847,12 +810,12 @@ final class OperatorMetrics
             'projected_runs' => self::scopedRunModelQuery($lineageModel, $namespace)->distinct()->count(
                 'workflow_run_id'
             ),
-            'runs_with_lineage' => $drift['runs_with_lineage'] ?? null,
-            'projected_runs_with_lineage' => $drift['projected_runs_with_lineage'] ?? null,
-            'missing_runs_with_lineage' => $drift['missing_runs_with_lineage'] ?? null,
-            'stale_projected_runs' => $drift['stale_projected_runs'] ?? null,
+            'runs_with_lineage' => null,
+            'projected_runs_with_lineage' => null,
+            'missing_runs_with_lineage' => null,
+            'stale_projected_runs' => null,
             'orphaned' => $orphaned,
-            'needs_rebuild' => $drift === null ? null : $drift['missing_runs_with_lineage'] + $drift['stale_projected_runs'] + $orphaned,
+            'needs_rebuild' => null,
             'oldest_updated_at' => self::jsonTimestamp(
                 self::scopedRunModelQuery($lineageModel, $namespace)->min('updated_at')
             ),

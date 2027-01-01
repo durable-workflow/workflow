@@ -19,6 +19,10 @@ final class HealthCheck
     {
         $now ??= now();
         $metrics = OperatorMetrics::snapshot($now, $namespace);
+        $metrics['command_contracts'] = array_replace(
+            $metrics['command_contracts'],
+            OperatorMetrics::commandContractsOfOpenRuns($namespace),
+        );
         $checks = [
             self::backendCheck($metrics['backend'] ?? []),
             self::runSummaryProjectionCheck($metrics['projections']['run_summaries'] ?? []),
@@ -128,51 +132,50 @@ final class HealthCheck
      */
     private static function selectedRunProjectionCheck(array $projections): array
     {
-        $waits = is_array($projections['run_waits'] ?? null) ? $projections['run_waits'] : [];
-        $timeline = is_array($projections['run_timeline_entries'] ?? null)
-            ? $projections['run_timeline_entries']
-            : [];
-        $timers = is_array($projections['run_timer_entries'] ?? null)
-            ? $projections['run_timer_entries']
-            : [];
-        $lineage = is_array($projections['run_lineage_entries'] ?? null)
-            ? $projections['run_lineage_entries']
-            : [];
-        $waitNeedsRebuild = self::integer($waits['needs_rebuild'] ?? 0);
-        $timelineNeedsRebuild = self::integer($timeline['needs_rebuild'] ?? 0);
-        $timerNeedsRebuild = self::integer($timers['needs_rebuild'] ?? 0);
-        $lineageNeedsRebuild = self::integer($lineage['needs_rebuild'] ?? 0);
-        $needsRebuild = $waitNeedsRebuild + $timelineNeedsRebuild + $timerNeedsRebuild + $lineageNeedsRebuild;
+        $waits = $projections['run_waits'] ?? [];
+        $timeline = $projections['run_timeline_entries'] ?? [];
+        $timers = $projections['run_timer_entries'] ?? [];
+        $lineage = $projections['run_lineage_entries'] ?? [];
+        $found = [
+            'run_waits_orphaned' => self::integer($waits['orphaned'] ?? 0),
+            'timeline_orphaned' => self::integer($timeline['orphaned'] ?? 0),
+            'timer_schema_version_mismatch_rows' => self::integer($timers['schema_version_mismatch_rows'] ?? 0),
+            'timer_orphaned' => self::integer($timers['orphaned'] ?? 0),
+            'lineage_orphaned' => self::integer($lineage['orphaned'] ?? 0),
+        ];
+        $aligned = array_sum($found) === 0;
 
         return self::check(
             'selected_run_projections',
-            $needsRebuild === 0 ? 'ok' : 'warning',
-            $needsRebuild === 0
-                ? 'Selected-run wait, timeline, timer, and lineage projections are aligned with durable v2 detail.'
-                : 'Selected-run wait, timeline, timer, or lineage projections need rebuild before trusting Waterline detail.',
+            $aligned ? 'ok' : 'warning',
+            $aligned
+                ? 'No wait, timeline, timer, or lineage row is orphaned, and no timer row is outdated. This check doesn\'t compare the rows with the history of each run. To do that, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --dry-run`.'
+                : 'Some wait, timeline, timer, or lineage rows of the run detail in Waterline are orphaned or outdated. To repair them, run `php artisan workflow:v2:rebuild-projections --needs-rebuild --prune-stale`. Add `--dry-run` to see first what it would do.',
             self::CATEGORY_CORRECTNESS,
             [
-                'needs_rebuild' => $needsRebuild,
-                'run_waits_needs_rebuild' => $waitNeedsRebuild,
-                'run_waits_missing_runs_with_waits' => self::integer($waits['missing_runs_with_waits'] ?? 0),
+                'history_audit' => 'not_evaluated',
+                ...$found,
+                // No faults by themselves: a run whose workflow task is ready has no wait row for it, and a run gets its
+                // first timeline rows with its first workflow task.
                 'run_waits_missing_current_open_waits' => self::integer($waits['missing_current_open_waits'] ?? 0),
-                'run_waits_stale_projected_runs' => self::integer($waits['stale_projected_runs'] ?? 0),
-                'run_waits_orphaned' => self::integer($waits['orphaned'] ?? 0),
-                'timeline_needs_rebuild' => $timelineNeedsRebuild,
-                'timeline_missing_runs_with_history' => self::integer($timeline['missing_runs_with_history'] ?? 0),
                 'timeline_missing_history_events' => self::integer($timeline['missing_history_events'] ?? 0),
-                'timeline_stale_projected_runs' => self::integer($timeline['stale_projected_runs'] ?? 0),
-                'timeline_orphaned' => self::integer($timeline['orphaned'] ?? 0),
-                'timer_needs_rebuild' => $timerNeedsRebuild,
-                'timer_missing_runs_with_timers' => self::integer($timers['missing_runs_with_timers'] ?? 0),
-                'timer_stale_projected_runs' => self::integer($timers['stale_projected_runs'] ?? 0),
-                'timer_schema_version_mismatch_runs' => self::integer($timers['schema_version_mismatch_runs'] ?? 0),
-                'timer_schema_version_mismatch_rows' => self::integer($timers['schema_version_mismatch_rows'] ?? 0),
-                'timer_orphaned' => self::integer($timers['orphaned'] ?? 0),
-                'lineage_needs_rebuild' => $lineageNeedsRebuild,
-                'lineage_missing_runs_with_lineage' => self::integer($lineage['missing_runs_with_lineage'] ?? 0),
-                'lineage_stale_projected_runs' => self::integer($lineage['stale_projected_runs'] ?? 0),
-                'lineage_orphaned' => self::integer($lineage['orphaned'] ?? 0),
+                // Only the full audit knows these.
+                ...array_fill_keys([
+                    'needs_rebuild',
+                    'run_waits_needs_rebuild',
+                    'run_waits_missing_runs_with_waits',
+                    'run_waits_stale_projected_runs',
+                    'timeline_needs_rebuild',
+                    'timeline_missing_runs_with_history',
+                    'timeline_stale_projected_runs',
+                    'timer_needs_rebuild',
+                    'timer_missing_runs_with_timers',
+                    'timer_stale_projected_runs',
+                    'timer_schema_version_mismatch_runs',
+                    'lineage_needs_rebuild',
+                    'lineage_missing_runs_with_lineage',
+                    'lineage_stale_projected_runs',
+                ], null),
             ],
         );
     }
@@ -205,30 +208,28 @@ final class HealthCheck
      */
     private static function commandContractCheck(array $metrics): array
     {
-        $needed = self::integer($metrics['backfill_needed_runs'] ?? 0);
-        $actionableNeeded = self::integer($metrics['actionable_backfill_needed_runs'] ?? $needed);
+        $needed = self::integer($metrics['actionable_backfill_needed_runs'] ?? 0);
 
         return self::check(
             'command_contract_snapshots',
-            $actionableNeeded === 0 ? 'ok' : 'warning',
-            match (true) {
-                $actionableNeeded > 0 => 'Some open runs need WorkflowStarted command-contract backfill before operators can trust command forms.',
-                $needed > 0 => 'Historical WorkflowStarted command-contract gaps are retained as informational metrics; no open run depends on them.',
-                default => 'WorkflowStarted command-contract snapshots are complete.',
-            },
+            $needed === 0 ? 'ok' : 'warning',
+            $needed === 0
+                ? 'The WorkflowStarted event of every open run has its command contract. Closed runs aren\'t checked here.'
+                : 'Some open runs need WorkflowStarted command-contract backfill before operators can trust command forms.',
             self::CATEGORY_CORRECTNESS,
             [
-                'backfill_needed_runs' => $needed,
-                'backfill_available_runs' => self::integer($metrics['backfill_available_runs'] ?? 0),
-                'backfill_unavailable_runs' => self::integer($metrics['backfill_unavailable_runs'] ?? 0),
-                'actionable_backfill_needed_runs' => $actionableNeeded,
+                'actionable_backfill_needed_runs' => $needed,
                 'actionable_backfill_available_runs' => self::integer(
                     $metrics['actionable_backfill_available_runs'] ?? 0,
                 ),
                 'actionable_backfill_unavailable_runs' => self::integer(
                     $metrics['actionable_backfill_unavailable_runs'] ?? 0,
                 ),
-                'closed_backfill_needed_runs' => self::integer($metrics['closed_backfill_needed_runs'] ?? 0),
+                // These include closed runs.
+                'backfill_needed_runs' => null,
+                'backfill_available_runs' => null,
+                'backfill_unavailable_runs' => null,
+                'closed_backfill_needed_runs' => null,
             ],
         );
     }

@@ -26,8 +26,8 @@ use Workflow\V2\Models\WorkflowTask;
 use Workflow\V2\Models\WorkflowTimelineEntry;
 use Workflow\V2\Models\WorkflowTimer;
 use Workflow\V2\Support\DefaultHistoryProjectionRole;
-use Workflow\V2\Support\OperatorMetrics;
 use Workflow\V2\Support\RunSummaryProjector;
+use Workflow\V2\Support\SelectedRunProjectionDrift;
 
 final class V2RebuildProjectionsCommandTest extends TestCase
 {
@@ -748,11 +748,12 @@ final class V2RebuildProjectionsCommandTest extends TestCase
         $otherHistoryCount = WorkflowHistoryEvent::query()
             ->where('workflow_run_id', $otherRun->id)
             ->count();
-        $targetWaitMetrics = OperatorMetrics::snapshot(namespace: $namespace)['projections']['run_waits'];
-        $otherWaitMetrics = OperatorMetrics::snapshot(namespace: $otherNamespace)['projections']['run_waits'];
+        $stale = static fn (string $namespace): array => SelectedRunProjectionDrift::waitRunIdsNeedingRebuild(
+            namespace: $namespace,
+        );
 
-        $this->assertSame(1, $targetWaitMetrics['stale_projected_runs']);
-        $this->assertSame(1, $otherWaitMetrics['stale_projected_runs']);
+        $this->assertSame([$targetRun->id], $stale($namespace));
+        $this->assertSame([$otherRun->id], $stale($otherNamespace));
 
         $this->artisan('workflow:v2:rebuild-projections', [
             '--instance-id' => 'projection-repair-target-instance',
@@ -762,11 +763,8 @@ final class V2RebuildProjectionsCommandTest extends TestCase
             ->expectsOutput('Rebuilt 1 run-summary projection row(s).')
             ->assertSuccessful();
 
-        $targetWaitMetrics = OperatorMetrics::snapshot(namespace: $namespace)['projections']['run_waits'];
-        $otherWaitMetrics = OperatorMetrics::snapshot(namespace: $otherNamespace)['projections']['run_waits'];
-
-        $this->assertSame(0, $targetWaitMetrics['stale_projected_runs']);
-        $this->assertSame(1, $otherWaitMetrics['stale_projected_runs']);
+        $this->assertSame([], $stale($namespace));
+        $this->assertSame([$otherRun->id], $stale($otherNamespace));
         $this->assertSame($targetHistoryCount, WorkflowHistoryEvent::query()
             ->where('workflow_run_id', $targetRun->id)
             ->count());

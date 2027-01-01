@@ -373,7 +373,7 @@ final class RunLineageView
                 continue;
             }
 
-            $successor = self::resolveRun($run, $link->child_workflow_run_id);
+            $successor = self::resolveRun($run, $link->child_workflow_run_id, $link);
             $start = $successor === null ? null : self::redriveStart($successor);
 
             if (
@@ -527,6 +527,15 @@ final class RunLineageView
         return $sequences;
     }
 
+    private static function loadedParentRun(WorkflowRun $run, string $parentRunId): ?WorkflowRun
+    {
+        $link = $run->relationLoaded('parentLinks')
+            ? $run->parentLinks->firstWhere('parent_workflow_run_id', $parentRunId)
+            : null;
+
+        return $link?->relationLoaded('parentRun') ? $link->parentRun : null;
+    }
+
     private static function resolveRun(
         WorkflowRun $selectedRun,
         string $runId,
@@ -536,10 +545,12 @@ final class RunLineageView
             return $selectedRun;
         }
 
-        // A child run eager-loaded with its link and summary for this read is
-        // the same row resolve() would fetch; reuse it so a wide fan-out does
-        // not query each child again (#892).
-        $linkedRun = $link?->relationLoaded('childRun') ? $link->childRun : null;
+        // A run eager-loaded with its link and summary for this read is the
+        // same row resolve() would fetch; reuse it so a wide fan-out does not
+        // query each child again (#892), and an audit not each parent (waterline#424).
+        $linkedRun = $link?->relationLoaded('childRun')
+            ? $link->childRun
+            : self::loadedParentRun($selectedRun, $runId);
 
         if ($linkedRun instanceof WorkflowRun && $linkedRun->id === $runId && $linkedRun->relationLoaded('summary')) {
             return ImportedLineageReferences::allows($selectedRun, $linkedRun) ? $linkedRun : null;
