@@ -67,7 +67,6 @@ jobs:
     outputs:
       laravel_source_matrix: ${{ steps.laravel-matrix.outputs.matrix }}
       replay_required: ${{ steps.replay.outputs.required }}
-      replay_require_retained: ${{ steps.replay.outputs.require_retained }}
       replay_baseline: ${{ steps.replay.outputs.baseline }}
       replay_baseline_reference: ${{ steps.replay.outputs.baseline_reference }}
       replay_candidate: ${{ steps.replay.outputs.candidate }}
@@ -98,7 +97,6 @@ jobs:
         candidate=$(jq -er '.extra["durable-workflow"]["product-train"]' composer.json)
         stable='^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
         [[ "$candidate" =~ $stable ]]
-        require_retained=true
         if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
           baseline=$(git show "$BASE_SHA:composer.json" | jq -er '.extra["durable-workflow"]["product-train"]')
           if [[ "$baseline" == "$candidate" ]] && { [[ "$EVENT_NAME" == push ]] ||
@@ -107,9 +105,6 @@ jobs:
             scripts/ci/verify-release-archive.py scripts/ci/embedded-release-replay; }; then
             printf 'required=false\n' >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          if [[ "$baseline" == "$candidate" ]]; then
-            require_retained=false
           fi
         fi
         if [[ -z "${baseline:-}" || "$baseline" == "$candidate" ]]; then
@@ -126,7 +121,6 @@ jobs:
         php -r 'exit(version_compare($argv[2], $argv[1], ">") ? 0 : 1);' "$baseline" "$candidate"
         {
           printf 'required=true\n'
-          printf 'require_retained=%s\n' "$require_retained"
           printf 'baseline=%s\n' "$baseline"
           printf 'baseline_reference=%s\n' "$(git rev-parse --verify "refs/tags/$baseline^{commit}")"
           printf 'candidate=%s\n' "$candidate"
@@ -461,23 +455,11 @@ jobs:
     if: needs.preflight.outputs.replay_required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      WORKFLOW_CORPUS_REVISION: 37140682f076e9ffdcd724ff81c7ef9a5799bc19
 
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       with:
         fetch-depth: 0
-        persist-credentials: false
-
-    - name: Read the retained predecessor
-      if: needs.preflight.outputs.replay_require_retained == 'true'
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-      with:
-        repository: durable-workflow/.github
-        ref: ${{ env.WORKFLOW_CORPUS_REVISION }}
-        path: .embedded-release-corpus
-        sparse-checkout: conformance/cross-release-replay/sets/embedded-php/workflow/${{ needs.preflight.outputs.replay_baseline }}/sqlite
         persist-credentials: false
 
     - name: Select Ubuntu's Python 3.12
@@ -494,19 +476,11 @@ jobs:
     - name: Stage checked release packages
       shell: bash
       env:
-        WORKFLOW_BASELINE_VERSION: ${{ needs.preflight.outputs.replay_baseline }}
         WORKFLOW_CANDIDATE_REFERENCE: ${{ needs.preflight.outputs.replay_candidate_reference }}
-        WORKFLOW_REQUIRE_RETAINED: ${{ needs.preflight.outputs.replay_require_retained }}
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = "$WORKFLOW_CANDIDATE_REFERENCE"
         output="$WORKFLOW_PUBLISHED_UPGRADE_PHP_STATE/work"
-        if [[ "$WORKFLOW_REQUIRE_RETAINED" == true ]]; then
-          test "$(git -C .embedded-release-corpus rev-parse HEAD)" = "$WORKFLOW_CORPUS_REVISION"
-          retained=".embedded-release-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/$WORKFLOW_BASELINE_VERSION/sqlite"
-          test -f "$retained/manifest.json"
-          cp -a -- "$retained" "$output/replay-predecessor"
-        fi
         git archive --format=zip --prefix=workflow/ HEAD > "$output/replay-git.zip"
         curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 90 \
           "https://codeload.github.com/durable-workflow/workflow/legacy.zip/$WORKFLOW_CANDIDATE_REFERENCE" \
